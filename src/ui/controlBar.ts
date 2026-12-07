@@ -15,6 +15,7 @@ export interface ControlBarCallbacks {
   onReleaseLantern: () => void;
   onViewChange: (viewMode: ViewMode) => void;
   onOpenPoemModal: () => void;
+  onOpenPostcardModal: () => void;
   isGlobalShortcutBlocked?: () => boolean;
 }
 
@@ -152,6 +153,17 @@ export function createControlBar(
   bindClick(poemBtn, () => callbacks.onOpenPoemModal());
   poemGroup.appendChild(poemBtn);
   nav.appendChild(poemGroup);
+  nav.appendChild(createDivider());
+
+  // 6. 明信片
+  const postcardGroup = createGroup();
+  const postcardBtn = document.createElement('button');
+  postcardBtn.type = 'button';
+  postcardBtn.className = 'ink-btn ink-btn-postcard';
+  postcardBtn.textContent = '明信片';
+  bindClick(postcardBtn, () => callbacks.onOpenPostcardModal());
+  postcardGroup.appendChild(postcardBtn);
+  nav.appendChild(postcardGroup);
 
   container.appendChild(nav);
 

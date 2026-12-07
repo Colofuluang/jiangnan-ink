@@ -10,14 +10,18 @@ export interface InscriptionData {
 export interface PoemInscriptionController {
   setTheme: (timeOfDay: TimeOfDay) => void;
   setContent: (data: InscriptionData) => void;
+  getContent: () => InscriptionData;
   setCollapsed: (collapsed: boolean) => void;
   dispose: () => void;
 }
+
+const NARROW_VIEWPORT_MEDIA = '(max-width: 640px)';
 
 /**
  * Top-right traditional Chinese painting vertical poem inscription + cinnabar red seal.
  * Positioned tightly in the right-edge margin with restrained width so it never occludes
  * the golden pagoda spire on the far-right bank in default bridge view.
+ * Defaults to collapsed on narrow mobile viewports (<= 640px) to keep the 3D scene unobstructed.
  * Strictly uses textContent (never innerHTML) for DOM XSS safety.
  */
 export function createPoemInscription(
@@ -25,7 +29,15 @@ export function createPoemInscription(
   initialTheme: TimeOfDay,
   initialData: Pick<PoemToSceneResult, 'title' | 'poemLines' | 'seal'>,
 ): PoemInscriptionController {
-  let collapsed = false;
+  let collapsed =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(NARROW_VIEWPORT_MEDIA).matches;
+  let currentData: InscriptionData = {
+    title: initialData.title,
+    poemLines: [...initialData.poemLines],
+    seal: initialData.seal,
+  };
 
   const aside = document.createElement('aside');
   aside.className = 'ink-inscription';
@@ -35,8 +47,8 @@ export function createPoemInscription(
   const toggleBtn = document.createElement('button');
   toggleBtn.type = 'button';
   toggleBtn.className = 'ink-inscription-toggle';
-  toggleBtn.setAttribute('aria-expanded', 'true');
-  toggleBtn.textContent = '收起';
+  toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+  toggleBtn.textContent = collapsed ? '题诗' : '收起';
 
   const scrollBody = document.createElement('div');
   scrollBody.className = 'ink-inscription-body';
@@ -65,11 +77,16 @@ export function createPoemInscription(
   container.appendChild(aside);
 
   const renderContent = (data: InscriptionData): void => {
-    titleEl.textContent = data.title;
+    currentData = {
+      title: data.title,
+      poemLines: [...data.poemLines],
+      seal: data.seal,
+    };
+    titleEl.textContent = currentData.title;
 
     // Rebuild poem line nodes strictly via textContent
     linesWrap.replaceChildren();
-    const lines = data.poemLines.slice(0, 4);
+    const lines = currentData.poemLines.slice(0, 4);
     for (const line of lines) {
       const p = document.createElement('p');
       p.className = 'ink-inscription-line';
@@ -79,7 +96,7 @@ export function createPoemInscription(
 
     // Format 2~4 char seal cleanly into a square cinnabar stamp using textContent
     sealEl.replaceChildren();
-    const sealChars = Array.from(data.seal).slice(0, 4);
+    const sealChars = Array.from(currentData.seal).slice(0, 4);
     sealEl.dataset.len = String(sealChars.length);
     for (const ch of sealChars) {
       const span = document.createElement('span');
@@ -103,7 +120,7 @@ export function createPoemInscription(
   toggleBtn.addEventListener('click', onToggleClick);
 
   renderContent(initialData);
-  applyCollapsed(false);
+  applyCollapsed(collapsed);
 
   return {
     setTheme: (timeOfDay: TimeOfDay) => {
@@ -112,6 +129,11 @@ export function createPoemInscription(
     setContent: (data: InscriptionData) => {
       renderContent(data);
     },
+    getContent: () => ({
+      title: currentData.title,
+      poemLines: [...currentData.poemLines],
+      seal: currentData.seal,
+    }),
     setCollapsed: (next: boolean) => {
       applyCollapsed(next);
     },

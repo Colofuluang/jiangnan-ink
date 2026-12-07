@@ -814,3 +814,259 @@ canvas {
 .ink-poem-overlay[data-theme="night"] .ink-btn-outline {
   border-color: rgba(233, 227, 215, 0.3);
 }
+
+/* ================= Step 6: Bottom Bar Postcard Button ================= */
+.ink-btn-postcard {
+  opacity: 0.96;
+  color: #b84438;
+  font-weight: 500;
+}
+
+.ink-control-bar[data-theme="night"] .ink-btn-postcard {
+  color: #e2b46b;
+}
+
+/* ================= Step 6: Ink-Wash Postcard Modal (Zero backdrop-filter) ================= */
+.ink-postcard-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(34, 32, 30, 0.36);
+  padding: 18px;
+}
+
+.ink-postcard-overlay[hidden] {
+  display: none;
+}
+
+.ink-postcard-card {
+  width: min(780px, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: 14px;
+  background: #f4efe6;
+  border: 1px solid rgba(52, 49, 47, 0.28);
+  box-shadow: 0 22px 58px rgba(26, 24, 22, 0.3);
+  color: #262321;
+}
+
+.ink-postcard-overlay[data-theme="night"] .ink-postcard-card {
+  background: #1f2c36;
+  border-color: rgba(202, 216, 224, 0.28);
+  box-shadow: 0 24px 60px rgba(8, 12, 16, 0.6);
+  color: #ede6da;
+}
+
+.ink-postcard-card-inner {
+  padding: 18px 20px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(52, 49, 47, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ink-postcard-overlay[data-theme="night"] .ink-postcard-card-inner {
+  border-color: rgba(233, 227, 215, 0.16);
+}
+
+.ink-postcard-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ink-postcard-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.ink-postcard-subtitle {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  opacity: 0.72;
+  margin-top: 3px;
+}
+
+.ink-postcard-stage {
+  width: 100%;
+  background: #f4efe6;
+  border-radius: 8px;
+  padding: 8px;
+  border: 1px solid rgba(52, 49, 47, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ink-postcard-overlay[data-theme="night"] .ink-postcard-stage {
+  background: #16212a;
+  border-color: rgba(202, 216, 224, 0.2);
+}
+
+.ink-postcard-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  border-radius: 4px;
+  background: #f4efe6;
+  box-shadow: 0 6px 20px rgba(38, 35, 33, 0.14);
+}
+
+.ink-postcard-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ink-postcard-status {
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  opacity: 0.78;
+}
+
+.ink-postcard-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.ink-postcard-overlay[data-theme="night"] .ink-btn-primary {
+  color: #1f2c36;
+  background: #e2b46b;
+}
+
+.ink-postcard-overlay[data-theme="night"] .ink-btn-outline {
+  border-color: rgba(233, 227, 215, 0.3);
+}
+
+/* ================= Step 6: Mobile Narrow-Screen Responsive Layout (e.g. 390x844) ================= */
+@media (max-width: 640px) {
+  .ink-focus-bar {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    max-width: none;
+    width: auto;
+    height: auto;
+    padding: 7px 10px;
+    border-radius: 14px;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 6px;
+    column-gap: 6px;
+  }
+
+  .ink-focus-bar .ink-control-divider {
+    display: none;
+  }
+
+  .ink-incense-box {
+    gap: 6px;
+  }
+
+  .ink-focus-title {
+    font-size: 12px;
+  }
+
+  .ink-incense-track {
+    width: 44px;
+  }
+
+  .ink-focus-time {
+    font-size: 12px;
+    min-width: 38px;
+  }
+
+  .ink-focus-stage {
+    display: none;
+  }
+
+  .ink-inscription {
+    top: 96px;
+    right: 10px;
+    z-index: 22;
+  }
+
+  .ink-inscription-body {
+    max-width: 138px;
+    padding: 10px 8px 8px;
+  }
+
+  .ink-inscription-line {
+    font-size: 12px;
+  }
+
+  .ink-control-bar {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    height: auto;
+    padding: 7px 10px;
+    border-radius: 14px;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 5px;
+    column-gap: 6px;
+  }
+
+  .ink-control-bar .ink-control-divider {
+    display: none;
+  }
+
+  .ink-btn {
+    font-size: 12px;
+    padding: 5px 7px;
+    letter-spacing: 0.05em;
+  }
+
+  .ink-btn-compact {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  .ink-btn-primary {
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+
+  .ink-btn-audio {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  .ink-postcard-overlay,
+  .ink-poem-overlay,
+  .ink-focus-overlay {
+    padding: 12px;
+  }
+
+  .ink-postcard-card-inner,
+  .ink-poem-card-inner {
+    padding: 14px 14px 12px;
+  }
+
+  .ink-postcard-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ink-postcard-actions {
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+}

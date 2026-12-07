@@ -36,6 +36,7 @@ import { createControlBar, ViewMode } from './ui/controlBar';
 import { createFocusBar } from './ui/focusBar';
 import { createPoemInscription } from './ui/poemInscription';
 import { createPoemModal } from './ui/poemModal';
+import { createPostcardModal } from './ui/postcardModal';
 
 declare global {
   interface Window {
@@ -97,6 +98,7 @@ function bootstrap(): void {
   const initialFocusProgress = parseFocusProgress(params.get('focusProgress'));
   const initialPoemQuery = params.get('poem')?.trim() ?? '';
   const openPoemModalInitially = params.get('poemModal') === '1';
+  const openPostcardInitially = params.get('postcard') === '1';
 
   const camPreset = CAMERA_PRESETS[camName];
 
@@ -113,7 +115,6 @@ function bootstrap(): void {
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     powerPreference: 'high-performance',
-    preserveDrawingBuffer: true,
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -204,6 +205,7 @@ function bootstrap(): void {
     focusBar.setTheme(timeOfDay);
     poemInscription.setTheme(timeOfDay);
     poemModal.setTheme(timeOfDay);
+    postcardModal.setTheme(timeOfDay);
     syncControlBar();
   };
 
@@ -249,7 +251,9 @@ function bootstrap(): void {
       poemLines: poemResult.poemLines,
       seal: poemResult.seal,
     });
-    poemInscription.setCollapsed(false);
+    if (window.innerWidth > 640) {
+      poemInscription.setCollapsed(false);
+    }
     applyEnvironment();
   };
 
@@ -265,6 +269,24 @@ function bootstrap(): void {
       };
     },
   });
+
+  const postcardModal = createPostcardModal(container, timeOfDay, {
+    onCaptureSnapshot: () => {
+      // Synchronously render one fresh frame outside the rAF loop to guarantee zero black-screen capture
+      controls.update();
+      clampCameraSafetyBounds();
+      renderer.render(scene, camera);
+      return {
+        sourceCanvas: renderer.domElement,
+        inscription: poemInscription.getContent(),
+        timeOfDay,
+        weather,
+      };
+    },
+  });
+
+  const isAnyModalOpen = (): boolean =>
+    poemModal.isOpen() || postcardModal.isOpen();
 
   const controlBar = createControlBar(
     container,
@@ -313,7 +335,10 @@ function bootstrap(): void {
       onOpenPoemModal: () => {
         poemModal.open();
       },
-      isGlobalShortcutBlocked: () => poemModal.isOpen(),
+      onOpenPostcardModal: () => {
+        postcardModal.open();
+      },
+      isGlobalShortcutBlocked: isAnyModalOpen,
     },
   );
 
@@ -363,7 +388,7 @@ function bootstrap(): void {
         ambientAudio.setWaterEnabled(enabled);
       },
       getStageLabel: (progress) => focusGrowth.getStageLabel(progress),
-      isGlobalShortcutBlocked: () => poemModal.isOpen(),
+      isGlobalShortcutBlocked: isAnyModalOpen,
     },
   );
 
@@ -390,6 +415,9 @@ function bootstrap(): void {
 
   const finalizeInitialReady = (): void => {
     renderer.render(scene, camera);
+    if (openPostcardInitially) {
+      postcardModal.open();
+    }
     window.__JIANGNAN_READY__ = true;
   };
 
@@ -461,6 +489,7 @@ function bootstrap(): void {
     controls.removeEventListener('start', cancelTransition);
     renderer.domElement.removeEventListener('pointerdown', cancelTransition);
     renderer.domElement.removeEventListener('wheel', cancelTransition);
+    postcardModal.dispose();
     poemModal.dispose();
     poemInscription.dispose();
     focusBar.dispose();
