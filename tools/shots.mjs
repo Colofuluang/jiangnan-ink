@@ -5,19 +5,31 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 const ROOT_DIR = process.cwd();
-const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step3-shots');
+const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step4-shots');
 const PORT = 4177;
 const BASE_URL = `http://localhost:${PORT}`;
 
 const SHOTS = [
-  { name: 'bridge-day.png', query: '?cam=bridge&time=day&weather=clear' },
-  { name: 'overview-day.png', query: '?cam=overview&time=day&weather=clear' },
-  { name: 'dusk-rain.png', query: '?cam=bridge&time=dusk&weather=rain' },
   {
-    name: 'night-lanterns.png',
-    query: '?cam=bridge&time=night&weather=clear&lanterns=6',
+    name: 'focus-early-tranquil.png',
+    query: '?cam=bridge&time=day&weather=clear&focusProgress=0.15',
   },
-  { name: 'boat-close-day.png', query: '?cam=boat&time=day&weather=clear' },
+  {
+    name: 'focus-mid-growth.png',
+    query: '?cam=bridge&time=day&weather=clear&focusProgress=0.55',
+  },
+  {
+    name: 'focus-mid-overview.png',
+    query: '?cam=overview&time=day&weather=clear&focusProgress=0.55',
+  },
+  {
+    name: 'focus-complete-overlay.png',
+    query: '?cam=bridge&time=dusk&weather=rain&focusProgress=1',
+  },
+  {
+    name: 'free-roam-day.png',
+    query: '?cam=bridge&time=day&weather=clear',
+  },
 ];
 
 async function launchBrowser() {

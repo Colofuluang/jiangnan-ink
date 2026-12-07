@@ -8,6 +8,9 @@ import {
 
 export interface FoliageController {
   group: THREE.Group;
+  willows: THREE.Group[];
+  peaches: THREE.Group[];
+  lotusPatches: THREE.Group[];
   update: (elapsed: number) => void;
 }
 
@@ -480,25 +483,32 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
   const lotusPodMat = createMatteMaterial({ color: '#cbb168', roughness: 0.9 });
 
   const swayItems: SwayItem[] = [];
+  const willows: THREE.Group[] = [];
+  const peaches: THREE.Group[] = [];
+  const lotusPatches: THREE.Group[] = [];
 
   for (const spec of WILLOW_SPECS) {
-    group.add(buildWeepingWillow(spec, barkMat, willowFrondMat, swayItems));
+    const tree = buildWeepingWillow(spec, barkMat, willowFrondMat, swayItems);
+    willows.push(tree);
+    group.add(tree);
   }
 
   for (const spec of PEACH_SPECS) {
-    group.add(buildPeachBlossomTree(spec, barkMat, peachBlossomMat, swayItems));
+    const tree = buildPeachBlossomTree(spec, barkMat, peachBlossomMat, swayItems);
+    peaches.push(tree);
+    group.add(tree);
   }
 
   for (const spec of LOTUS_PATCH_SPECS) {
-    group.add(
-      buildLotusPatch(
-        spec,
-        lotusPadMats,
-        lotusOuterMat,
-        lotusInnerMat,
-        lotusPodMat,
-      ),
+    const patch = buildLotusPatch(
+      spec,
+      lotusPadMats,
+      lotusOuterMat,
+      lotusInnerMat,
+      lotusPodMat,
     );
+    lotusPatches.push(patch);
+    group.add(patch);
   }
 
   scene.add(group);
@@ -512,5 +522,5 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
     }
   };
 
-  return { group, update };
+  return { group, willows, peaches, lotusPatches, update };
 }

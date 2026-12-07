@@ -162,10 +162,6 @@ export function createControlBar(
     if (isEditableElement(event.target)) {
       return;
     }
-    if (event.code === 'Space') {
-      event.preventDefault();
-      return;
-    }
     if (event.code === 'Digit1') {
       callbacks.onTimeChange('day');
     } else if (event.code === 'Digit2') {

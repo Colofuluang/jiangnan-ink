@@ -14,12 +14,14 @@ export interface AwningBoatHandle {
   group: THREE.Group;
   oarPivot: THREE.Group;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  setFocusGlowBoost: (boost: number) => void;
 }
 
 export interface PaintedBoatHandle {
   group: THREE.Group;
   oarPivot: THREE.Group;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  setFocusGlowBoost: (boost: number) => void;
 }
 
 /**
@@ -246,21 +248,30 @@ export function createAwningBoat(
   oarPivot.add(oarShaft);
   boat.add(oarPivot);
 
+  let currentTime: TimeOfDay = initialTime;
+  let glowBoost = 0;
+
+  const applyGlow = (): void => {
+    const baseLantern =
+      currentTime === 'day' ? 0.08 : currentTime === 'dusk' ? 0.68 : 1.25;
+    const baseGlow =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.24 : 0.48;
+    lanternMat.emissiveIntensity = baseLantern + glowBoost * 0.72;
+    glowMat.opacity = Math.min(0.65, baseGlow + glowBoost * 0.28);
+  };
+
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    if (timeOfDay === 'day') {
-      lanternMat.emissiveIntensity = 0.08;
-      glowMat.opacity = 0;
-    } else if (timeOfDay === 'dusk') {
-      lanternMat.emissiveIntensity = 0.68;
-      glowMat.opacity = 0.24;
-    } else {
-      lanternMat.emissiveIntensity = 1.25;
-      glowMat.opacity = 0.48;
-    }
+    currentTime = timeOfDay;
+    applyGlow();
+  };
+
+  const setFocusGlowBoost = (boost: number): void => {
+    glowBoost = Math.max(0, Math.min(1, boost));
+    applyGlow();
   };
 
   setTimeOfDay(initialTime);
-  return { group: boat, oarPivot, setTimeOfDay };
+  return { group: boat, oarPivot, setTimeOfDay, setFocusGlowBoost };
 }
 
 /**
@@ -667,25 +678,35 @@ export function createYangzhouPaintedBoat(
   oarPivot.add(oarShaft);
   boat.add(oarPivot);
 
+  let currentTime: TimeOfDay = initialTime;
+  let glowBoost = 0;
+
+  const applyGlow = (): void => {
+    const baseWin =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.55 : 1.1;
+    const baseLantern =
+      currentTime === 'day' ? 0.08 : currentTime === 'dusk' ? 0.68 : 1.22;
+    const baseLight =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.9 : 2.4;
+    const baseReflect =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.25 : 0.52;
+
+    cabinWindowMat.emissiveIntensity = baseWin + glowBoost * 0.65;
+    lanternMat.emissiveIntensity = baseLantern + glowBoost * 0.72;
+    boatLight.intensity = baseLight + glowBoost * 1.1;
+    reflectionMat.opacity = Math.min(0.68, baseReflect + glowBoost * 0.28);
+  };
+
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    if (timeOfDay === 'day') {
-      cabinWindowMat.emissiveIntensity = 0;
-      lanternMat.emissiveIntensity = 0.08;
-      boatLight.intensity = 0;
-      reflectionMat.opacity = 0;
-    } else if (timeOfDay === 'dusk') {
-      cabinWindowMat.emissiveIntensity = 0.55;
-      lanternMat.emissiveIntensity = 0.68;
-      boatLight.intensity = 0.9;
-      reflectionMat.opacity = 0.25;
-    } else {
-      cabinWindowMat.emissiveIntensity = 1.1;
-      lanternMat.emissiveIntensity = 1.22;
-      boatLight.intensity = 2.4;
-      reflectionMat.opacity = 0.52;
-    }
+    currentTime = timeOfDay;
+    applyGlow();
+  };
+
+  const setFocusGlowBoost = (boost: number): void => {
+    glowBoost = Math.max(0, Math.min(1, boost));
+    applyGlow();
   };
 
   setTimeOfDay(initialTime);
-  return { group: boat, oarPivot, setTimeOfDay };
+  return { group: boat, oarPivot, setTimeOfDay, setFocusGlowBoost };
 }

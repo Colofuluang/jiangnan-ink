@@ -12,7 +12,10 @@ import {
 
 export interface HousesController {
   group: THREE.Group;
+  houseItems: THREE.Group[];
+  courtyardWallItems: THREE.Group[];
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  setFocusGlowBoost: (boost: number) => void;
 }
 
 interface HouseSpec {
@@ -1076,13 +1079,19 @@ export function createWaterfrontHouses(
   group.name = 'jiangnan-waterfront-houses';
 
   const mats = createSharedMaterials();
+  const houseItems: THREE.Group[] = [];
+  const courtyardWallItems: THREE.Group[] = [];
 
   for (const spec of HOUSE_SPECS) {
-    group.add(buildJiangnanHouse(spec, mats));
+    const item = buildJiangnanHouse(spec, mats);
+    houseItems.push(item);
+    group.add(item);
   }
 
   for (const wallSpec of COURTYARD_WALL_SPECS) {
-    group.add(buildCourtyardWall(wallSpec, mats));
+    const wall = buildCourtyardWall(wallSpec, mats);
+    courtyardWallItems.push(wall);
+    group.add(wall);
   }
 
   // Restrained warm waterfront point lights casting gentle amber glow onto eaves & water at dusk/night
@@ -1102,29 +1111,44 @@ export function createWaterfrontHouses(
     warmLights.push(light);
   }
 
-  const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    if (timeOfDay === 'day') {
-      mats.windowMat.emissiveIntensity = 0;
-      mats.lanternRedMat.emissiveIntensity = 0.04;
-      for (const light of warmLights) {
-        light.intensity = 0;
-      }
-    } else if (timeOfDay === 'dusk') {
-      mats.windowMat.emissiveIntensity = 0.45;
-      mats.lanternRedMat.emissiveIntensity = 0.55;
-      for (const light of warmLights) {
-        light.intensity = 0.75;
-      }
-    } else {
-      mats.windowMat.emissiveIntensity = 0.96;
-      mats.lanternRedMat.emissiveIntensity = 1.08;
-      for (const light of warmLights) {
-        light.intensity = 2.15;
-      }
+  let currentTime: TimeOfDay = initialTime;
+  let glowBoost = 0;
+
+  const applyGlow = (): void => {
+    const baseWin =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.45 : 0.96;
+    const baseLantern =
+      currentTime === 'day' ? 0.04 : currentTime === 'dusk' ? 0.55 : 1.08;
+    const baseLight =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.75 : 2.15;
+
+    mats.windowMat.emissiveIntensity =
+      baseWin + glowBoost * (currentTime === 'day' ? 0.62 : 0.32);
+    mats.lanternRedMat.emissiveIntensity = baseLantern + glowBoost * 0.65;
+    const finalLight =
+      baseLight + glowBoost * (currentTime === 'day' ? 1.1 : 0.75);
+    for (const light of warmLights) {
+      light.intensity = finalLight;
     }
+  };
+
+  const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
+    currentTime = timeOfDay;
+    applyGlow();
+  };
+
+  const setFocusGlowBoost = (boost: number): void => {
+    glowBoost = Math.max(0, Math.min(1, boost));
+    applyGlow();
   };
 
   setTimeOfDay(initialTime);
   scene.add(group);
-  return { group, setTimeOfDay };
+  return {
+    group,
+    houseItems,
+    courtyardWallItems,
+    setTimeOfDay,
+    setFocusGlowBoost,
+  };
 }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import './style/base.css';
+import { createAmbientAudio } from './audio/ambientAudio';
+import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
 import { createRainSystem } from './life/rain';
 import { createWatercraftSystem } from './life/watercraft';
@@ -15,6 +17,7 @@ import {
   parseCameraPreset,
 } from './scene/cameras';
 import { createCanalStage } from './scene/canal';
+import { STAGE_LAYOUT } from './scene/layout';
 import { createLighting } from './scene/lighting';
 import {
   parseTimeOfDay,
@@ -23,6 +26,7 @@ import {
   WeatherType,
 } from './style/palette';
 import { createControlBar, ViewMode } from './ui/controlBar';
+import { createFocusBar } from './ui/focusBar';
 
 declare global {
   interface Window {
@@ -52,6 +56,21 @@ function parseLanternCount(raw: string | null): number {
   return Math.min(24, parsed);
 }
 
+function parseFocusProgress(raw: string | null): number | null {
+  if (raw === null || raw.trim() === '') {
+    return null;
+  }
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed)) {
+    return null;
+  }
+  return Math.max(0, Math.min(1, parsed));
+}
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 function bootstrap(): void {
   const container = document.getElementById('app');
   if (!container) {
@@ -64,6 +83,9 @@ function bootstrap(): void {
   let weather: WeatherType = parseWeather(params.get('weather'));
   let viewMode: ViewMode = camName === 'overview' ? 'overview' : 'bridge';
   const initialLanterns = parseLanternCount(params.get('lanterns'));
+  const focusFast =
+    params.get('focusFast') === '1' || params.get('focusFast') === 'true';
+  const initialFocusProgress = parseFocusProgress(params.get('focusProgress'));
 
   const camPreset = CAMERA_PRESETS[camName];
 
@@ -92,14 +114,19 @@ function bootstrap(): void {
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.06;
-  controls.maxPolarAngle = Math.PI * 0.485;
-  controls.minDistance = 6;
-  controls.maxDistance = 90;
+  controls.dampingFactor = 0.065;
+  controls.rotateSpeed = 0.65;
+  controls.zoomSpeed = 0.8;
+  controls.panSpeed = 0.55;
+  controls.screenSpacePanning = false;
+  controls.minPolarAngle = 0.18;
+  controls.maxPolarAngle = Math.PI * 0.465;
+  controls.minDistance = 8;
+  controls.maxDistance = 78;
   controls.target.set(...camPreset.target);
   controls.update();
 
-  // Stage + Step 2 architecture + Step 3 Jiangnan ecology & living motion
+  // Stage + Step 2 architecture + Step 3 ecology & living motion
   const atmosphere = createAtmosphere(scene, timeOfDay, weather);
   const lighting = createLighting(scene, timeOfDay, weather);
   const canal = createCanalStage(scene, timeOfDay);
@@ -111,15 +138,31 @@ function bootstrap(): void {
   const rain = createRainSystem(scene, weather, timeOfDay);
   const lanterns = createRiverLanternSystem(scene, timeOfDay);
 
-  if (initialLanterns > 0) {
+  if (initialLanterns > 0 && initialFocusProgress === null) {
     lanterns.seedInitialLanterns(initialLanterns);
   }
+
+  // Step 4: Procedural Web Audio ambient synthesizer + Focus-driven town growth
+  const ambientAudio = createAmbientAudio(weather);
+  const focusGrowth = createFocusGrowthController({
+    houses,
+    pagoda,
+    foliage,
+    watercraft,
+    lanterns,
+  });
 
   let cameraTransition: CameraTransition | null = null;
   const cancelTransition = (): void => {
     cameraTransition = null;
   };
   controls.addEventListener('start', cancelTransition);
+  renderer.domElement.addEventListener('pointerdown', cancelTransition, {
+    passive: true,
+  });
+  renderer.domElement.addEventListener('wheel', cancelTransition, {
+    passive: true,
+  });
 
   const syncControlBar = (): void => {
     controlBar.syncState({
@@ -139,6 +182,8 @@ function bootstrap(): void {
     watercraft.setTimeOfDay(timeOfDay);
     rain.setState(weather, timeOfDay);
     lanterns.setTimeOfDay(timeOfDay);
+    ambientAudio.setWeather(weather);
+    focusBar.setTheme(timeOfDay);
     syncControlBar();
   };
 
@@ -180,10 +225,44 @@ function bootstrap(): void {
           startFov: camera.fov,
           endFov: targetPreset.fov,
           elapsed: 0,
-          duration: 0.9,
+          duration: 1.05,
         };
         syncControlBar();
       },
+    },
+  );
+
+  const focusBar = createFocusBar(
+    container,
+    {
+      initialTimeOfDay: timeOfDay,
+      fastMode: focusFast,
+      initialProgress: initialFocusProgress,
+    },
+    {
+      onFocusModeChange: (active, progress, immediate) => {
+        focusGrowth.setFocusMode(active, progress, immediate);
+        syncControlBar();
+      },
+      onFocusProgress: (progress, immediate) => {
+        focusGrowth.setProgress(progress, immediate);
+        syncControlBar();
+      },
+      onRunningStateChange: (running) => {
+        // Keep ambient sound smoothly audible when running or in free roam;
+        // do not hard-cut, only keep smooth GainNode envelope if user toggles
+        ambientAudio.setPaused(false);
+        if (running) {
+          syncControlBar();
+        }
+      },
+      onToggleRainAudio: (enabled) => {
+        ambientAudio.setRainEnabled(enabled);
+      },
+      onToggleWaterAudio: (enabled) => {
+        ambientAudio.setWaterEnabled(enabled);
+      },
+      getStageLabel: (progress) => focusGrowth.getStageLabel(progress),
     },
   );
 
@@ -193,6 +272,16 @@ function bootstrap(): void {
     renderer.setSize(window.innerWidth, window.innerHeight);
   };
   window.addEventListener('resize', handleResize);
+
+  const clampCameraSafetyBounds = (): void => {
+    controls.target.x = THREE.MathUtils.clamp(controls.target.x, -24, 24);
+    controls.target.y = THREE.MathUtils.clamp(controls.target.y, 1.2, 14);
+    controls.target.z = THREE.MathUtils.clamp(controls.target.z, -58, 36);
+    const minCamY = STAGE_LAYOUT.waterY + 1.45;
+    if (camera.position.y < minCamY) {
+      camera.position.y = minCamY;
+    }
+  };
 
   // Render first deterministic t=0 frame immediately and flag readiness for screenshot capture
   renderer.render(scene, camera);
@@ -210,8 +299,11 @@ function bootstrap(): void {
 
     if (cameraTransition) {
       cameraTransition.elapsed += dt;
-      const rawT = Math.min(1, cameraTransition.elapsed / cameraTransition.duration);
-      const ease = 1 - Math.pow(1 - rawT, 3);
+      const rawT = Math.min(
+        1,
+        cameraTransition.elapsed / cameraTransition.duration,
+      );
+      const ease = easeInOutCubic(rawT);
 
       camera.position.lerpVectors(
         cameraTransition.startPos,
@@ -233,6 +325,7 @@ function bootstrap(): void {
       }
     }
 
+    focusGrowth.update(dt);
     canal.update(dt, elapsed);
     foliage.update(elapsed);
     watercraft.update(elapsed);
@@ -240,6 +333,7 @@ function bootstrap(): void {
     lanterns.update(dt, elapsed);
 
     controls.update();
+    clampCameraSafetyBounds();
     renderer.render(scene, camera);
   };
   rafId = window.requestAnimationFrame(renderLoop);
@@ -249,6 +343,10 @@ function bootstrap(): void {
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('beforeunload', handleUnload);
     controls.removeEventListener('start', cancelTransition);
+    renderer.domElement.removeEventListener('pointerdown', cancelTransition);
+    renderer.domElement.removeEventListener('wheel', cancelTransition);
+    focusBar.dispose();
+    ambientAudio.dispose();
     controlBar.dispose();
     atmosphere.dispose();
     rain.dispose();

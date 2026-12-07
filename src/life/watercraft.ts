@@ -11,6 +11,8 @@ import { TimeOfDay } from '../style/palette';
 export interface WatercraftController {
   group: THREE.Group;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  setGrowthFactor: (factor: number) => void;
+  setFocusGlowBoost: (boost: number) => void;
   update: (elapsed: number) => void;
 }
 
@@ -115,9 +117,25 @@ export function createWatercraftSystem(
     paintedBoat.setTimeOfDay(timeOfDay);
   };
 
+  const setGrowthFactor = (factor: number): void => {
+    const clamped = Math.max(0, Math.min(1, factor));
+    const visible = clamped > 0.005;
+    const s = Math.max(0.001, clamped);
+    for (const boatHandle of [wupengSouth, wupengNorth, paintedBoat]) {
+      boatHandle.group.visible = visible;
+      boatHandle.group.scale.set(s, s, s);
+    }
+  };
+
+  const setFocusGlowBoost = (boost: number): void => {
+    wupengSouth.setFocusGlowBoost(boost);
+    wupengNorth.setFocusGlowBoost(boost);
+    paintedBoat.setFocusGlowBoost(boost);
+  };
+
   // Evaluate deterministic t=0 pose immediately for first-frame screenshot consistency
   update(0);
   scene.add(group);
 
-  return { group, setTimeOfDay, update };
+  return { group, setTimeOfDay, setGrowthFactor, setFocusGlowBoost, update };
 }

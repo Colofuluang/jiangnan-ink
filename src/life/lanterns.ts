@@ -7,6 +7,7 @@ export interface RiverLanternsController {
   group: THREE.Group;
   spawnLantern: () => number;
   seedInitialLanterns: (count: number) => void;
+  clearLanterns: () => void;
   getCount: () => number;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
   update: (dt: number, elapsed: number) => void;
@@ -171,6 +172,13 @@ export function createRiverLanternSystem(
     }
   };
 
+  const clearLanterns = (): void => {
+    for (const item of lanterns) {
+      group.remove(item.group);
+    }
+    lanterns.length = 0;
+  };
+
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
     if (timeOfDay === 'day') {
       outerPetalMat.emissiveIntensity = 0.22;
@@ -225,6 +233,7 @@ export function createRiverLanternSystem(
     group,
     spawnLantern,
     seedInitialLanterns,
+    clearLanterns,
     getCount: () => lanterns.length,
     setTimeOfDay,
     update,

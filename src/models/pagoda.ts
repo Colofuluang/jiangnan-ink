@@ -12,6 +12,7 @@ import {
 export interface PagodaController {
   group: THREE.Group;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  setFocusGlowBoost: (boost: number) => void;
 }
 
 interface PagodaMaterials {
@@ -608,17 +609,26 @@ export function createOctagonalPagoda(
   finial.position.y = curY + 1.82;
   pagoda.add(finial);
 
+  let currentTime: TimeOfDay = initialTime;
+  let glowBoost = 0;
+
+  const applyGlow = (): void => {
+    const base =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.35 : 0.72;
+    mats.windowMat.emissiveIntensity = base + glowBoost * 0.55;
+  };
+
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    if (timeOfDay === 'day') {
-      mats.windowMat.emissiveIntensity = 0;
-    } else if (timeOfDay === 'dusk') {
-      mats.windowMat.emissiveIntensity = 0.35;
-    } else {
-      mats.windowMat.emissiveIntensity = 0.72;
-    }
+    currentTime = timeOfDay;
+    applyGlow();
+  };
+
+  const setFocusGlowBoost = (boost: number): void => {
+    glowBoost = Math.max(0, Math.min(1, boost));
+    applyGlow();
   };
 
   setTimeOfDay(initialTime);
   scene.add(pagoda);
-  return { group: pagoda, setTimeOfDay };
+  return { group: pagoda, setTimeOfDay, setFocusGlowBoost };
 }

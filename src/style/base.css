@@ -20,7 +20,7 @@ canvas {
   height: 100%;
 }
 
-/* Minimalist Xuan-paper & Huizhou-ink bottom control bar */
+/* ================= Bottom Xuan-paper & Huizhou-ink Control Bar ================= */
 .ink-control-bar {
   position: fixed;
   left: 50%;
@@ -59,6 +59,7 @@ canvas {
   height: 16px;
   background: currentColor;
   opacity: 0.2;
+  flex-shrink: 0;
 }
 
 .ink-btn {
@@ -73,16 +74,23 @@ canvas {
   padding: 6px 9px;
   border-radius: 999px;
   cursor: pointer;
-  opacity: 0.72;
+  opacity: 0.74;
+  white-space: nowrap;
   transition: opacity 0.18s ease, background-color 0.18s ease, color 0.18s ease;
 }
 
-.ink-btn:hover {
+.ink-btn:hover:not(:disabled) {
   opacity: 1;
   background: rgba(52, 49, 47, 0.08);
 }
 
-.ink-control-bar[data-theme="night"] .ink-btn:hover {
+.ink-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ink-control-bar[data-theme="night"] .ink-btn:hover:not(:disabled),
+.ink-focus-bar[data-theme="night"] .ink-btn:hover:not(:disabled) {
   background: rgba(244, 239, 230, 0.12);
 }
 
@@ -92,7 +100,8 @@ canvas {
   background: #34312f;
 }
 
-.ink-control-bar[data-theme="night"] .ink-btn.is-active {
+.ink-control-bar[data-theme="night"] .ink-btn.is-active,
+.ink-focus-bar[data-theme="night"] .ink-btn.is-active {
   color: #1f2c36;
   background: #e6d7bd;
 }
@@ -119,4 +128,307 @@ canvas {
 
 .ink-control-bar[data-theme="night"] .ink-lantern-count {
   background: rgba(244, 194, 120, 0.2);
+}
+
+/* ================= Top Centered "一炷香" Focus Bar ================= */
+.ink-focus-bar {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(244, 239, 230, 0.88);
+  border: 1px solid rgba(52, 49, 47, 0.22);
+  box-shadow: 0 4px 16px rgba(38, 35, 33, 0.12);
+  color: #262321;
+  user-select: none;
+  max-width: calc(100vw - 24px);
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}
+
+.ink-focus-bar[data-theme="night"] {
+  background: rgba(31, 44, 54, 0.84);
+  border-color: rgba(202, 216, 224, 0.24);
+  box-shadow: 0 4px 18px rgba(12, 18, 24, 0.44);
+  color: #e9e3d7;
+}
+
+.ink-incense-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ink-focus-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.ink-incense-track {
+  position: relative;
+  width: 68px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(52, 49, 47, 0.14);
+  overflow: visible;
+}
+
+.ink-focus-bar[data-theme="night"] .ink-incense-track {
+  background: rgba(233, 227, 215, 0.18);
+}
+
+.ink-incense-ash {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(130, 126, 120, 0.28) 0 3px,
+    transparent 3px 6px
+  );
+}
+
+.ink-incense-stick {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5a4636, #7a6049);
+  transition: width 0.12s linear;
+}
+
+.ink-focus-bar[data-theme="night"] .ink-incense-stick {
+  background: linear-gradient(90deg, #bfa684, #dfc69f);
+}
+
+.ink-incense-ember {
+  position: absolute;
+  right: -3px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: #d84b36;
+  box-shadow: 0 0 6px 2px rgba(226, 92, 58, 0.72);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.ink-focus-bar.is-running .ink-incense-ember {
+  animation: ink-ember-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ink-ember-pulse {
+  0%,
+  100% {
+    transform: translateY(-50%) scale(0.95);
+    box-shadow: 0 0 5px 1px rgba(226, 92, 58, 0.65);
+  }
+  50% {
+    transform: translateY(-50%) scale(1.18);
+    box-shadow: 0 0 9px 3px rgba(238, 122, 72, 0.9);
+  }
+}
+
+.ink-focus-time {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  min-width: 42px;
+  text-align: center;
+}
+
+.ink-focus-stage {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  opacity: 0.68;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(52, 49, 47, 0.07);
+  white-space: nowrap;
+}
+
+.ink-focus-bar[data-theme="night"] .ink-focus-stage {
+  background: rgba(244, 239, 230, 0.1);
+}
+
+.ink-btn-compact {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.ink-btn-primary {
+  opacity: 1;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #f4efe6;
+  background: #b84438;
+}
+
+.ink-btn-primary:hover:not(:disabled) {
+  background: #9f372c;
+}
+
+.ink-focus-bar[data-theme="night"] .ink-btn-primary,
+.ink-focus-overlay[data-theme="night"] .ink-btn-primary {
+  color: #1f2c36;
+  background: #e2b46b;
+}
+
+.ink-focus-bar[data-theme="night"] .ink-btn-primary:hover:not(:disabled),
+.ink-focus-overlay[data-theme="night"] .ink-btn-primary:hover:not(:disabled) {
+  background: #efc580;
+}
+
+.ink-btn-audio {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.ink-custom-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.ink-custom-wrap[hidden] {
+  display: none;
+}
+
+.ink-custom-input {
+  width: 40px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(52, 49, 47, 0.3);
+  background: rgba(255, 252, 246, 0.9);
+  color: #262321;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: center;
+  outline: none;
+}
+
+.ink-focus-bar[data-theme="night"] .ink-custom-input {
+  background: rgba(20, 30, 38, 0.9);
+  border-color: rgba(233, 227, 215, 0.35);
+  color: #f2ece2;
+}
+
+.ink-custom-unit {
+  font-size: 12px;
+  opacity: 0.72;
+}
+
+/* ================= Focus Completion Ink Modal Overlay ================= */
+.ink-focus-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(34, 32, 30, 0.28);
+  padding: 20px;
+}
+
+.ink-focus-overlay[hidden] {
+  display: none;
+}
+
+.ink-focus-card {
+  width: min(390px, 92vw);
+  padding: 10px;
+  border-radius: 14px;
+  background: #f4efe6;
+  border: 1px solid rgba(52, 49, 47, 0.26);
+  box-shadow: 0 18px 46px rgba(26, 24, 22, 0.26);
+  color: #262321;
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-card {
+  background: #1f2c36;
+  border-color: rgba(202, 216, 224, 0.28);
+  box-shadow: 0 20px 50px rgba(8, 12, 16, 0.56);
+  color: #ede6da;
+}
+
+.ink-focus-card-inner {
+  padding: 24px 24px 20px;
+  border-radius: 10px;
+  border: 1px solid rgba(52, 49, 47, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-card-inner {
+  border-color: rgba(233, 227, 215, 0.16);
+}
+
+.ink-focus-seal-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  border: 1.5px solid #b84438;
+  color: #b84438;
+  font-size: 12px;
+  line-height: 31px;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-seal-dot {
+  border-color: #e2b46b;
+  color: #e2b46b;
+}
+
+.ink-focus-card-title {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.ink-focus-card-quote {
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  opacity: 0.86;
+  margin-top: 2px;
+}
+
+.ink-focus-card-meta {
+  font-size: 12px;
+  line-height: 1.65;
+  opacity: 0.68;
+  margin-bottom: 6px;
+}
+
+.ink-focus-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.ink-btn-outline {
+  opacity: 0.9;
+  padding: 6px 14px;
+  font-size: 12px;
+  border: 1px solid rgba(52, 49, 47, 0.28);
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-btn-outline {
+  border-color: rgba(233, 227, 215, 0.3);
 }
