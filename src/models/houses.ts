@@ -1,0 +1,1074 @@
+import * as THREE from 'three';
+import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
+import { STAGE_LAYOUT } from '../scene/layout';
+import { INK_PALETTE } from '../style/palette';
+import {
+  createRoofTileTexture,
+  createWhiteWallTexture,
+  createWoodDoorTexture,
+  createWoodLatticeWindowTexture,
+} from '../style/textures';
+
+interface HouseSpec {
+  bank: 'west' | 'east';
+  x: number;
+  z: number;
+  span: number;
+  depth: number;
+  eaveY: number;
+  roofRise: number;
+  stories: 1 | 2;
+  horseHead: boolean;
+  lanternCount: number;
+  hasCanopy: boolean;
+}
+
+interface CourtyardWallSpec {
+  x: number;
+  z: number;
+  length: number;
+  height: number;
+  rotY: number;
+  windowStyle: 'octagon' | 'circle' | 'none';
+}
+
+interface SharedHouseMaterials {
+  wallMat: THREE.MeshStandardMaterial;
+  plinthMat: THREE.MeshStandardMaterial;
+  ridgeWhiteMat: THREE.MeshStandardMaterial;
+  slateCapMat: THREE.MeshStandardMaterial;
+  darkWoodMat: THREE.MeshStandardMaterial;
+  woodTrimMat: THREE.MeshStandardMaterial;
+  doorMat: THREE.MeshStandardMaterial;
+  windowMat: THREE.MeshStandardMaterial;
+  lanternRedMat: THREE.MeshStandardMaterial;
+  lanternGoldMat: THREE.MeshStandardMaterial;
+  courtyardVoidMat: THREE.MeshStandardMaterial;
+  baseTileTex: THREE.CanvasTexture;
+}
+
+function createSharedMaterials(): SharedHouseMaterials {
+  const wallTex = createWhiteWallTexture(2, 1);
+  const baseTileTex = createRoofTileTexture(1, 1);
+
+  return {
+    wallMat: createMatteMaterial({
+      color: '#f5f0e7',
+      map: wallTex,
+      roughness: 0.95,
+    }),
+    plinthMat: createMatteMaterial({
+      color: INK_PALETTE.bluestoneMid,
+      roughness: 0.94,
+    }),
+    ridgeWhiteMat: createMatteMaterial({
+      color: '#e5e0d7',
+      roughness: 0.92,
+    }),
+    slateCapMat: createMatteMaterial({
+      color: '#3c454c',
+      roughness: 0.9,
+    }),
+    darkWoodMat: createMatteMaterial({
+      color: '#372a24',
+      roughness: 0.88,
+    }),
+    woodTrimMat: createMatteMaterial({
+      color: '#4a3930',
+      roughness: 0.88,
+    }),
+    doorMat: createMatteMaterial({
+      map: createWoodDoorTexture(),
+      roughness: 0.88,
+    }),
+    windowMat: createMatteMaterial({
+      map: createWoodLatticeWindowTexture(4),
+      roughness: 0.86,
+    }),
+    lanternRedMat: createMatteMaterial({
+      color: '#b83d32',
+      roughness: 0.72,
+    }),
+    lanternGoldMat: createMatteMaterial({
+      color: '#b6924f',
+      roughness: 0.55,
+      metalness: 0.35,
+    }),
+    courtyardVoidMat: createMatteMaterial({
+      color: '#3c4445',
+      roughness: 0.98,
+    }),
+    baseTileTex,
+  };
+}
+
+/**
+ * Clones the procedural tile texture with physical repeat matched to roof dimensions
+ * so tile ribs run vertically down the slope (V) and courses run along the ridge (U).
+ */
+function createTiledSlopeMaterial(
+  baseTileTex: THREE.CanvasTexture,
+  ridgeWidth: number,
+  slopeLength: number,
+  slateCapMat: THREE.MeshStandardMaterial,
+  darkWoodMat: THREE.MeshStandardMaterial,
+): THREE.Material[] {
+  const tex = baseTileTex.clone();
+  tex.repeat.set(
+    Math.max(0.8, ridgeWidth / 3.2),
+    Math.max(0.7, slopeLength / 2.5),
+  );
+  tex.needsUpdate = true;
+
+  const topTileMat = createMatteMaterial({
+    map: tex,
+    roughness: 0.88,
+  });
+
+  // BoxGeometry material order: [+x, -x, +y (top roof surface), -y (soffit), +z, -z]
+  return [
+    slateCapMat,
+    slateCapMat,
+    topTileMat,
+    darkWoodMat,
+    slateCapMat,
+    slateCapMat,
+  ];
+}
+
+/**
+ * Builds a solid triangular gable prism spanning [-span/2, +span/2] along X,
+ * [-depth/2, +depth/2] along Z, rising from y=0 to y=rise.
+ */
+function createGablePrismGeometry(
+  span: number,
+  depth: number,
+  rise: number,
+): THREE.BufferGeometry {
+  const hx = span * 0.5;
+  const hz = depth * 0.5;
+
+  const positions = new Float32Array([
+    // +X gable triangle
+    hx, 0, hz,
+    hx, rise, 0,
+    hx, 0, -hz,
+    // -X gable triangle
+    -hx, 0, -hz,
+    -hx, rise, 0,
+    -hx, 0, hz,
+    // Front (+Z) slope quad (2 tris)
+    -hx, 0, hz,
+    -hx, rise, 0,
+    hx, rise, 0,
+    -hx, 0, hz,
+    hx, rise, 0,
+    hx, 0, hz,
+    // Back (-Z) slope quad (2 tris)
+    hx, 0, -hz,
+    hx, rise, 0,
+    -hx, rise, 0,
+    hx, 0, -hz,
+    -hx, rise, 0,
+    -hx, 0, -hz,
+  ]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a clean, grounded 3-tier Jiangnan horse-head gable wall (三叠马头墙)
+ * with thin dark grey-tile coping slabs and zero floating gaps or chimneys.
+ */
+function createHorseHeadWall(
+  xPos: number,
+  depth: number,
+  eaveY: number,
+  roofRise: number,
+  mats: SharedHouseMaterials,
+): THREE.Group {
+  const group = new THREE.Group();
+  const wallThick = 0.28;
+  const halfDepth = depth * 0.5;
+
+  // Strictly 3 stepped horizontal tiers rising cleanly above the roof slope
+  const tiers = [
+    { halfZ: halfDepth + 0.34, topY: eaveY + roofRise * 0.28 + 0.42 },
+    { halfZ: halfDepth * 0.72, topY: eaveY + roofRise * 0.64 + 0.56 },
+    { halfZ: halfDepth * 0.36, topY: eaveY + roofRise + 0.72 },
+  ];
+
+  // Grounded bluestone plinth beneath the full horse-head footprint
+  const fullZ = (halfDepth + 0.36) * 2;
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(wallThick + 0.06, 0.42, fullZ),
+    mats.plinthMat,
+  );
+  plinth.position.set(xPos, 0.21, 0);
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  attachInkEdges(plinth, 28, 0.3);
+  group.add(plinth);
+
+  for (const tier of tiers) {
+    const h = tier.topY - 0.42;
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(wallThick, h, tier.halfZ * 2),
+      mats.wallMat,
+    );
+    body.position.set(xPos, 0.42 + h * 0.5, 0);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    attachInkEdges(body, 28, 0.24);
+    group.add(body);
+
+    // Subtle white plaster under-cornice band
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(wallThick + 0.08, 0.08, tier.halfZ * 2 + 0.06),
+      mats.ridgeWhiteMat,
+    );
+    band.position.set(xPos, tier.topY + 0.04, 0);
+    band.castShadow = true;
+    group.add(band);
+
+    // Thin overhanging dark grey-tile coping slab (薄黛瓦压顶)
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(wallThick + 0.22, 0.09, tier.halfZ * 2 + 0.2),
+      mats.slateCapMat,
+    );
+    cap.position.set(xPos, tier.topY + 0.12, 0);
+    cap.castShadow = true;
+    cap.receiveShadow = true;
+    attachInkEdges(cap, 28, 0.34);
+    group.add(cap);
+
+    // Subtle upturned grey-tile tips at both ends of each tier
+    for (const dir of [-1, 1] as const) {
+      const tip = new THREE.Mesh(
+        new THREE.BoxGeometry(wallThick + 0.2, 0.07, 0.16),
+        mats.slateCapMat,
+      );
+      tip.position.set(xPos, tier.topY + 0.18, dir * (tier.halfZ + 0.08));
+      tip.rotation.x = dir * -0.26;
+      tip.castShadow = true;
+      group.add(tip);
+    }
+  }
+
+  return group;
+}
+
+function createEaveLantern(
+  x: number,
+  y: number,
+  z: number,
+  mats: SharedHouseMaterials,
+): THREE.Group {
+  const lantern = new THREE.Group();
+  lantern.position.set(x, y, z);
+
+  // Short dark hanging cord from eaves beam
+  const cord = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.012, 0.012, 0.16, 6),
+    mats.darkWoodMat,
+  );
+  cord.position.y = 0.22;
+  lantern.add(cord);
+
+  // Restrained crimson paper lantern body
+  const body = new THREE.Mesh(
+    new THREE.SphereGeometry(0.155, 12, 10),
+    mats.lanternRedMat,
+  );
+  body.scale.set(1.0, 1.24, 1.0);
+  body.castShadow = true;
+  lantern.add(body);
+
+  // Top and bottom dark-gold collars
+  for (const dy of [0.165, -0.165] as const) {
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.075, 0.04, 10),
+      mats.lanternGoldMat,
+    );
+    cap.position.y = dy;
+    lantern.add(cap);
+  }
+
+  // Delicate tassel
+  const tassel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.018, 0.03, 0.14, 6),
+    mats.lanternRedMat,
+  );
+  tassel.position.y = -0.25;
+  lantern.add(tassel);
+
+  return lantern;
+}
+
+/**
+ * Builds a single Jiangnan white-wall grey-tile waterfront house in local space:
+ * X = length along canal (ridge), Z = depth (+Z faces canal), Y = height above houseTerraceY.
+ */
+function buildJiangnanHouse(
+  spec: HouseSpec,
+  mats: SharedHouseMaterials,
+): THREE.Group {
+  const house = new THREE.Group();
+  const { span, depth, eaveY, roofRise, stories, horseHead, lanternCount, hasCanopy } =
+    spec;
+  const halfDepth = depth * 0.5;
+  const halfSpan = span * 0.5;
+
+  // 1. Bluestone plinth (青石勒脚)
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(span + 0.08, 0.42, depth + 0.08),
+    mats.plinthMat,
+  );
+  plinth.position.y = 0.21;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  attachInkEdges(plinth, 30, 0.28);
+  house.add(plinth);
+
+  // 2. Main whitewashed lime-plaster body (粉墙)
+  const bodyH = eaveY - 0.42;
+  const wallBox = new THREE.Mesh(
+    new THREE.BoxGeometry(span, bodyH, depth),
+    mats.wallMat,
+  );
+  wallBox.position.y = 0.42 + bodyH * 0.5;
+  wallBox.castShadow = true;
+  wallBox.receiveShadow = true;
+  attachInkEdges(wallBox, 30, 0.22);
+  house.add(wallBox);
+
+  // Triangular gable attic filling cleanly under the pitched roof
+  const gableGeo = createGablePrismGeometry(span - 0.04, depth - 0.02, roofRise);
+  const gableMesh = new THREE.Mesh(gableGeo, mats.wallMat);
+  gableMesh.position.y = eaveY - 0.01;
+  gableMesh.castShadow = true;
+  gableMesh.receiveShadow = true;
+  house.add(gableMesh);
+
+  // 3. Double-pitched small-tile roof with strictly vertical tile-flute UVs
+  const eaveOverhangZ = 0.62;
+  const eaveOverhangX = horseHead ? 0.06 : 0.44;
+  const roofWidthX = span + eaveOverhangX * 2;
+  const slopeAngle = Math.atan2(roofRise, halfDepth);
+  const horizRun = halfDepth + eaveOverhangZ;
+  const slopeDrop = horizRun * Math.tan(slopeAngle);
+  const slopeLen = Math.hypot(horizRun, slopeDrop);
+  const roofThickness = 0.14;
+
+  const slopeMats = createTiledSlopeMaterial(
+    mats.baseTileTex,
+    roofWidthX,
+    slopeLen,
+    mats.slateCapMat,
+    mats.darkWoodMat,
+  );
+
+  for (const dir of [1, -1] as const) {
+    const slope = new THREE.Mesh(
+      new THREE.BoxGeometry(roofWidthX, roofThickness, slopeLen),
+      slopeMats,
+    );
+    slope.position.set(
+      0,
+      eaveY + roofRise - slopeDrop * 0.5 + roofThickness * 0.42,
+      dir * (horizRun * 0.5),
+    );
+    slope.rotation.x = dir * slopeAngle;
+    slope.castShadow = true;
+    slope.receiveShadow = true;
+    house.add(slope);
+  }
+
+  // Light-grey/white main ridge with dark slate cap & upturned ends (浅灰白勾边正脊)
+  const ridgeBase = new THREE.Mesh(
+    new THREE.BoxGeometry(roofWidthX + 0.14, 0.22, 0.26),
+    mats.ridgeWhiteMat,
+  );
+  ridgeBase.position.set(0, eaveY + roofRise + 0.14, 0);
+  ridgeBase.castShadow = true;
+  attachInkEdges(ridgeBase, 28, 0.3);
+  house.add(ridgeBase);
+
+  const ridgeCap = new THREE.Mesh(
+    new THREE.BoxGeometry(roofWidthX + 0.24, 0.09, 0.32),
+    mats.slateCapMat,
+  );
+  ridgeCap.position.set(0, eaveY + roofRise + 0.27, 0);
+  ridgeCap.castShadow = true;
+  attachInkEdges(ridgeCap, 28, 0.36);
+  house.add(ridgeCap);
+
+  if (!horseHead) {
+    for (const endDir of [-1, 1] as const) {
+      const finial = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.16, 0.28),
+        mats.slateCapMat,
+      );
+      finial.position.set(
+        endDir * (roofWidthX * 0.5 + 0.12),
+        eaveY + roofRise + 0.32,
+        0,
+      );
+      finial.rotation.z = endDir * 0.28;
+      finial.castShadow = true;
+      house.add(finial);
+    }
+  }
+
+  // Crisp light-grey/white verge ridges running down both sloping gable edges (垂脊)
+  for (const sideX of [-1, 1] as const) {
+    const vx = sideX * (roofWidthX * 0.5 - 0.1);
+    for (const dir of [1, -1] as const) {
+      const vergeWhite = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.12, slopeLen + 0.04),
+        mats.ridgeWhiteMat,
+      );
+      vergeWhite.position.set(
+        vx,
+        eaveY + roofRise - slopeDrop * 0.5 + 0.15,
+        dir * (horizRun * 0.5),
+      );
+      vergeWhite.rotation.x = dir * slopeAngle;
+      vergeWhite.castShadow = true;
+      house.add(vergeWhite);
+
+      const vergeCap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.06, slopeLen + 0.06),
+        mats.slateCapMat,
+      );
+      vergeCap.position.set(
+        vx,
+        eaveY + roofRise - slopeDrop * 0.5 + 0.22,
+        dir * (horizRun * 0.5),
+      );
+      vergeCap.rotation.x = dir * slopeAngle;
+      house.add(vergeCap);
+    }
+  }
+
+  // Dark timber under-eaves fascia beam (檐枋) on the front canal elevation
+  const frontEaveBeam = new THREE.Mesh(
+    new THREE.BoxGeometry(span + 0.1, 0.16, 0.18),
+    mats.darkWoodMat,
+  );
+  frontEaveBeam.position.set(0, eaveY - 0.12, halfDepth + 0.06);
+  house.add(frontEaveBeam);
+
+  // 4. Clean 3-tier horse-head gable walls hugging both gable ends
+  if (horseHead) {
+    const hhX = halfSpan + 0.12;
+    house.add(createHorseHeadWall(-hhX, depth, eaveY, roofRise, mats));
+    house.add(createHorseHeadWall(hhX, depth, eaveY, roofRise, mats));
+  }
+
+  // 5. Ground-floor dark timber shopfront & plank doors (+Z canal elevation)
+  const doorZoneW = span * 0.66;
+  const doorH = 2.28;
+  const doorPlane = new THREE.Mesh(
+    new THREE.BoxGeometry(doorZoneW, doorH, 0.08),
+    mats.doorMat,
+  );
+  doorPlane.position.set(0, 0.42 + doorH * 0.5, halfDepth + 0.03);
+  doorPlane.receiveShadow = true;
+  house.add(doorPlane);
+
+  // Ground-floor dark timber frame posts & lintel
+  const lintel = new THREE.Mesh(
+    new THREE.BoxGeometry(doorZoneW + 0.24, 0.16, 0.16),
+    mats.darkWoodMat,
+  );
+  lintel.position.set(0, 0.42 + doorH + 0.06, halfDepth + 0.06);
+  house.add(lintel);
+
+  for (const postDir of [-1, 1] as const) {
+    const post = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, doorH + 0.14, 0.16),
+      mats.darkWoodMat,
+    );
+    post.position.set(
+      postDir * (doorZoneW * 0.5 + 0.06),
+      0.42 + doorH * 0.5,
+      halfDepth + 0.06,
+    );
+    post.castShadow = true;
+    house.add(post);
+  }
+
+  // Projecting waist-eaves tiled canopy (腰檐 / 披檐) + restrained red lanterns
+  const canopyY = 2.94;
+  if (hasCanopy) {
+    const canopySpan = span * 0.84;
+    const canopyDepth = 0.84;
+    const canopyAngle = 0.34;
+    const canopyMats = createTiledSlopeMaterial(
+      mats.baseTileTex,
+      canopySpan,
+      canopyDepth,
+      mats.slateCapMat,
+      mats.darkWoodMat,
+    );
+
+    const canopyRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(canopySpan, 0.08, canopyDepth),
+      canopyMats,
+    );
+    canopyRoof.position.set(0, canopyY, halfDepth + canopyDepth * 0.46);
+    canopyRoof.rotation.x = canopyAngle;
+    canopyRoof.castShadow = true;
+    canopyRoof.receiveShadow = true;
+    house.add(canopyRoof);
+
+    // Timber eaves beam underneath canopy edge
+    const canopyBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(canopySpan - 0.16, 0.1, 0.1),
+      mats.darkWoodMat,
+    );
+    canopyBeam.position.set(0, canopyY - 0.16, halfDepth + canopyDepth * 0.72);
+    house.add(canopyBeam);
+
+    // Timber corbel brackets supporting canopy
+    const bracketCount = 4;
+    for (let i = 0; i < bracketCount; i += 1) {
+      const bx =
+        -canopySpan * 0.42 +
+        (i / (bracketCount - 1)) * (canopySpan * 0.84);
+      const bracket = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.12, canopyDepth * 0.74),
+        mats.woodTrimMat,
+      );
+      bracket.position.set(bx, canopyY - 0.12, halfDepth + canopyDepth * 0.34);
+      house.add(bracket);
+    }
+  }
+
+  // Row of restrained red lanterns hung neatly from the eaves beam
+  if (lanternCount > 0) {
+    const lanternSpan = span * 0.62;
+    const lanternY = hasCanopy ? canopyY - 0.44 : eaveY - 0.52;
+    const lanternZ = hasCanopy ? halfDepth + 0.58 : halfDepth + 0.38;
+
+    for (let i = 0; i < lanternCount; i += 1) {
+      const t = lanternCount === 1 ? 0.5 : i / (lanternCount - 1);
+      const lx = -lanternSpan * 0.5 + t * lanternSpan;
+      house.add(createEaveLantern(lx, lanternY, lanternZ, mats));
+    }
+  }
+
+  // 6. Second-floor continuous dark-timber lattice long windows (二层连片深木格栅长窗)
+  if (stories === 2) {
+    const winW = span * 0.68;
+    const winH = Math.min(1.42, eaveY - 3.32);
+    const winCenterY = 3.26 + winH * 0.5;
+
+    const winPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(winW, winH, 0.08),
+      mats.windowMat,
+    );
+    winPanel.position.set(0, winCenterY, halfDepth + 0.03);
+    house.add(winPanel);
+
+    // 3D projecting timber sill & header lintel
+    const sill = new THREE.Mesh(
+      new THREE.BoxGeometry(winW + 0.24, 0.11, 0.2),
+      mats.darkWoodMat,
+    );
+    sill.position.set(0, winCenterY - winH * 0.5 - 0.04, halfDepth + 0.09);
+    sill.castShadow = true;
+    house.add(sill);
+
+    const header = new THREE.Mesh(
+      new THREE.BoxGeometry(winW + 0.22, 0.12, 0.16),
+      mats.darkWoodMat,
+    );
+    header.position.set(0, winCenterY + winH * 0.5 + 0.04, halfDepth + 0.07);
+    house.add(header);
+
+    // Vertical dark-timber mullions dividing the long window band
+    const mullions = 5;
+    for (let i = 0; i < mullions; i += 1) {
+      const mx = -winW * 0.5 + (i / (mullions - 1)) * winW;
+      const mullion = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, winH + 0.08, 0.12),
+        mats.darkWoodMat,
+      );
+      mullion.position.set(mx, winCenterY, halfDepth + 0.06);
+      house.add(mullion);
+    }
+  } else {
+    // 1.5-story house: compact upper timber lattice clerestory window
+    const winW = span * 0.46;
+    const winH = 0.66;
+    const winCenterY = eaveY - 0.56;
+    const winPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(winW, winH, 0.08),
+      mats.windowMat,
+    );
+    winPanel.position.set(0, winCenterY, halfDepth + 0.03);
+    house.add(winPanel);
+
+    const sill = new THREE.Mesh(
+      new THREE.BoxGeometry(winW + 0.18, 0.09, 0.16),
+      mats.darkWoodMat,
+    );
+    sill.position.set(0, winCenterY - winH * 0.5 - 0.03, halfDepth + 0.07);
+    house.add(sill);
+  }
+
+  // Position & orient house facing the canal
+  house.position.set(spec.x, STAGE_LAYOUT.houseTerraceY, spec.z);
+  house.rotation.y = spec.bank === 'west' ? Math.PI / 2 : -Math.PI / 2;
+  return house;
+}
+
+/**
+ * Builds a Jiangnan whitewashed courtyard wall with pitched dark-tile coping
+ * and traditional decorative lattice window opening (粉墙黛瓦院墙与漏窗).
+ */
+function buildCourtyardWall(
+  spec: CourtyardWallSpec,
+  mats: SharedHouseMaterials,
+): THREE.Group {
+  const wall = new THREE.Group();
+  const { length, height, windowStyle } = spec;
+  const thick = 0.26;
+
+  // Bluestone base plinth
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(length + 0.08, 0.34, thick + 0.08),
+    mats.plinthMat,
+  );
+  plinth.position.y = 0.17;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  attachInkEdges(plinth, 30, 0.28);
+  wall.add(plinth);
+
+  // Whitewashed wall body
+  const bodyH = height - 0.34;
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(length, bodyH, thick),
+    mats.wallMat,
+  );
+  body.position.y = 0.34 + bodyH * 0.5;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  attachInkEdges(body, 30, 0.22);
+  wall.add(body);
+
+  // Mini double-pitched grey-tile coping roof atop the courtyard wall
+  const capSlopeLen = 0.38;
+  const capAngle = 0.42;
+  const capMats = createTiledSlopeMaterial(
+    mats.baseTileTex,
+    length + 0.22,
+    capSlopeLen,
+    mats.slateCapMat,
+    mats.darkWoodMat,
+  );
+
+  for (const dir of [1, -1] as const) {
+    const capSlope = new THREE.Mesh(
+      new THREE.BoxGeometry(length + 0.22, 0.06, capSlopeLen),
+      capMats,
+    );
+    capSlope.position.set(0, height + 0.07, dir * 0.15);
+    capSlope.rotation.x = dir * capAngle;
+    capSlope.castShadow = true;
+    wall.add(capSlope);
+  }
+
+  const capRidge = new THREE.Mesh(
+    new THREE.BoxGeometry(length + 0.24, 0.08, 0.1),
+    mats.ridgeWhiteMat,
+  );
+  capRidge.position.y = height + 0.16;
+  wall.add(capRidge);
+
+  // Traditional decorative lattice window (漏窗) centered on both faces
+  if (windowStyle !== 'none') {
+    const winY = 0.34 + bodyH * 0.54;
+    const winR = Math.min(0.46, bodyH * 0.3);
+    const sides = windowStyle === 'octagon' ? 8 : 16;
+
+    // Dark recessed interior backing
+    const recess = new THREE.Mesh(
+      new THREE.CylinderGeometry(winR * 0.92, winR * 0.92, thick + 0.04, sides),
+      mats.courtyardVoidMat,
+    );
+    recess.rotation.x = Math.PI / 2;
+    recess.position.y = winY;
+    wall.add(recess);
+
+    // Outer sculpted grey-stone ring frame on both sides
+    for (const faceZ of [-1, 1] as const) {
+      const frame = new THREE.Mesh(
+        new THREE.TorusGeometry(winR, 0.055, 6, sides),
+        mats.slateCapMat,
+      );
+      frame.position.set(0, winY, faceZ * (thick * 0.5 + 0.015));
+      wall.add(frame);
+
+      // Delicate geometric lattice bars (十字 + 菱格花窗)
+      const barH = new THREE.Mesh(
+        new THREE.BoxGeometry(winR * 1.8, 0.036, 0.04),
+        mats.darkWoodMat,
+      );
+      barH.position.set(0, winY, faceZ * (thick * 0.5 + 0.02));
+      wall.add(barH);
+
+      const barV = new THREE.Mesh(
+        new THREE.BoxGeometry(0.036, winR * 1.8, 0.04),
+        mats.darkWoodMat,
+      );
+      barV.position.set(0, winY, faceZ * (thick * 0.5 + 0.02));
+      wall.add(barV);
+
+      const diamond = new THREE.Mesh(
+        new THREE.TorusGeometry(winR * 0.52, 0.024, 4, 4),
+        mats.darkWoodMat,
+      );
+      diamond.position.set(0, winY, faceZ * (thick * 0.5 + 0.022));
+      wall.add(diamond);
+    }
+  }
+
+  wall.position.set(spec.x, STAGE_LAYOUT.houseTerraceY, spec.z);
+  wall.rotation.y = spec.rotY;
+  return wall;
+}
+
+const HOUSE_SPECS: HouseSpec[] = [
+  // ================= WEST BANK (westHousePlot: x [-28, -11.5], z [-36, 44]) =================
+  // Front waterside row (临水前排: 错落进退, 桥头 z ∈ [-6, +6] 留白退让)
+  {
+    bank: 'west',
+    x: -14.8,
+    z: -28.0,
+    span: 10.4,
+    depth: 5.6,
+    eaveY: 4.85,
+    roofRise: 1.75,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 4,
+    hasCanopy: true,
+  },
+  {
+    bank: 'west',
+    x: -14.6,
+    z: -15.4,
+    span: 11.4,
+    depth: 5.8,
+    eaveY: 5.15,
+    roofRise: 1.85,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 4,
+    hasCanopy: true,
+  },
+  // Hero close-up waterside residence (south of bridge, featured in house-close-day.png)
+  {
+    bank: 'west',
+    x: -14.5,
+    z: 13.6,
+    span: 10.8,
+    depth: 5.8,
+    eaveY: 5.15,
+    roofRise: 1.85,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 5,
+    hasCanopy: true,
+  },
+  // Lower 1.5-story waterside teahouse for Jiangnan rhythm
+  {
+    bank: 'west',
+    x: -15.0,
+    z: 25.0,
+    span: 9.2,
+    depth: 5.4,
+    eaveY: 3.95,
+    roofRise: 1.65,
+    stories: 1,
+    horseHead: true,
+    lanternCount: 3,
+    hasCanopy: false,
+  },
+  {
+    bank: 'west',
+    x: -14.7,
+    z: 36.2,
+    span: 10.4,
+    depth: 5.6,
+    eaveY: 4.95,
+    roofRise: 1.8,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 4,
+    hasCanopy: true,
+  },
+
+  // West back row (后排高屋: 前低后高、错落遮挡)
+  {
+    bank: 'west',
+    x: -22.8,
+    z: -23.0,
+    span: 11.6,
+    depth: 6.2,
+    eaveY: 6.1,
+    roofRise: 2.05,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 0,
+    hasCanopy: false,
+  },
+  {
+    bank: 'west',
+    x: -22.2,
+    z: -1.6,
+    span: 11.2,
+    depth: 6.2,
+    eaveY: 5.9,
+    roofRise: 2.0,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 3,
+    hasCanopy: true,
+  },
+  {
+    bank: 'west',
+    x: -22.8,
+    z: 11.4,
+    span: 11.4,
+    depth: 6.2,
+    eaveY: 6.15,
+    roofRise: 2.05,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 0,
+    hasCanopy: false,
+  },
+  {
+    bank: 'west',
+    x: -22.6,
+    z: 25.2,
+    span: 10.8,
+    depth: 6.0,
+    eaveY: 5.85,
+    roofRise: 1.95,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 0,
+    hasCanopy: false,
+  },
+
+  // ================= EAST BANK (eastHousePlot: x [11.5, 28], z [-36, 44]) =================
+  // Front waterside row (keep x < 19.5 clear around bridge camera at [14.2, 5.4, 17.5])
+  {
+    bank: 'east',
+    x: 14.9,
+    z: -27.6,
+    span: 10.6,
+    depth: 5.6,
+    eaveY: 4.9,
+    roofRise: 1.78,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 4,
+    hasCanopy: true,
+  },
+  {
+    bank: 'east',
+    x: 14.7,
+    z: -14.8,
+    span: 11.0,
+    depth: 5.8,
+    eaveY: 5.1,
+    roofRise: 1.85,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 4,
+    hasCanopy: true,
+  },
+  {
+    bank: 'east',
+    x: 14.8,
+    z: 30.8,
+    span: 10.6,
+    depth: 5.6,
+    eaveY: 4.95,
+    roofRise: 1.8,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 4,
+    hasCanopy: true,
+  },
+
+  // East back row (后排高屋)
+  {
+    bank: 'east',
+    x: 22.8,
+    z: -22.2,
+    span: 11.4,
+    depth: 6.2,
+    eaveY: 6.05,
+    roofRise: 2.0,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 0,
+    hasCanopy: false,
+  },
+  {
+    bank: 'east',
+    x: 22.4,
+    z: -1.4,
+    span: 10.8,
+    depth: 6.0,
+    eaveY: 5.85,
+    roofRise: 1.98,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 3,
+    hasCanopy: true,
+  },
+  {
+    bank: 'east',
+    x: 23.0,
+    z: 15.8,
+    span: 11.4,
+    depth: 6.0,
+    eaveY: 6.0,
+    roofRise: 2.0,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 3,
+    hasCanopy: true,
+  },
+  {
+    bank: 'east',
+    x: 22.8,
+    z: 30.0,
+    span: 10.6,
+    depth: 6.0,
+    eaveY: 5.9,
+    roofRise: 1.95,
+    stories: 2,
+    horseHead: true,
+    lanternCount: 0,
+    hasCanopy: false,
+  },
+];
+
+const COURTYARD_WALL_SPECS: CourtyardWallSpec[] = [
+  // West bridge approach transition walls (桥头退让低矮漏窗院墙)
+  {
+    x: -12.6,
+    z: -6.8,
+    length: 5.2,
+    height: 2.05,
+    rotY: Math.PI / 2,
+    windowStyle: 'octagon',
+  },
+  {
+    x: -12.6,
+    z: 5.6,
+    length: 4.8,
+    height: 2.05,
+    rotY: Math.PI / 2,
+    windowStyle: 'circle',
+  },
+  // West courtyard connectors & far-north corner wall
+  {
+    x: -13.2,
+    z: -21.8,
+    length: 2.4,
+    height: 2.15,
+    rotY: Math.PI / 2,
+    windowStyle: 'octagon',
+  },
+  {
+    x: -14.2,
+    z: 19.7,
+    length: 1.5,
+    height: 2.05,
+    rotY: Math.PI / 2,
+    windowStyle: 'none',
+  },
+  {
+    x: -15.6,
+    z: -34.5,
+    length: 7.2,
+    height: 2.1,
+    rotY: 0,
+    windowStyle: 'octagon',
+  },
+
+  // East bridge approach transition walls
+  {
+    x: 12.6,
+    z: -6.5,
+    length: 5.0,
+    height: 2.05,
+    rotY: Math.PI / 2,
+    windowStyle: 'octagon',
+  },
+  {
+    x: 12.6,
+    z: 5.8,
+    length: 4.8,
+    height: 2.05,
+    rotY: Math.PI / 2,
+    windowStyle: 'circle',
+  },
+  // East garden wall framing the waterside setback courtyard (behind bridge camera x=14.2)
+  {
+    x: 18.2,
+    z: 14.5,
+    length: 8.6,
+    height: 2.15,
+    rotY: Math.PI / 2,
+    windowStyle: 'octagon',
+  },
+  {
+    x: 13.4,
+    z: -21.2,
+    length: 2.4,
+    height: 2.15,
+    rotY: Math.PI / 2,
+    windowStyle: 'circle',
+  },
+  {
+    x: 15.8,
+    z: -34.5,
+    length: 7.2,
+    height: 2.1,
+    rotY: 0,
+    windowStyle: 'octagon',
+  },
+];
+
+export function createWaterfrontHouses(scene: THREE.Scene): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'jiangnan-waterfront-houses';
+
+  const mats = createSharedMaterials();
+
+  for (const spec of HOUSE_SPECS) {
+    group.add(buildJiangnanHouse(spec, mats));
+  }
+
+  for (const wallSpec of COURTYARD_WALL_SPECS) {
+    group.add(buildCourtyardWall(wallSpec, mats));
+  }
+
+  scene.add(group);
+  return group;
+}

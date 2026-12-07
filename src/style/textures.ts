@@ -308,3 +308,364 @@ export function createMountainWashTexture(
   texture.needsUpdate = true;
   return texture;
 }
+
+/**
+ * Procedural Jiangnan small blue-grey roof tiles (小青瓦瓦垄贴图).
+ * Tile ribs run vertically along V (down the roof slope) and overlap courses run along U (ridge).
+ */
+export function createRoofTileTexture(
+  repeatX = 1,
+  repeatY = 1,
+): THREE.CanvasTexture {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Failed to acquire 2D canvas context for roof tile texture');
+  }
+
+  const rng = createRng(314159);
+
+  // Base slate-ink wash
+  ctx.fillStyle = '#47525a';
+  ctx.fillRect(0, 0, size, size);
+
+  const fluteCount = 24;
+  const fluteW = size / fluteCount;
+  const courseCount = 16;
+  const courseH = size / courseCount;
+
+  // 1. Vertical curved pantile flutes (瓦垄) running strictly top-to-bottom
+  for (let i = 0; i < fluteCount; i += 1) {
+    const x0 = i * fluteW;
+    const toneShift = Math.round((rng() - 0.5) * 10);
+
+    const fluteGrad = ctx.createLinearGradient(x0, 0, x0 + fluteW, 0);
+    fluteGrad.addColorStop(
+      0.0,
+      `rgb(${40 + toneShift}, ${46 + toneShift}, ${52 + toneShift})`,
+    );
+    fluteGrad.addColorStop(
+      0.16,
+      `rgb(${68 + toneShift}, ${77 + toneShift}, ${84 + toneShift})`,
+    );
+    fluteGrad.addColorStop(
+      0.42,
+      `rgb(${98 + toneShift}, ${108 + toneShift}, ${116 + toneShift})`,
+    );
+    fluteGrad.addColorStop(
+      0.66,
+      `rgb(${78 + toneShift}, ${87 + toneShift}, ${95 + toneShift})`,
+    );
+    fluteGrad.addColorStop(
+      0.88,
+      `rgb(${52 + toneShift}, ${59 + toneShift}, ${66 + toneShift})`,
+    );
+    fluteGrad.addColorStop(
+      1.0,
+      `rgb(${34 + toneShift}, ${39 + toneShift}, ${44 + toneShift})`,
+    );
+
+    ctx.fillStyle = fluteGrad;
+    ctx.fillRect(x0, 0, fluteW + 0.5, size);
+
+    // Crisp ink groove separating adjacent vertical tile rows
+    ctx.fillStyle = 'rgba(26, 28, 30, 0.58)';
+    ctx.fillRect(x0, 0, 2.2, size);
+
+    // Subtle cool-ash highlight along each tile crest
+    ctx.fillStyle = 'rgba(218, 224, 226, 0.14)';
+    ctx.fillRect(x0 + fluteW * 0.36, 0, fluteW * 0.14, size);
+  }
+
+  // 2. Horizontal overlapping tile courses (瓦片搭接横缝)
+  for (let r = 0; r < courseCount; r += 1) {
+    const y0 = r * courseH;
+
+    // Slight per-course tonal wash so rows feel hand-laid
+    ctx.fillStyle =
+      r % 2 === 0
+        ? 'rgba(244, 239, 230, 0.035)'
+        : 'rgba(28, 32, 36, 0.045)';
+    ctx.fillRect(0, y0, size, courseH);
+
+    for (let i = 0; i < fluteCount; i += 1) {
+      const x0 = i * fluteW;
+      const stagger = (i % 2) * 3;
+      const lipY = y0 + stagger;
+
+      // Cast shadow beneath each overlapping tile lip
+      ctx.strokeStyle = 'rgba(22, 24, 27, 0.52)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(x0 + 1, lipY);
+      ctx.quadraticCurveTo(x0 + fluteW * 0.5, lipY + 5.5, x0 + fluteW - 1, lipY);
+      ctx.stroke();
+
+      // Delicate pale chalk lip highlight above the seam
+      ctx.strokeStyle = 'rgba(225, 230, 230, 0.18)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x0 + 2, lipY - 2);
+      ctx.quadraticCurveTo(
+        x0 + fluteW * 0.5,
+        lipY + 3.2,
+        x0 + fluteW - 2,
+        lipY - 2,
+      );
+      ctx.stroke();
+    }
+  }
+
+  // 3. Gentle rain-wash ink patina & paper grain
+  for (let i = 0; i < 18; i += 1) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const rad = 36 + rng() * 90;
+    const blotch = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+    blotch.addColorStop(0, 'rgba(34, 42, 44, 0.12)');
+    blotch.addColorStop(1, 'rgba(34, 42, 44, 0)');
+    ctx.fillStyle = blotch;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  addPaperGrain(ctx, size, size, rng, 4200, 0.75);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Procedural Jiangnan lime-whitewashed plaster wall texture (粉墙肌理).
+ */
+export function createWhiteWallTexture(
+  repeatX = 1,
+  repeatY = 1,
+): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Failed to acquire 2D canvas context for white wall texture');
+  }
+
+  const rng = createRng(409611);
+
+  ctx.fillStyle = '#f2ede3';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle lime plaster tonal washes
+  for (let i = 0; i < 36; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const rad = 40 + rng() * 110;
+    const wash = ctx.createRadialGradient(x, y, 5, x, y, rad);
+    const warm = rng() > 0.45;
+    wash.addColorStop(
+      0,
+      warm ? 'rgba(232, 224, 208, 0.22)' : 'rgba(182, 184, 178, 0.12)',
+    );
+    wash.addColorStop(1, 'rgba(242, 237, 227, 0)');
+    ctx.fillStyle = wash;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle damp ink-mist weathering near the bottom skirt
+  const baseGrad = ctx.createLinearGradient(0, size * 0.72, 0, size);
+  baseGrad.addColorStop(0, 'rgba(92, 96, 94, 0)');
+  baseGrad.addColorStop(1, 'rgba(92, 96, 94, 0.14)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, size * 0.72, size, size * 0.28);
+
+  addPaperGrain(ctx, size, size, rng, 3000, 0.65);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Procedural Jiangnan dark-timber lattice long window texture (二层深木格栅长窗).
+ */
+export function createWoodLatticeWindowTexture(
+  panels = 4,
+): THREE.CanvasTexture {
+  const width = 512;
+  const height = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Failed to acquire 2D canvas context for lattice window texture');
+  }
+
+  const rng = createRng(552109);
+
+  // Dark Huizhou wood outer frame
+  ctx.fillStyle = '#332822';
+  ctx.fillRect(0, 0, width, height);
+
+  const pad = 10;
+  const panelW = (width - pad * 2) / panels;
+  const panelH = height - pad * 2;
+
+  for (let p = 0; p < panels; p += 1) {
+    const px = pad + p * panelW;
+    const py = pad;
+
+    // Warm translucent Xuan-paper backing with subtle interior shadow gradient
+    const paperGrad = ctx.createLinearGradient(px, py, px, py + panelH);
+    paperGrad.addColorStop(0, '#c9bfa9');
+    paperGrad.addColorStop(0.55, '#dcd2be');
+    paperGrad.addColorStop(1, '#bcae96');
+    ctx.fillStyle = paperGrad;
+    ctx.fillRect(px + 5, py + 5, panelW - 10, panelH - 10);
+
+    // Lower solid wooden wainscot skirt (裙板)
+    const skirtH = panelH * 0.22;
+    ctx.fillStyle = '#3c2f28';
+    ctx.fillRect(px + 4, py + panelH - skirtH, panelW - 8, skirtH - 4);
+
+    // Traditional fine square-grid lattice bars (格心)
+    const latticeTop = py + 5;
+    const latticeH = panelH - skirtH - 6;
+    const latticeLeft = px + 5;
+    const latticeW = panelW - 10;
+
+    ctx.strokeStyle = '#382b24';
+    ctx.lineWidth = 3.2;
+
+    const vCols = 3;
+    for (let c = 1; c < vCols; c += 1) {
+      const lx = latticeLeft + (c / vCols) * latticeW;
+      ctx.beginPath();
+      ctx.moveTo(lx, latticeTop);
+      ctx.lineTo(lx, latticeTop + latticeH);
+      ctx.stroke();
+    }
+
+    const hRows = 5;
+    for (let r = 1; r < hRows; r += 1) {
+      const ly = latticeTop + (r / hRows) * latticeH;
+      ctx.beginPath();
+      ctx.moveTo(latticeLeft, ly);
+      ctx.lineTo(latticeLeft + latticeW, ly);
+      ctx.stroke();
+    }
+
+    // Center accent frame motif in the middle cell
+    ctx.strokeStyle = '#2c221d';
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(
+      latticeLeft + latticeW * 0.22,
+      latticeTop + latticeH * 0.22,
+      latticeW * 0.56,
+      latticeH * 0.56,
+    );
+
+    // Panel stile border
+    ctx.strokeStyle = '#281f1a';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(px + 2.5, py + 2.5, panelW - 5, panelH - 5);
+  }
+
+  addPaperGrain(ctx, width, height, rng, 900, 0.5);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Procedural Jiangnan dark-timber plank doors (底层深木排门).
+ */
+export function createWoodDoorTexture(): THREE.CanvasTexture {
+  const width = 512;
+  const height = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Failed to acquire 2D canvas context for wood door texture');
+  }
+
+  const rng = createRng(778123);
+
+  ctx.fillStyle = '#2d231d';
+  ctx.fillRect(0, 0, width, height);
+
+  const leaves = 6;
+  const leafW = width / leaves;
+
+  for (let i = 0; i < leaves; i += 1) {
+    const x = i * leafW;
+    const tone = 48 + Math.round((rng() - 0.5) * 10);
+    ctx.fillStyle = `rgb(${tone + 10}, ${tone}, ${tone - 6})`;
+    ctx.fillRect(x + 3, 10, leafW - 6, height - 20);
+
+    // Upper transom lattice strip
+    const transomH = height * 0.22;
+    ctx.fillStyle = '#bfb49f';
+    ctx.fillRect(x + 10, 22, leafW - 20, transomH);
+    ctx.strokeStyle = '#2b211c';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x + 10, 22, leafW - 20, transomH);
+    ctx.beginPath();
+    ctx.moveTo(x + leafW * 0.5, 22);
+    ctx.lineTo(x + leafW * 0.5, 22 + transomH);
+    ctx.moveTo(x + 10, 22 + transomH * 0.5);
+    ctx.lineTo(x + leafW - 10, 22 + transomH * 0.5);
+    ctx.stroke();
+
+    // Recessed lower plank frame
+    ctx.strokeStyle = '#231b17';
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(x + 10, 22 + transomH + 18, leafW - 20, height - transomH - 64);
+
+    // Subtle aged-brass pull ring on center leaves
+    if (i === 2 || i === 3) {
+      ctx.strokeStyle = '#9c8353';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x + leafW * 0.5, height * 0.56, 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Horizontal rail bars
+  ctx.fillStyle = '#241c18';
+  ctx.fillRect(0, 0, width, 12);
+  ctx.fillRect(0, height - 14, width, 14);
+  ctx.fillRect(0, height * 0.28, width, 10);
+
+  addPaperGrain(ctx, width, height, rng, 1400, 0.55);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import './style/base.css';
 import { createArchBridge } from './models/archBridge';
+import { createWaterfrontHouses } from './models/houses';
+import { createOctagonalPagoda } from './models/pagoda';
 import { createAtmosphere } from './scene/atmosphere';
 import { CAMERA_PRESETS, parseCameraPreset } from './scene/cameras';
 import { createCanalStage } from './scene/canal';
@@ -59,11 +61,13 @@ function bootstrap(): void {
   controls.target.set(...camPreset.target);
   controls.update();
 
-  // Step 1 static ink-wash stage: atmosphere, lighting, canal + embankments + islet, single-arch bridge
+  // Static ink-wash stage: atmosphere, lighting, canal, arch bridge, Step 2 houses & pagoda
   createAtmosphere(scene, timePreset);
   createLighting(scene, timePreset);
   createCanalStage(scene, timePreset);
   createArchBridge(scene);
+  createWaterfrontHouses(scene);
+  createOctagonalPagoda(scene);
 
   const handleResize = (): void => {
     camera.aspect = window.innerWidth / window.innerHeight;
