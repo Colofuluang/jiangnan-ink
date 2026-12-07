@@ -1,12 +1,18 @@
 import * as THREE from 'three';
 import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
-import { INK_PALETTE } from '../style/palette';
+import { INK_PALETTE, TimeOfDay } from '../style/palette';
+import { createWoodLatticeEmissiveTexture } from '../style/step3Textures';
 import {
   createRoofTileTexture,
   createWhiteWallTexture,
   createWoodLatticeWindowTexture,
 } from '../style/textures';
+
+export interface PagodaController {
+  group: THREE.Group;
+  setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+}
 
 interface PagodaMaterials {
   stoneLightMat: THREE.MeshStandardMaterial;
@@ -50,9 +56,13 @@ function createPagodaMaterials(): PagodaMaterials {
       color: '#4b382e',
       roughness: 0.88,
     }),
-    windowMat: createMatteMaterial({
+    windowMat: new THREE.MeshStandardMaterial({
       map: createWoodLatticeWindowTexture(2),
+      emissive: new THREE.Color('#f2ba6e'),
+      emissiveMap: createWoodLatticeEmissiveTexture(2),
+      emissiveIntensity: 0,
       roughness: 0.86,
+      metalness: 0,
     }),
     ridgeWhiteMat: createMatteMaterial({
       color: '#e3dfd6',
@@ -445,7 +455,10 @@ function createGoldenFinial(mats: PagodaMaterials): THREE.Group {
   return finial;
 }
 
-export function createOctagonalPagoda(scene: THREE.Scene): THREE.Group {
+export function createOctagonalPagoda(
+  scene: THREE.Scene,
+  initialTime: TimeOfDay = 'day',
+): PagodaController {
   const pagoda = new THREE.Group();
   pagoda.name = 'distant-octagonal-pagoda';
 
@@ -595,6 +608,17 @@ export function createOctagonalPagoda(scene: THREE.Scene): THREE.Group {
   finial.position.y = curY + 1.82;
   pagoda.add(finial);
 
+  const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
+    if (timeOfDay === 'day') {
+      mats.windowMat.emissiveIntensity = 0;
+    } else if (timeOfDay === 'dusk') {
+      mats.windowMat.emissiveIntensity = 0.35;
+    } else {
+      mats.windowMat.emissiveIntensity = 0.72;
+    }
+  };
+
+  setTimeOfDay(initialTime);
   scene.add(pagoda);
-  return pagoda;
+  return { group: pagoda, setTimeOfDay };
 }

@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
-import { INK_PALETTE } from '../style/palette';
+import { INK_PALETTE, TimeOfDay } from '../style/palette';
+import { createWoodLatticeEmissiveTexture } from '../style/step3Textures';
 import {
   createRoofTileTexture,
   createWhiteWallTexture,
   createWoodDoorTexture,
   createWoodLatticeWindowTexture,
 } from '../style/textures';
+
+export interface HousesController {
+  group: THREE.Group;
+  setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+}
 
 interface HouseSpec {
   bank: 'west' | 'east';
@@ -81,13 +87,20 @@ function createSharedMaterials(): SharedHouseMaterials {
       map: createWoodDoorTexture(),
       roughness: 0.88,
     }),
-    windowMat: createMatteMaterial({
+    windowMat: new THREE.MeshStandardMaterial({
       map: createWoodLatticeWindowTexture(4),
+      emissive: new THREE.Color('#f5bd6e'),
+      emissiveMap: createWoodLatticeEmissiveTexture(4),
+      emissiveIntensity: 0,
       roughness: 0.86,
+      metalness: 0,
     }),
-    lanternRedMat: createMatteMaterial({
+    lanternRedMat: new THREE.MeshStandardMaterial({
       color: '#b83d32',
+      emissive: new THREE.Color('#e85636'),
+      emissiveIntensity: 0.04,
       roughness: 0.72,
+      metalness: 0,
     }),
     lanternGoldMat: createMatteMaterial({
       color: '#b6924f',
@@ -1055,7 +1068,10 @@ const COURTYARD_WALL_SPECS: CourtyardWallSpec[] = [
   },
 ];
 
-export function createWaterfrontHouses(scene: THREE.Scene): THREE.Group {
+export function createWaterfrontHouses(
+  scene: THREE.Scene,
+  initialTime: TimeOfDay = 'day',
+): HousesController {
   const group = new THREE.Group();
   group.name = 'jiangnan-waterfront-houses';
 
@@ -1069,6 +1085,46 @@ export function createWaterfrontHouses(scene: THREE.Scene): THREE.Group {
     group.add(buildCourtyardWall(wallSpec, mats));
   }
 
+  // Restrained warm waterfront point lights casting gentle amber glow onto eaves & water at dusk/night
+  const warmLightCoords: Array<[number, number, number]> = [
+    [-10.4, 4.4, -15.4],
+    [-10.4, 4.4, 13.6],
+    [-10.4, 3.8, 25.0],
+    [10.4, 4.4, -14.8],
+    [10.4, 4.4, -27.6],
+    [10.4, 4.4, 30.8],
+  ];
+  const warmLights: THREE.PointLight[] = [];
+  for (const [lx, ly, lz] of warmLightCoords) {
+    const light = new THREE.PointLight('#f5b567', 0, 16, 1.8);
+    light.position.set(lx, ly, lz);
+    group.add(light);
+    warmLights.push(light);
+  }
+
+  const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
+    if (timeOfDay === 'day') {
+      mats.windowMat.emissiveIntensity = 0;
+      mats.lanternRedMat.emissiveIntensity = 0.04;
+      for (const light of warmLights) {
+        light.intensity = 0;
+      }
+    } else if (timeOfDay === 'dusk') {
+      mats.windowMat.emissiveIntensity = 0.45;
+      mats.lanternRedMat.emissiveIntensity = 0.55;
+      for (const light of warmLights) {
+        light.intensity = 0.75;
+      }
+    } else {
+      mats.windowMat.emissiveIntensity = 0.96;
+      mats.lanternRedMat.emissiveIntensity = 1.08;
+      for (const light of warmLights) {
+        light.intensity = 2.15;
+      }
+    }
+  };
+
+  setTimeOfDay(initialTime);
   scene.add(group);
-  return group;
+  return { group, setTimeOfDay };
 }

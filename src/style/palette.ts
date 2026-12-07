@@ -1,4 +1,5 @@
 export type TimeOfDay = 'day' | 'dusk' | 'night';
+export type WeatherType = 'clear' | 'rain';
 
 export const INK_PALETTE = {
   xuanPaper: '#f4efe6',
@@ -20,6 +21,7 @@ export interface TimePreset {
   skyHorizon: string;
   fogColor: string;
   fogDensity: number;
+  rainFogDensity: number;
   hemiSky: string;
   hemiGround: string;
   hemiIntensity: number;
@@ -30,6 +32,8 @@ export interface TimePreset {
   fillIntensity: number;
   waterColor: string;
   mountainLayers: [string, string, string];
+  rainColor: string;
+  rainOpacity: number;
 }
 
 export const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
@@ -39,6 +43,7 @@ export const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
     skyHorizon: '#f4efe6',
     fogColor: '#f2ede3',
     fogDensity: 0.0082,
+    rainFogDensity: 0.0112,
     hemiSky: '#faf6ee',
     hemiGround: '#8b9691',
     hemiIntensity: 1.15,
@@ -49,40 +54,49 @@ export const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
     fillIntensity: 0.42,
     waterColor: '#8ea7a2',
     mountainLayers: ['#8c9c9d', '#a9b5b4', '#c7cfcc'],
+    rainColor: '#d9e3e1',
+    rainOpacity: 0.34,
   },
   dusk: {
-    skyTop: '#a8a9b2',
-    skyMid: '#d9c5b4',
-    skyHorizon: '#ead4bc',
-    fogColor: '#e4cfba',
-    fogDensity: 0.0095,
-    hemiSky: '#f4dec6',
-    hemiGround: '#6f6c6b',
-    hemiIntensity: 0.92,
-    sunColor: '#f7c592',
-    sunIntensity: 1.15,
-    sunPosition: [-28, 18, -16],
-    fillColor: '#9eb0ba',
-    fillIntensity: 0.38,
-    waterColor: '#7c9292',
-    mountainLayers: ['#747d86', '#94989d', '#b8b3b0'],
+    skyTop: '#8e96a6',
+    skyMid: '#ccaeb0',
+    skyHorizon: '#e5ccb6',
+    fogColor: '#dfc6b2',
+    fogDensity: 0.0094,
+    rainFogDensity: 0.0124,
+    hemiSky: '#f0d8c0',
+    hemiGround: '#5f656d',
+    hemiIntensity: 0.88,
+    sunColor: '#f5be88',
+    sunIntensity: 1.05,
+    sunPosition: [-28, 17, -16],
+    fillColor: '#8ea3b2',
+    fillIntensity: 0.4,
+    waterColor: '#6f878c',
+    mountainLayers: ['#66727f', '#858d97', '#aba8ab'],
+    rainColor: '#e2d7cd',
+    rainOpacity: 0.3,
   },
   night: {
-    skyTop: '#1b242c',
-    skyMid: '#26333d',
-    skyHorizon: '#35444e',
-    fogColor: '#2d3b44',
-    fogDensity: 0.0105,
-    hemiSky: '#7d95a8',
-    hemiGround: '#242e33',
-    hemiIntensity: 0.62,
-    sunColor: '#c9d9e8',
-    sunIntensity: 0.65,
+    // Ink-indigo misty night (青黛墨蓝夜雾), never pitch black
+    skyTop: '#16232e',
+    skyMid: '#213340',
+    skyHorizon: '#2e4350',
+    fogColor: '#273a46',
+    fogDensity: 0.0098,
+    rainFogDensity: 0.0128,
+    hemiSky: '#7d9db5',
+    hemiGround: '#24343c',
+    hemiIntensity: 0.68,
+    sunColor: '#bfd4e6',
+    sunIntensity: 0.58,
     sunPosition: [-18, 28, -22],
-    fillColor: '#4e6372',
-    fillIntensity: 0.3,
-    waterColor: '#435a5e',
-    mountainLayers: ['#243139', '#314049', '#41525b'],
+    fillColor: '#4c6678',
+    fillIntensity: 0.34,
+    waterColor: '#364d56',
+    mountainLayers: ['#1f303b', '#2b3e4a', '#394f5c'],
+    rainColor: '#9eb8c7',
+    rainOpacity: 0.28,
   },
 };
 
@@ -91,4 +105,11 @@ export function parseTimeOfDay(raw: string | null): TimeOfDay {
     return raw;
   }
   return 'day';
+}
+
+export function parseWeather(raw: string | null): WeatherType {
+  if (raw === 'rain') {
+    return 'rain';
+  }
+  return 'clear';
 }

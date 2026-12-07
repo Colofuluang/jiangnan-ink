@@ -5,15 +5,19 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 const ROOT_DIR = process.cwd();
-const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step2-shots');
+const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step3-shots');
 const PORT = 4177;
 const BASE_URL = `http://localhost:${PORT}`;
 
 const SHOTS = [
-  { name: 'bridge-day.png', query: '?cam=bridge&time=day' },
-  { name: 'overview-day.png', query: '?cam=overview&time=day' },
-  { name: 'pagoda-day.png', query: '?cam=pagoda&time=day' },
-  { name: 'house-close-day.png', query: '?cam=house-close&time=day' },
+  { name: 'bridge-day.png', query: '?cam=bridge&time=day&weather=clear' },
+  { name: 'overview-day.png', query: '?cam=overview&time=day&weather=clear' },
+  { name: 'dusk-rain.png', query: '?cam=bridge&time=dusk&weather=rain' },
+  {
+    name: 'night-lanterns.png',
+    query: '?cam=bridge&time=night&weather=clear&lanterns=6',
+  },
+  { name: 'boat-close-day.png', query: '?cam=boat&time=day&weather=clear' },
 ];
 
 async function launchBrowser() {

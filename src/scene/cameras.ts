@@ -1,4 +1,9 @@
-export type CameraPresetName = 'bridge' | 'overview' | 'pagoda' | 'house-close';
+export type CameraPresetName =
+  | 'bridge'
+  | 'overview'
+  | 'pagoda'
+  | 'house-close'
+  | 'boat';
 
 export interface CameraPreset {
   position: [number, number, number];
@@ -27,10 +32,20 @@ export const CAMERA_PRESETS: Record<CameraPresetName, CameraPreset> = {
     target: [-13.6, 5.1, 12.8],
     fov: 34,
   },
+  boat: {
+    position: [9.2, 3.0, 17.6],
+    target: [0.35, 1.45, 10.5],
+    fov: 36,
+  },
 };
 
 export function parseCameraPreset(raw: string | null): CameraPresetName {
-  if (raw === 'overview' || raw === 'pagoda' || raw === 'house-close') {
+  if (
+    raw === 'overview' ||
+    raw === 'pagoda' ||
+    raw === 'house-close' ||
+    raw === 'boat'
+  ) {
     return raw;
   }
   return 'bridge';

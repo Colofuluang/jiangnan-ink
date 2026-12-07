@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { INK_PALETTE, TimePreset } from '../style/palette';
+import { INK_PALETTE, TIME_PRESETS, TimeOfDay } from '../style/palette';
+import { createSoftGlowTexture } from '../style/step3Textures';
 import {
   createBluestoneFlagstoneTexture,
   createCanalWaterTexture,
@@ -7,6 +8,12 @@ import {
 } from '../style/textures';
 import { attachInkEdges, createMatteMaterial } from './inkHelper';
 import { STAGE_LAYOUT } from './layout';
+
+export interface CanalController {
+  group: THREE.Group;
+  apply: (timeOfDay: TimeOfDay) => void;
+  update: (dt: number, elapsed: number) => void;
+}
 
 function createWatersideStairs(
   side: -1 | 1,
@@ -41,7 +48,6 @@ function createWatersideStairs(
     group.add(mesh);
   }
 
-  // Flanking full-height stone cheek walls grounded to riverbed
   const cheekHeight = STAGE_LAYOUT.bankTopY - STAGE_LAYOUT.riverBedY - 0.14;
   for (const dz of [-1, 1] as const) {
     const cheek = new THREE.Mesh(
@@ -64,8 +70,8 @@ function createWatersideStairs(
 
 export function createCanalStage(
   scene: THREE.Scene,
-  preset: TimePreset,
-): THREE.Group {
+  initialTime: TimeOfDay,
+): CanalController {
   const group = new THREE.Group();
   group.name = 'canal-stage';
 
@@ -93,10 +99,10 @@ export function createCanalStage(
 
   const waterTex = createCanalWaterTexture();
   const waterMat = createMatteMaterial({
-    color: preset.waterColor,
+    color: TIME_PRESETS[initialTime].waterColor,
     map: waterTex,
-    roughness: 0.8,
-    metalness: 0.04,
+    roughness: 0.78,
+    metalness: 0.06,
     transparent: true,
     opacity: 0.9,
   });
@@ -116,8 +122,49 @@ export function createCanalStage(
   });
   const reflection = new THREE.Mesh(reflectionGeo, reflectionMat);
   reflection.rotation.x = -Math.PI / 2;
-  reflection.position.set(0, waterY + 0.015, STAGE_LAYOUT.bridgeZ);
+  reflection.position.set(0, waterY + 0.014, STAGE_LAYOUT.bridgeZ);
   group.add(reflection);
+
+  // Soft warm night/dusk water reflection ribbons along the canal banks
+  const glowTex = createSoftGlowTexture();
+  const bankGlowMat = new THREE.MeshBasicMaterial({
+    map: glowTex,
+    color: '#f2b86d',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const bankReflectionSpots: Array<{
+    mesh: THREE.Mesh;
+    phase: number;
+    baseScaleX: number;
+  }> = [];
+
+  const reflectionCoords: Array<[number, number, number, number]> = [
+    [-4.3, -27.5, 2.8, 7.6],
+    [-4.3, -15.2, 2.9, 8.2],
+    [-4.3, 13.6, 2.9, 8.4],
+    [-4.4, 24.8, 2.6, 6.8],
+    [4.3, -27.2, 2.8, 7.6],
+    [4.3, -14.8, 2.9, 8.2],
+    [4.3, 30.2, 2.7, 7.4],
+  ];
+
+  const glowGeo = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < reflectionCoords.length; i += 1) {
+    const spot = reflectionCoords[i];
+    if (!spot) {
+      continue;
+    }
+    const [rx, rz, sx, sz] = spot;
+    const mesh = new THREE.Mesh(glowGeo, bankGlowMat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(rx, waterY + 0.016, rz);
+    mesh.scale.set(sx, sz, 1);
+    group.add(mesh);
+    bankReflectionSpots.push({ mesh, phase: i * 1.15, baseScaleX: sx });
+  }
 
   // Shared procedural stone materials
   const embankmentWallTex = createStoneMasonryTexture(16, 1, true);
@@ -144,7 +191,7 @@ export function createCanalStage(
     roughness: 0.95,
   });
 
-  // 2. Both banks: embankments, coping stones, flagstone promenades & Step 2 house plots
+  // 2. Both banks: embankments, coping stones, flagstone promenades & house plots
   const bankHeight = bankTopY - riverBedY;
   const bankLen = bankZMax - bankZMin;
   const bankCenterZ = (bankZMin + bankZMax) * 0.5;
@@ -152,7 +199,6 @@ export function createCanalStage(
   const totalBankWidth = promenadeWidth + plotDepth;
 
   for (const side of [-1, 1] as const) {
-    // Dressed bluestone embankment wall (青石驳岸)
     const wallWidth = 0.7;
     const wall = new THREE.Mesh(
       new THREE.BoxGeometry(wallWidth, bankHeight, bankLen),
@@ -168,7 +214,6 @@ export function createCanalStage(
     attachInkEdges(wall, 32, 0.34);
     group.add(wall);
 
-    // Overhanging bluestone coping stones along the quay edge (压顶条石)
     const coping = new THREE.Mesh(
       new THREE.BoxGeometry(0.62, 0.16, bankLen + 0.12),
       copingMat,
@@ -183,7 +228,6 @@ export function createCanalStage(
     attachInkEdges(coping, 30, 0.36);
     group.add(coping);
 
-    // Far-lake end coping bar framing the bank edge facing the distant water islet
     const endCoping = new THREE.Mesh(
       new THREE.BoxGeometry(totalBankWidth + 0.2, 0.18, 0.58),
       copingMat,
@@ -198,7 +242,6 @@ export function createCanalStage(
     attachInkEdges(endCoping, 30, 0.34);
     group.add(endCoping);
 
-    // Riverside bluestone flagstone promenade (青石板拼缝步道)
     const promMesh = new THREE.Mesh(
       new THREE.BoxGeometry(promenadeWidth, bankHeight, bankLen),
       promenadeMat,
@@ -211,7 +254,6 @@ export function createCanalStage(
     promMesh.receiveShadow = true;
     group.add(promMesh);
 
-    // Subtle bluestone divider curb between promenade and reserved house terrace
     const curbX = side * (canalHalfWidth + promenadeWidth);
     const curb = new THREE.Mesh(
       new THREE.BoxGeometry(0.28, 0.12, bankLen),
@@ -223,7 +265,6 @@ export function createCanalStage(
     attachInkEdges(curb, 35, 0.28);
     group.add(curb);
 
-    // Reserved wide bluestone house plot (Step 2 粉墙黛瓦民居地块)
     const plotHeight = houseTerraceY - riverBedY;
     const plotMesh = new THREE.Mesh(
       new THREE.BoxGeometry(plotDepth, plotHeight, bankLen),
@@ -243,7 +284,7 @@ export function createCanalStage(
   group.add(createWatersideStairs(-1, 10.5, embankmentWallMat, copingMat));
   group.add(createWatersideStairs(1, -12.0, embankmentWallMat, copingMat));
 
-  // 3. Distant river islet reserved for Step 2's octagonal pagoda (远岸水洲地块)
+  // 3. Distant river islet for the octagonal pagoda (远岸水洲地块)
   const isletGroup = new THREE.Group();
   isletGroup.name = 'pagoda-islet';
   isletGroup.position.set(pagodaIslet.x, 0, pagodaIslet.z);
@@ -276,7 +317,6 @@ export function createCanalStage(
   attachInkEdges(isletBody, 28, 0.3);
   isletGroup.add(isletBody);
 
-  // Stone coping rim around the islet plateau
   const isletRim = new THREE.Mesh(
     new THREE.CylinderGeometry(
       pagodaIslet.radius + 0.24,
@@ -292,7 +332,6 @@ export function createCanalStage(
   attachInkEdges(isletRim, 28, 0.34);
   isletGroup.add(isletRim);
 
-  // Subtle central octagonal foundation pad indicating Step 2 pagoda plinth zone
   const padMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(4.8, 5.1, 0.22, 8),
     copingMat,
@@ -305,6 +344,38 @@ export function createCanalStage(
 
   group.add(isletGroup);
 
+  const apply = (timeOfDay: TimeOfDay): void => {
+    const preset = TIME_PRESETS[timeOfDay];
+    waterMat.color.set(preset.waterColor);
+    waterMat.roughness = timeOfDay === 'night' ? 0.56 : 0.78;
+    waterMat.metalness = timeOfDay === 'night' ? 0.16 : 0.06;
+
+    if (timeOfDay === 'day') {
+      bankGlowMat.opacity = 0;
+      reflectionMat.color.set('#465d5b');
+      reflectionMat.opacity = 0.24;
+    } else if (timeOfDay === 'dusk') {
+      bankGlowMat.opacity = 0.2;
+      reflectionMat.color.set('#37494c');
+      reflectionMat.opacity = 0.3;
+    } else {
+      bankGlowMat.opacity = 0.42;
+      reflectionMat.color.set('#1a272f');
+      reflectionMat.opacity = 0.42;
+    }
+  };
+
+  const update = (dt: number, elapsed: number): void => {
+    waterTex.offset.y -= dt * 0.016;
+    if (bankGlowMat.opacity > 0.005) {
+      for (const spot of bankReflectionSpots) {
+        spot.mesh.scale.x =
+          spot.baseScaleX * (0.94 + 0.08 * Math.sin(elapsed * 1.4 + spot.phase));
+      }
+    }
+  };
+
+  apply(initialTime);
   scene.add(group);
-  return group;
+  return { group, apply, update };
 }

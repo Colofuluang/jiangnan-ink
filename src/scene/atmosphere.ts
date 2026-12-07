@@ -1,6 +1,13 @@
 import * as THREE from 'three';
-import { TimePreset } from '../style/palette';
-import { createMountainWashTexture, createSkyGradientTexture } from '../style/textures';
+import {
+  TIME_PRESETS,
+  TimeOfDay,
+  WeatherType,
+} from '../style/palette';
+import {
+  createMountainWashTexture,
+  createSkyGradientTexture,
+} from '../style/textures';
 
 interface MountainBandSpec {
   radius: number;
@@ -8,13 +15,19 @@ interface MountainBandSpec {
   minHeight: number;
   maxHeight: number;
   seedOffset: number;
-  color: string;
   opacity: number;
+  layerIndex: 0 | 1 | 2;
+}
+
+export interface AtmosphereController {
+  group: THREE.Group;
+  apply: (timeOfDay: TimeOfDay, weather: WeatherType) => void;
+  dispose: () => void;
 }
 
 function buildMountainRibbon(
   spec: MountainBandSpec,
-  fogColor: string,
+  texture: THREE.CanvasTexture,
 ): THREE.Mesh {
   const segments = 128;
   const arcStart = -Math.PI * 0.82;
@@ -27,11 +40,9 @@ function buildMountainRibbon(
   for (let i = 0; i <= segments; i += 1) {
     const t = i / segments;
     const angle = arcStart + (arcEnd - arcStart) * t;
-    // Centered on -Z horizon
     const x = Math.sin(angle) * spec.radius;
     const z = -Math.cos(angle) * spec.radius;
 
-    // Gentle shan-shui multi-harmonic ridge silhouette
     const p = t * Math.PI * 2 + spec.seedOffset;
     const ridgeNoise =
       0.5 +
@@ -39,7 +50,6 @@ function buildMountainRibbon(
       0.16 * Math.sin(p * 4.3 + 1.9) +
       0.1 * Math.cos(p * 7.1 + 0.4);
 
-    // Taper smoothly toward the outer flanks
     const flankFade = Math.sin(t * Math.PI);
     const height =
       spec.minHeight +
@@ -47,11 +57,9 @@ function buildMountainRibbon(
         Math.max(0.08, ridgeNoise) *
         (0.45 + 0.55 * flankFade);
 
-    // Bottom vertex (v = 0 -> bottom of canvas -> mistColor)
     positions.push(x, spec.baseY, z);
     uvs.push(t, 0);
 
-    // Top ridge vertex (v = 1 -> top of canvas -> crestColor)
     positions.push(x, spec.baseY + height, z);
     uvs.push(t, 1);
 
@@ -70,7 +78,6 @@ function buildMountainRibbon(
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
 
-  const texture = createMountainWashTexture(spec.color, fogColor);
   const material = new THREE.MeshBasicMaterial({
     map: texture,
     transparent: true,
@@ -87,23 +94,82 @@ function buildMountainRibbon(
 
 export function createAtmosphere(
   scene: THREE.Scene,
-  preset: TimePreset,
-): THREE.Group {
-  scene.background = new THREE.Color(preset.fogColor);
-  scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
-
+  initialTime: TimeOfDay,
+  initialWeather: WeatherType = 'clear',
+): AtmosphereController {
   const group = new THREE.Group();
   group.name = 'atmosphere';
 
-  // Xuan-paper vertical gradient sky dome
+  // Pre-cache sky & mountain wash textures for instant, leak-free time switching
+  const skyTexCache: Record<TimeOfDay, THREE.CanvasTexture> = {
+    day: createSkyGradientTexture(
+      TIME_PRESETS.day.skyTop,
+      TIME_PRESETS.day.skyMid,
+      TIME_PRESETS.day.skyHorizon,
+    ),
+    dusk: createSkyGradientTexture(
+      TIME_PRESETS.dusk.skyTop,
+      TIME_PRESETS.dusk.skyMid,
+      TIME_PRESETS.dusk.skyHorizon,
+    ),
+    night: createSkyGradientTexture(
+      TIME_PRESETS.night.skyTop,
+      TIME_PRESETS.night.skyMid,
+      TIME_PRESETS.night.skyHorizon,
+    ),
+  };
+
+  const mountainTexCache: Record<
+    TimeOfDay,
+    [THREE.CanvasTexture, THREE.CanvasTexture, THREE.CanvasTexture]
+  > = {
+    day: [
+      createMountainWashTexture(
+        TIME_PRESETS.day.mountainLayers[0],
+        TIME_PRESETS.day.fogColor,
+      ),
+      createMountainWashTexture(
+        TIME_PRESETS.day.mountainLayers[1],
+        TIME_PRESETS.day.fogColor,
+      ),
+      createMountainWashTexture(
+        TIME_PRESETS.day.mountainLayers[2],
+        TIME_PRESETS.day.fogColor,
+      ),
+    ],
+    dusk: [
+      createMountainWashTexture(
+        TIME_PRESETS.dusk.mountainLayers[0],
+        TIME_PRESETS.dusk.fogColor,
+      ),
+      createMountainWashTexture(
+        TIME_PRESETS.dusk.mountainLayers[1],
+        TIME_PRESETS.dusk.fogColor,
+      ),
+      createMountainWashTexture(
+        TIME_PRESETS.dusk.mountainLayers[2],
+        TIME_PRESETS.dusk.fogColor,
+      ),
+    ],
+    night: [
+      createMountainWashTexture(
+        TIME_PRESETS.night.mountainLayers[0],
+        TIME_PRESETS.night.fogColor,
+      ),
+      createMountainWashTexture(
+        TIME_PRESETS.night.mountainLayers[1],
+        TIME_PRESETS.night.fogColor,
+      ),
+      createMountainWashTexture(
+        TIME_PRESETS.night.mountainLayers[2],
+        TIME_PRESETS.night.fogColor,
+      ),
+    ],
+  };
+
   const skyGeo = new THREE.SphereGeometry(210, 32, 24);
-  const skyTex = createSkyGradientTexture(
-    preset.skyTop,
-    preset.skyMid,
-    preset.skyHorizon,
-  );
   const skyMat = new THREE.MeshBasicMaterial({
-    map: skyTex,
+    map: skyTexCache[initialTime],
     side: THREE.BackSide,
     fog: false,
     depthWrite: false,
@@ -112,8 +178,6 @@ export function createAtmosphere(
   skyDome.renderOrder = -2;
   group.add(skyDome);
 
-  // 3 layered distant ink-wash mountain silhouettes melting into FogExp2
-  const [nearColor, midColor, farColor] = preset.mountainLayers;
   const bands: MountainBandSpec[] = [
     {
       radius: 138,
@@ -121,8 +185,8 @@ export function createAtmosphere(
       minHeight: 16,
       maxHeight: 42,
       seedOffset: 0.4,
-      color: farColor,
       opacity: 0.72,
+      layerIndex: 2,
     },
     {
       radius: 112,
@@ -130,8 +194,8 @@ export function createAtmosphere(
       minHeight: 11,
       maxHeight: 30,
       seedOffset: 2.35,
-      color: midColor,
       opacity: 0.82,
+      layerIndex: 1,
     },
     {
       radius: 88,
@@ -139,15 +203,63 @@ export function createAtmosphere(
       minHeight: 7,
       maxHeight: 20,
       seedOffset: 4.15,
-      color: nearColor,
       opacity: 0.88,
+      layerIndex: 0,
     },
   ];
 
+  const mountainEntries: Array<{
+    material: THREE.MeshBasicMaterial;
+    layerIndex: 0 | 1 | 2;
+  }> = [];
+
   for (const band of bands) {
-    group.add(buildMountainRibbon(band, preset.fogColor));
+    const mesh = buildMountainRibbon(
+      band,
+      mountainTexCache[initialTime][band.layerIndex],
+    );
+    mountainEntries.push({
+      material: mesh.material as THREE.MeshBasicMaterial,
+      layerIndex: band.layerIndex,
+    });
+    group.add(mesh);
   }
 
+  const bgColor = new THREE.Color();
+  const fog = new THREE.FogExp2(
+    TIME_PRESETS[initialTime].fogColor,
+    TIME_PRESETS[initialTime].fogDensity,
+  );
+  scene.background = bgColor;
+  scene.fog = fog;
+
+  const apply = (timeOfDay: TimeOfDay, weather: WeatherType): void => {
+    const preset = TIME_PRESETS[timeOfDay];
+    bgColor.set(preset.fogColor);
+    fog.color.set(preset.fogColor);
+    fog.density =
+      weather === 'rain' ? preset.rainFogDensity : preset.fogDensity;
+
+    skyMat.map = skyTexCache[timeOfDay];
+    skyMat.needsUpdate = true;
+
+    for (const entry of mountainEntries) {
+      entry.material.map = mountainTexCache[timeOfDay][entry.layerIndex];
+      entry.material.needsUpdate = true;
+    }
+  };
+
+  apply(initialTime, initialWeather);
   scene.add(group);
-  return group;
+
+  const dispose = (): void => {
+    for (const key of ['day', 'dusk', 'night'] as const) {
+      skyTexCache[key].dispose();
+      for (const tex of mountainTexCache[key]) {
+        tex.dispose();
+      }
+    }
+  };
+
+  return { group, apply, dispose };
 }

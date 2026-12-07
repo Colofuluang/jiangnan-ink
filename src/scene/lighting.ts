@@ -1,14 +1,25 @@
 import * as THREE from 'three';
-import { TimePreset } from '../style/palette';
+import {
+  TIME_PRESETS,
+  TimeOfDay,
+  WeatherType,
+} from '../style/palette';
+
+export interface LightingController {
+  group: THREE.Group;
+  apply: (timeOfDay: TimeOfDay, weather: WeatherType) => void;
+}
 
 export function createLighting(
   scene: THREE.Scene,
-  preset: TimePreset,
-): THREE.Group {
+  initialTime: TimeOfDay,
+  initialWeather: WeatherType = 'clear',
+): LightingController {
   const group = new THREE.Group();
   group.name = 'lighting';
 
-  // Soft paper-bounce hemisphere illumination
+  const preset = TIME_PRESETS[initialTime];
+
   const hemiLight = new THREE.HemisphereLight(
     preset.hemiSky,
     preset.hemiGround,
@@ -17,7 +28,6 @@ export function createLighting(
   hemiLight.position.set(0, 48, 0);
   group.add(hemiLight);
 
-  // Soft warm-white key light casting gentle ink shadows
   const keyLight = new THREE.DirectionalLight(
     preset.sunColor,
     preset.sunIntensity,
@@ -35,7 +45,6 @@ export function createLighting(
   keyLight.shadow.normalBias = 0.025;
   group.add(keyLight);
 
-  // Subtle celadon fill from opposite side to keep shadow faces airy and ink-like
   const fillLight = new THREE.DirectionalLight(
     preset.fillColor,
     preset.fillIntensity,
@@ -43,6 +52,24 @@ export function createLighting(
   fillLight.position.set(-22, 18, -14);
   group.add(fillLight);
 
+  const apply = (timeOfDay: TimeOfDay, weather: WeatherType): void => {
+    const p = TIME_PRESETS[timeOfDay];
+    const rainDim = weather === 'rain' ? 0.84 : 1.0;
+
+    hemiLight.color.set(p.hemiSky);
+    hemiLight.groundColor.set(p.hemiGround);
+    hemiLight.intensity = p.hemiIntensity * (weather === 'rain' ? 0.94 : 1.0);
+
+    keyLight.color.set(p.sunColor);
+    keyLight.intensity = p.sunIntensity * rainDim;
+    keyLight.position.set(...p.sunPosition);
+
+    fillLight.color.set(p.fillColor);
+    fillLight.intensity = p.fillIntensity * (weather === 'rain' ? 1.12 : 1.0);
+  };
+
+  apply(initialTime, initialWeather);
   scene.add(group);
-  return group;
+
+  return { group, apply };
 }
