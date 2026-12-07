@@ -1,0 +1,294 @@
+import { createDefaultTown } from './blueprints';
+import {
+  CELL_SIZE,
+  CellStructure,
+  EMPTY_STRUCTURE,
+  Facing,
+  GRID_COLS,
+  GRID_ORIGIN_X,
+  GRID_ORIGIN_Z,
+  GRID_ROWS,
+  HouseVariant,
+  isStructureCompatibleWithTerrain,
+  JiangnanCell,
+  JiangnanWorld,
+  StructureType,
+  TerrainType,
+  WallWindowStyle,
+  WORLD_SCHEMA_VERSION,
+} from './grid';
+
+export const WORLD_STORAGE_KEY = 'jiangnan-ink:world:v1';
+
+const VALID_TERRAINS = new Set<TerrainType>(['water', 'stoneBank', 'islet']);
+const VALID_STRUCTURES = new Set<StructureType>([
+  'none',
+  'house',
+  'courtyardWall',
+  'archBridge',
+  'pagoda',
+  'willow',
+  'peach',
+  'lotus',
+]);
+const VALID_FACINGS = new Set<Facing>(['N', 'E', 'S', 'W']);
+const VALID_HOUSE_VARIANTS = new Set<HouseVariant>([
+  'front2F',
+  'teahouse1F',
+  'back2F',
+]);
+const VALID_WALL_WINDOWS = new Set<WallWindowStyle>([
+  'octagon',
+  'circle',
+  'none',
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateStructure(
+  raw: unknown,
+  terrain: TerrainType,
+): CellStructure | null {
+  if (!isPlainObject(raw)) {
+    return null;
+  }
+
+  const rawType = raw.type;
+  if (
+    typeof rawType !== 'string' ||
+    !VALID_STRUCTURES.has(rawType as StructureType)
+  ) {
+    return null;
+  }
+  const type = rawType as StructureType;
+
+  if (!isStructureCompatibleWithTerrain(type, terrain)) {
+    return null;
+  }
+
+  if (type === 'none') {
+    return EMPTY_STRUCTURE;
+  }
+
+  let facing: Facing | undefined;
+  if (raw.facing !== undefined) {
+    if (
+      typeof raw.facing !== 'string' ||
+      !VALID_FACINGS.has(raw.facing as Facing)
+    ) {
+      return null;
+    }
+    facing = raw.facing as Facing;
+  }
+
+  let houseVariant: HouseVariant | undefined;
+  if (raw.houseVariant !== undefined) {
+    if (
+      typeof raw.houseVariant !== 'string' ||
+      !VALID_HOUSE_VARIANTS.has(raw.houseVariant as HouseVariant)
+    ) {
+      return null;
+    }
+    houseVariant = raw.houseVariant as HouseVariant;
+  }
+
+  let wallWindow: WallWindowStyle | undefined;
+  if (raw.wallWindow !== undefined) {
+    if (
+      typeof raw.wallWindow !== 'string' ||
+      !VALID_WALL_WINDOWS.has(raw.wallWindow as WallWindowStyle)
+    ) {
+      return null;
+    }
+    wallWindow = raw.wallWindow as WallWindowStyle;
+  }
+
+  let spanCells: 1 | 2 | undefined;
+  if (raw.spanCells !== undefined) {
+    if (raw.spanCells !== 1 && raw.spanCells !== 2) {
+      return null;
+    }
+    spanCells = raw.spanCells;
+  }
+
+  const maxOffset = CELL_SIZE * 0.5;
+  let offsetX: number | undefined;
+  if (raw.offsetX !== undefined) {
+    if (
+      typeof raw.offsetX !== 'number' ||
+      !Number.isFinite(raw.offsetX) ||
+      Math.abs(raw.offsetX) > maxOffset
+    ) {
+      return null;
+    }
+    offsetX = raw.offsetX;
+  }
+
+  let offsetZ: number | undefined;
+  if (raw.offsetZ !== undefined) {
+    if (
+      typeof raw.offsetZ !== 'number' ||
+      !Number.isFinite(raw.offsetZ) ||
+      Math.abs(raw.offsetZ) > maxOffset
+    ) {
+      return null;
+    }
+    offsetZ = raw.offsetZ;
+  }
+
+  return Object.freeze({
+    type,
+    ...(facing !== undefined ? { facing } : {}),
+    ...(houseVariant !== undefined ? { houseVariant } : {}),
+    ...(wallWindow !== undefined ? { wallWindow } : {}),
+    ...(spanCells !== undefined ? { spanCells } : {}),
+    ...(offsetX !== undefined ? { offsetX } : {}),
+    ...(offsetZ !== undefined ? { offsetZ } : {}),
+  });
+}
+
+/**
+ * Strictly validates an arbitrary JSON payload against the v1 JiangnanWorld whitelist schema.
+ * Returns a fresh, frozen, sanitized JiangnanWorld or null on any mismatch.
+ */
+export function validateWorldPayload(raw: unknown): JiangnanWorld | null {
+  if (!isPlainObject(raw)) {
+    return null;
+  }
+
+  if (
+    raw.version !== WORLD_SCHEMA_VERSION ||
+    raw.cols !== GRID_COLS ||
+    raw.rows !== GRID_ROWS ||
+    raw.cellSize !== CELL_SIZE ||
+    raw.originX !== GRID_ORIGIN_X ||
+    raw.originZ !== GRID_ORIGIN_Z
+  ) {
+    return null;
+  }
+
+  if (!Array.isArray(raw.cells) || raw.cells.length !== GRID_COLS * GRID_ROWS) {
+    return null;
+  }
+
+  const sanitizedCells: JiangnanCell[] = [];
+  for (let i = 0; i < raw.cells.length; i += 1) {
+    const entry: unknown = raw.cells[i];
+    if (!isPlainObject(entry)) {
+      return null;
+    }
+
+    const expectedCol = i % GRID_COLS;
+    const expectedRow = Math.floor(i / GRID_COLS);
+    if (entry.col !== expectedCol || entry.row !== expectedRow) {
+      return null;
+    }
+
+    if (
+      typeof entry.terrain !== 'string' ||
+      !VALID_TERRAINS.has(entry.terrain as TerrainType)
+    ) {
+      return null;
+    }
+    const terrain = entry.terrain as TerrainType;
+
+    const structure = validateStructure(entry.structure, terrain);
+    if (!structure) {
+      return null;
+    }
+
+    sanitizedCells.push(
+      Object.freeze({
+        col: expectedCol,
+        row: expectedRow,
+        terrain,
+        structure,
+      }),
+    );
+  }
+
+  return Object.freeze({
+    version: WORLD_SCHEMA_VERSION,
+    cols: GRID_COLS,
+    rows: GRID_ROWS,
+    cellSize: CELL_SIZE,
+    originX: GRID_ORIGIN_X,
+    originZ: GRID_ORIGIN_Z,
+    cells: Object.freeze(sanitizedCells),
+  });
+}
+
+export interface LoadWorldResult {
+  readonly world: JiangnanWorld;
+  readonly source: 'storage' | 'default';
+  readonly recoveredFromError: boolean;
+}
+
+/**
+ * Loads the persisted JiangnanWorld from localStorage with strict schema validation.
+ * Automatically falls back to createDefaultTown() on missing, tampered, or invalid data.
+ */
+export function loadSavedWorld(): LoadWorldResult {
+  try {
+    const rawText = window.localStorage.getItem(WORLD_STORAGE_KEY);
+    if (!rawText) {
+      return {
+        world: createDefaultTown(),
+        source: 'default',
+        recoveredFromError: false,
+      };
+    }
+
+    const parsed: unknown = JSON.parse(rawText);
+    const validated = validateWorldPayload(parsed);
+    if (!validated) {
+      return {
+        world: createDefaultTown(),
+        source: 'default',
+        recoveredFromError: true,
+      };
+    }
+
+    return {
+      world: validated,
+      source: 'storage',
+      recoveredFromError: false,
+    };
+  } catch {
+    return {
+      world: createDefaultTown(),
+      source: 'default',
+      recoveredFromError: true,
+    };
+  }
+}
+
+/**
+ * Persists a validated JiangnanWorld snapshot to localStorage.
+ */
+export function saveWorld(world: JiangnanWorld): boolean {
+  try {
+    const validated = validateWorldPayload(world);
+    if (!validated) {
+      return false;
+    }
+    window.localStorage.setItem(WORLD_STORAGE_KEY, JSON.stringify(validated));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clears the persisted world so the next load restores the classic default Jiangnan water town.
+ */
+export function clearSavedWorld(): boolean {
+  try {
+    window.localStorage.removeItem(WORLD_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}

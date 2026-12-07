@@ -345,57 +345,98 @@ function createBalustradeSide(
   return sideGroup;
 }
 
-export function createArchBridge(scene: THREE.Scene): THREE.Group {
-  const bridge = new THREE.Group();
-  bridge.name = 'single-arch-bridge';
-  bridge.position.set(0, 0, STAGE_LAYOUT.bridgeZ);
+export interface ArchBridgeMaterials {
+  masonryTex: THREE.CanvasTexture;
+  bodyMat: THREE.MeshStandardMaterial;
+  lightStoneMat: THREE.MeshStandardMaterial;
+  midStoneMat: THREE.MeshStandardMaterial;
+  trimStoneMat: THREE.MeshStandardMaterial;
+}
 
-  // Dressed bluestone masonry for bridge spandrels
+export function createArchBridgeMaterials(): ArchBridgeMaterials {
   const masonryTex = createStoneMasonryTexture(4, 2, false);
   masonryTex.repeat.set(0.28, 0.28);
-  const bodyMat = createMatteMaterial({
-    color: '#d8dcd9',
-    map: masonryTex,
-    roughness: 0.94,
-  });
+  return {
+    masonryTex,
+    bodyMat: createMatteMaterial({
+      color: '#d8dcd9',
+      map: masonryTex,
+      roughness: 0.94,
+    }),
+    lightStoneMat: createMatteMaterial({
+      color: '#a3aaac',
+      roughness: 0.92,
+    }),
+    midStoneMat: createMatteMaterial({
+      color: '#8f989c',
+      roughness: 0.93,
+    }),
+    trimStoneMat: createMatteMaterial({
+      color: '#b0b5b5',
+      roughness: 0.91,
+    }),
+  };
+}
 
-  const lightStoneMat = createMatteMaterial({
-    color: '#a3aaac',
-    roughness: 0.92,
-  });
-
-  const midStoneMat = createMatteMaterial({
-    color: '#8f989c',
-    roughness: 0.93,
-  });
-
-  const trimStoneMat = createMatteMaterial({
-    color: '#b0b5b5',
-    roughness: 0.91,
-  });
+export function buildArchBridgeGroup(mats: ArchBridgeMaterials): THREE.Group {
+  const bridge = new THREE.Group();
+  bridge.name = 'single-arch-bridge';
 
   // Main solid single-arch bridge masonry body
   const bodyGroup = createSolidExtrudedGroup(
     createBridgeShape(),
     BRIDGE_BODY_DEPTH,
-    bodyMat,
+    mats.bodyMat,
     22,
     0.36,
   );
   bridge.add(bodyGroup);
 
   // Carved voussoir arch rings on both elevations
-  bridge.add(createVoussoirRing(BRIDGE_BODY_DEPTH * 0.5 + 0.04, lightStoneMat, trimStoneMat));
-  bridge.add(createVoussoirRing(-BRIDGE_BODY_DEPTH * 0.5 - 0.04, lightStoneMat, trimStoneMat));
+  bridge.add(
+    createVoussoirRing(
+      BRIDGE_BODY_DEPTH * 0.5 + 0.04,
+      mats.lightStoneMat,
+      mats.trimStoneMat,
+    ),
+  );
+  bridge.add(
+    createVoussoirRing(
+      -BRIDGE_BODY_DEPTH * 0.5 - 0.04,
+      mats.lightStoneMat,
+      mats.trimStoneMat,
+    ),
+  );
 
   // Gentle stepped bluestone bridge deck
-  bridge.add(createBridgeSteps(lightStoneMat, trimStoneMat));
+  bridge.add(createBridgeSteps(mats.lightStoneMat, mats.trimStoneMat));
 
   // Sloped balustrades and lotus-finial newel posts on both sides
   const railZ = BRIDGE_WIDTH * 0.5 - 0.16;
-  bridge.add(createBalustradeSide(railZ, midStoneMat, lightStoneMat, trimStoneMat));
-  bridge.add(createBalustradeSide(-railZ, midStoneMat, lightStoneMat, trimStoneMat));
+  bridge.add(
+    createBalustradeSide(
+      railZ,
+      mats.midStoneMat,
+      mats.lightStoneMat,
+      mats.trimStoneMat,
+    ),
+  );
+  bridge.add(
+    createBalustradeSide(
+      -railZ,
+      mats.midStoneMat,
+      mats.lightStoneMat,
+      mats.trimStoneMat,
+    ),
+  );
 
+  return bridge;
+}
+
+export function createArchBridge(scene: THREE.Scene): THREE.Group {
+  const mats = createArchBridgeMaterials();
+  const bridge = buildArchBridgeGroup(mats);
+  bridge.position.set(0, 0, STAGE_LAYOUT.bridgeZ);
   scene.add(bridge);
   return bridge;
 }

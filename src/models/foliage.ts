@@ -15,7 +15,7 @@ export interface FoliageController {
   update: (elapsed: number, dt?: number) => void;
 }
 
-interface WillowSpec {
+export interface WillowSpec {
   x: number;
   y: number;
   z: number;
@@ -25,7 +25,7 @@ interface WillowSpec {
   seed: number;
 }
 
-interface PeachSpec {
+export interface PeachSpec {
   x: number;
   y: number;
   z: number;
@@ -34,7 +34,7 @@ interface PeachSpec {
   seed: number;
 }
 
-interface LotusPatchSpec {
+export interface LotusPatchSpec {
   x: number;
   z: number;
   radius: number;
@@ -43,12 +43,59 @@ interface LotusPatchSpec {
   seed: number;
 }
 
-interface SwayItem {
+export interface SwayItem {
   object: THREE.Object3D;
   baseRotX: number;
   baseRotZ: number;
   phase: number;
   amp: number;
+}
+
+export interface SharedFoliageMaterials {
+  barkMat: THREE.MeshStandardMaterial;
+  willowTex: THREE.CanvasTexture;
+  willowFrondMat: THREE.MeshStandardMaterial;
+  peachTex: THREE.CanvasTexture;
+  peachBlossomMat: THREE.MeshStandardMaterial;
+  lotusPadMats: THREE.MeshStandardMaterial[];
+  lotusOuterMat: THREE.MeshStandardMaterial;
+  lotusInnerMat: THREE.MeshStandardMaterial;
+  lotusPodMat: THREE.MeshStandardMaterial;
+}
+
+export function createSharedFoliageMaterials(): SharedFoliageMaterials {
+  const willowTex = createWillowFrondTexture();
+  const peachTex = createPeachBlossomTexture();
+  return {
+    barkMat: createMatteMaterial({
+      color: '#52453b',
+      roughness: 0.96,
+    }),
+    willowTex,
+    willowFrondMat: new THREE.MeshStandardMaterial({
+      map: willowTex,
+      alphaTest: 0.32,
+      side: THREE.DoubleSide,
+      roughness: 0.92,
+      metalness: 0,
+    }),
+    peachTex,
+    peachBlossomMat: new THREE.MeshStandardMaterial({
+      map: peachTex,
+      alphaTest: 0.34,
+      side: THREE.DoubleSide,
+      roughness: 0.9,
+      metalness: 0,
+    }),
+    lotusPadMats: [
+      createMatteMaterial({ color: '#58745c', roughness: 0.92, side: THREE.DoubleSide }),
+      createMatteMaterial({ color: '#648166', roughness: 0.92, side: THREE.DoubleSide }),
+      createMatteMaterial({ color: '#4f6954', roughness: 0.94, side: THREE.DoubleSide }),
+    ],
+    lotusOuterMat: createMatteMaterial({ color: '#e6b2bc', roughness: 0.85 }),
+    lotusInnerMat: createMatteMaterial({ color: '#f3d2d8', roughness: 0.85 }),
+    lotusPodMat: createMatteMaterial({ color: '#cbb168', roughness: 0.9 }),
+  };
 }
 
 function createRng(seed: number): () => number {
@@ -65,7 +112,7 @@ function createRng(seed: number): () => number {
  * Builds a single drooping weeping willow (青绿垂柳) with leaning gnarled trunk,
  * arching boughs, and layered cascading willow-frond curtains (strictly no sphere/cone blobs).
  */
-function buildWeepingWillow(
+export function buildWeepingWillow(
   spec: WillowSpec,
   barkMat: THREE.MeshStandardMaterial,
   frondMat: THREE.MeshStandardMaterial,
@@ -210,7 +257,7 @@ function buildWeepingWillow(
  * Builds a restrained Jiangnan pale-pink peach blossom tree (淡粉桃花树)
  * with gnarled dark twigs and sparse airy blossom sprigs.
  */
-function buildPeachBlossomTree(
+export function buildPeachBlossomTree(
   spec: PeachSpec,
   barkMat: THREE.MeshStandardMaterial,
   blossomMat: THREE.MeshStandardMaterial,
@@ -306,7 +353,7 @@ function buildPeachBlossomTree(
 /**
  * Builds a notched circular lotus pad + optional pink lotus flower cluster (荷叶与粉荷).
  */
-function buildLotusPatch(
+export function buildLotusPatch(
   spec: LotusPatchSpec,
   padMats: THREE.MeshStandardMaterial[],
   petalOuterMat: THREE.MeshStandardMaterial,
@@ -453,37 +500,15 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
   const group = new THREE.Group();
   group.name = 'jiangnan-foliage';
 
-  const barkMat = createMatteMaterial({
-    color: '#52453b',
-    roughness: 0.96,
-  });
-
-  const willowTex = createWillowFrondTexture();
-  const willowFrondMat = new THREE.MeshStandardMaterial({
-    map: willowTex,
-    alphaTest: 0.32,
-    side: THREE.DoubleSide,
-    roughness: 0.92,
-    metalness: 0,
-  });
-
-  const peachTex = createPeachBlossomTexture();
-  const peachBlossomMat = new THREE.MeshStandardMaterial({
-    map: peachTex,
-    alphaTest: 0.34,
-    side: THREE.DoubleSide,
-    roughness: 0.9,
-    metalness: 0,
-  });
-
-  const lotusPadMats = [
-    createMatteMaterial({ color: '#58745c', roughness: 0.92, side: THREE.DoubleSide }),
-    createMatteMaterial({ color: '#648166', roughness: 0.92, side: THREE.DoubleSide }),
-    createMatteMaterial({ color: '#4f6954', roughness: 0.94, side: THREE.DoubleSide }),
-  ];
-  const lotusOuterMat = createMatteMaterial({ color: '#e6b2bc', roughness: 0.85 });
-  const lotusInnerMat = createMatteMaterial({ color: '#f3d2d8', roughness: 0.85 });
-  const lotusPodMat = createMatteMaterial({ color: '#cbb168', roughness: 0.9 });
+  const {
+    barkMat,
+    willowFrondMat,
+    peachBlossomMat,
+    lotusPadMats,
+    lotusOuterMat,
+    lotusInnerMat,
+    lotusPodMat,
+  } = createSharedFoliageMaterials();
 
   const swayItems: SwayItem[] = [];
   const blossomClusters: THREE.Group[] = [];

@@ -5,9 +5,10 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 const ROOT_DIR = process.cwd();
-const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step6-shots');
-const PORT = 4177;
+const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step7-shots');
+const PORT = 4178;
 const BASE_URL = `http://localhost:${PORT}`;
+const STORAGE_KEY = 'jiangnan-ink:world:v1';
 
 async function launchBrowser() {
   const angle = process.platform === 'darwin' ? 'metal' : 'swiftshader';
@@ -54,22 +55,6 @@ async function waitForSceneReady(page) {
   );
 }
 
-async function waitForPostcardReady(page) {
-  await page.waitForSelector('.ink-postcard-overlay:not([hidden])');
-  await page.waitForFunction(() => {
-    const img = globalThis.document.querySelector('.ink-postcard-preview');
-    const btn = globalThis.document.querySelector('.ink-postcard-download');
-    return (
-      img instanceof globalThis.HTMLImageElement &&
-      img.complete &&
-      img.naturalWidth === 1600 &&
-      img.naturalHeight === 1000 &&
-      btn instanceof globalThis.HTMLButtonElement &&
-      !btn.disabled
-    );
-  });
-}
-
 async function main() {
   await mkdir(OUTPUT_DIR, { recursive: true });
 
@@ -92,7 +77,6 @@ async function main() {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       deviceScaleFactor: 1,
-      acceptDownloads: true,
     });
     const page = await context.newPage();
 
@@ -109,116 +93,113 @@ async function main() {
       }
     });
 
-    // 1. Desktop (1440x900): Day postcard modal preview + actual downloaded Day PNG
-    await page.goto(`${BASE_URL}/?cam=bridge&time=day&weather=clear`, {
-      waitUntil: 'domcontentloaded',
-    });
+    // 1. Default town (?town=default) - Bridge view (Day)
+    await page.goto(
+      `${BASE_URL}/?town=default&cam=bridge&time=day&weather=clear`,
+      { waitUntil: 'domcontentloaded' },
+    );
     await waitForSceneReady(page);
-
-    await page.click('.ink-btn-postcard');
-    await waitForPostcardReady(page);
-
-    const modalShotPath = path.join(OUTPUT_DIR, 'postcard-modal-day.png');
-    await page.screenshot({ path: modalShotPath });
-    console.log(`Captured ${modalShotPath}`);
-
-    const [dayDownload] = await Promise.all([
-      page.waitForEvent('download'),
-      page.click('.ink-postcard-download'),
-    ]);
-    const dayExportPath = path.join(OUTPUT_DIR, 'postcard-export-day.png');
-    await dayDownload.saveAs(dayExportPath);
-    console.log(`Saved exported postcard ${dayExportPath}`);
-
-    // Verify Escape closes modal cleanly
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('.ink-postcard-overlay[hidden]', {
-      state: 'attached',
-    });
-
-    // 2. Desktop (1440x900): Night poem scene + actual downloaded Night PNG
-    const nightPoem = encodeURIComponent('姑苏城外寒山寺，夜半钟声到客船');
-    await page.goto(`${BASE_URL}/?cam=bridge&poem=${nightPoem}`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForSceneReady(page);
-
-    await page.click('.ink-btn-postcard');
-    await waitForPostcardReady(page);
-
-    const [nightDownload] = await Promise.all([
-      page.waitForEvent('download'),
-      page.click('.ink-postcard-download'),
-    ]);
-    const nightExportPath = path.join(OUTPUT_DIR, 'postcard-export-night.png');
-    await nightDownload.saveAs(nightExportPath);
-    console.log(`Saved exported postcard ${nightExportPath}`);
-
-    // 3. Mobile narrow viewport (390x844): Verify no overlap, no horizontal overflow, inscription collapsed by default
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${BASE_URL}/?cam=bridge&time=day&weather=clear`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForSceneReady(page);
-
-    const layoutCheck = await page.evaluate(() => {
-      const vw = globalThis.window.innerWidth;
-      const vh = globalThis.window.innerHeight;
-      const doc = globalThis.document;
-      const focusEl = doc.querySelector('.ink-focus-bar');
-      const controlEl = doc.querySelector('.ink-control-bar');
-      const inscriptionEl = doc.querySelector('.ink-inscription');
-      const inscriptionBody = doc.querySelector('.ink-inscription-body');
-
-      const focusRect = focusEl?.getBoundingClientRect();
-      const controlRect = controlEl?.getBoundingClientRect();
-      const inscRect = inscriptionEl?.getBoundingClientRect();
-
-      const hasHorizontalOverflow =
-        doc.documentElement.scrollWidth > vw + 1 ||
-        (focusRect ? focusRect.right > vw + 1 || focusRect.left < -1 : true) ||
-        (controlRect
-          ? controlRect.right > vw + 1 || controlRect.left < -1
-          : true);
-
-      const topBottomOverlap =
-        focusRect && controlRect ? focusRect.bottom >= controlRect.top : true;
-      const focusInscOverlap =
-        focusRect && inscRect ? focusRect.bottom > inscRect.top : true;
-      const inscriptionCollapsed =
-        inscriptionBody instanceof globalThis.HTMLElement
-          ? inscriptionBody.hidden
-          : false;
-
-      return {
-        vw,
-        vh,
-        hasHorizontalOverflow,
-        topBottomOverlap,
-        focusInscOverlap,
-        inscriptionCollapsed,
-        focusBottom: focusRect?.bottom ?? -1,
-        inscTop: inscRect?.top ?? -1,
-        controlTop: controlRect?.top ?? -1,
-      };
-    });
-
-    console.log('Mobile 390x844 layout check:', JSON.stringify(layoutCheck));
-
+    const defaultStats = await page.evaluate(() =>
+      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
+    );
+    console.log('Default town stats:', JSON.stringify(defaultStats));
     if (
-      layoutCheck.hasHorizontalOverflow ||
-      layoutCheck.topBottomOverlap ||
-      layoutCheck.focusInscOverlap ||
-      !layoutCheck.inscriptionCollapsed
+      !defaultStats ||
+      defaultStats.cols !== 18 ||
+      defaultStats.rows !== 18 ||
+      defaultStats.cellSize !== 6 ||
+      defaultStats.houseCount !== 16 ||
+      defaultStats.pagodaCount !== 1
     ) {
       throw new Error(
-        `Mobile 390x844 layout check failed: ${JSON.stringify(layoutCheck)}`,
+        `Unexpected default town stats: ${JSON.stringify(defaultStats)}`,
       );
     }
+    const bridgeDayPath = path.join(OUTPUT_DIR, 'default-bridge-day.png');
+    await page.screenshot({ path: bridgeDayPath });
+    console.log(`Captured ${bridgeDayPath}`);
 
-    const mobileShotPath = path.join(OUTPUT_DIR, 'mobile-390x844-day.png');
-    await page.screenshot({ path: mobileShotPath });
-    console.log(`Captured ${mobileShotPath}`);
+    // 2. Default town (?town=default) - Overview (Day)
+    await page.goto(
+      `${BASE_URL}/?town=default&cam=overview&time=day&weather=clear`,
+      { waitUntil: 'domcontentloaded' },
+    );
+    await waitForSceneReady(page);
+    const overviewDayPath = path.join(OUTPUT_DIR, 'default-overview-day.png');
+    await page.screenshot({ path: overviewDayPath });
+    console.log(`Captured ${overviewDayPath}`);
+
+    // 3. Default town (?town=default) - Bridge view (Night + lanterns) to verify window glow & lanterns
+    await page.goto(
+      `${BASE_URL}/?town=default&cam=bridge&time=night&weather=clear&lanterns=6`,
+      { waitUntil: 'domcontentloaded' },
+    );
+    await waitForSceneReady(page);
+    const bridgeNightPath = path.join(OUTPUT_DIR, 'default-bridge-night.png');
+    await page.screenshot({ path: bridgeNightPath });
+    console.log(`Captured ${bridgeNightPath}`);
+
+    // 4. Empty town (?town=empty) - Overview (Day)
+    // Also verify ?town=empty does NOT overwrite an existing localStorage entry
+    await page.evaluate((key) => {
+      globalThis.localStorage.setItem(key, '{"sentinel":"untouched"}');
+    }, STORAGE_KEY);
+
+    await page.goto(
+      `${BASE_URL}/?town=empty&cam=overview&time=day&weather=clear`,
+      { waitUntil: 'domcontentloaded' },
+    );
+    await waitForSceneReady(page);
+    const emptyStats = await page.evaluate(() =>
+      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
+    );
+    const rawStorageAfterEmpty = await page.evaluate(
+      (key) => globalThis.localStorage.getItem(key),
+      STORAGE_KEY,
+    );
+    console.log('Empty town stats:', JSON.stringify(emptyStats));
+    if (
+      !emptyStats ||
+      emptyStats.houseCount !== 0 ||
+      emptyStats.wallCount !== 0 ||
+      emptyStats.pagodaCount !== 0 ||
+      emptyStats.willowCount !== 0 ||
+      emptyStats.peachCount !== 0 ||
+      emptyStats.lotusCount !== 0 ||
+      emptyStats.source !== 'url-empty'
+    ) {
+      throw new Error(
+        `Unexpected empty town stats: ${JSON.stringify(emptyStats)}`,
+      );
+    }
+    if (rawStorageAfterEmpty !== '{"sentinel":"untouched"}') {
+      throw new Error(
+        `?town=empty unexpectedly mutated localStorage: ${rawStorageAfterEmpty}`,
+      );
+    }
+    const emptyOverviewPath = path.join(OUTPUT_DIR, 'empty-overview-day.png');
+    await page.screenshot({ path: emptyOverviewPath });
+    console.log(`Captured ${emptyOverviewPath}`);
+
+    // 5. Corrupt localStorage fallback verification (no ?town= param)
+    await page.goto(`${BASE_URL}/?cam=bridge&time=day&weather=clear`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForSceneReady(page);
+    const recoveredStats = await page.evaluate(() =>
+      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
+    );
+    console.log('Corrupt storage recovery stats:', JSON.stringify(recoveredStats));
+    if (
+      !recoveredStats ||
+      !recoveredStats.recoveredFromError ||
+      recoveredStats.source !== 'default' ||
+      recoveredStats.houseCount !== 16
+    ) {
+      throw new Error(
+        `Corrupt storage did not recover cleanly: ${JSON.stringify(recoveredStats)}`,
+      );
+    }
 
     await context.close();
 

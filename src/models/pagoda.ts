@@ -15,7 +15,7 @@ export interface PagodaController {
   setFocusGlowBoost: (boost: number) => void;
 }
 
-interface PagodaMaterials {
+export interface PagodaMaterials {
   stoneLightMat: THREE.MeshStandardMaterial;
   stoneMidMat: THREE.MeshStandardMaterial;
   stoneDarkMat: THREE.MeshStandardMaterial;
@@ -29,7 +29,7 @@ interface PagodaMaterials {
   baseTileTex: THREE.CanvasTexture;
 }
 
-function createPagodaMaterials(): PagodaMaterials {
+export function createPagodaMaterials(): PagodaMaterials {
   const baseTileTex = createRoofTileTexture(1, 1);
   return {
     stoneLightMat: createMatteMaterial({
@@ -456,19 +456,11 @@ function createGoldenFinial(mats: PagodaMaterials): THREE.Group {
   return finial;
 }
 
-export function createOctagonalPagoda(
-  scene: THREE.Scene,
-  initialTime: TimeOfDay = 'day',
-): PagodaController {
+export function buildOctagonalPagodaGroup(
+  mats: PagodaMaterials,
+): THREE.Group {
   const pagoda = new THREE.Group();
   pagoda.name = 'distant-octagonal-pagoda';
-
-  const { pagodaIslet } = STAGE_LAYOUT;
-  // Snap cleanly onto the octagonal stone foundation pad created in canal.ts (topY + 0.22)
-  const baseY = pagodaIslet.topY + 0.22;
-  pagoda.position.set(pagodaIslet.x, baseY, pagodaIslet.z);
-
-  const mats = createPagodaMaterials();
 
   // 1. Carved bluestone octagonal Sumeru pedestal (青石须弥座基台)
   const pedestal = createSumeruPedestal(mats);
@@ -608,6 +600,20 @@ export function createOctagonalPagoda(
   const finial = createGoldenFinial(mats);
   finial.position.y = curY + 1.82;
   pagoda.add(finial);
+
+  return pagoda;
+}
+
+export function createOctagonalPagoda(
+  scene: THREE.Scene,
+  initialTime: TimeOfDay = 'day',
+): PagodaController {
+  const mats = createPagodaMaterials();
+  const pagoda = buildOctagonalPagodaGroup(mats);
+  const { pagodaIslet } = STAGE_LAYOUT;
+  // Snap cleanly onto the octagonal stone foundation pad created in canal.ts (topY + 0.22)
+  const baseY = pagodaIslet.topY + 0.22;
+  pagoda.position.set(pagodaIslet.x, baseY, pagodaIslet.z);
 
   let currentTime: TimeOfDay = initialTime;
   let glowBoost = 0;

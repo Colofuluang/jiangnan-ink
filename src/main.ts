@@ -13,17 +13,12 @@ import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
 import { createRainSystem } from './life/rain';
 import { createWatercraftSystem } from './life/watercraft';
-import { createArchBridge } from './models/archBridge';
-import { createJiangnanFoliage } from './models/foliage';
-import { createWaterfrontHouses } from './models/houses';
-import { createOctagonalPagoda } from './models/pagoda';
 import { createAtmosphere } from './scene/atmosphere';
 import {
   CAMERA_PRESETS,
   CameraPresetName,
   parseCameraPreset,
 } from './scene/cameras';
-import { createCanalStage } from './scene/canal';
 import { STAGE_LAYOUT } from './scene/layout';
 import { createLighting } from './scene/lighting';
 import {
@@ -37,12 +32,39 @@ import { createFocusBar } from './ui/focusBar';
 import { createPoemInscription } from './ui/poemInscription';
 import { createPoemModal } from './ui/poemModal';
 import { createPostcardModal } from './ui/postcardModal';
+import { createDefaultTown, createEmptyTown } from './world/blueprints';
+import { JiangnanWorld } from './world/grid';
+import {
+  createHistory,
+  redoHistory,
+  undoHistory,
+  WorldHistory,
+} from './world/history';
+import { clearSavedWorld, loadSavedWorld, saveWorld } from './world/storage';
+import { createTownBuilder } from './world/townBuilder';
 
 declare global {
   interface Window {
     __JIANGNAN_READY__?: boolean;
+    __JIANGNAN_DEBUG__?: {
+      getTownStats: () => {
+        cols: number;
+        rows: number;
+        cellSize: number;
+        houseCount: number;
+        wallCount: number;
+        pagodaCount: number;
+        willowCount: number;
+        peachCount: number;
+        lotusCount: number;
+        source: 'url-default' | 'url-empty' | 'storage' | 'default';
+        recoveredFromError: boolean;
+      };
+    };
   }
 }
+
+type TownQueryParam = 'default' | 'empty' | null;
 
 interface CameraTransition {
   startPos: THREE.Vector3;
@@ -53,6 +75,13 @@ interface CameraTransition {
   endFov: number;
   elapsed: number;
   duration: number;
+}
+
+function parseTownParam(raw: string | null): TownQueryParam {
+  if (raw === 'default' || raw === 'empty') {
+    return raw;
+  }
+  return null;
 }
 
 function parseLanternCount(raw: string | null): number {
@@ -81,6 +110,34 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+function resolveInitialWorld(townParam: TownQueryParam): {
+  world: JiangnanWorld;
+  source: 'url-default' | 'url-empty' | 'storage' | 'default';
+  recoveredFromError: boolean;
+} {
+  // ?town=default|empty only overrides the current debug session and never overwrites localStorage
+  if (townParam === 'default') {
+    return {
+      world: createDefaultTown(),
+      source: 'url-default',
+      recoveredFromError: false,
+    };
+  }
+  if (townParam === 'empty') {
+    return {
+      world: createEmptyTown(),
+      source: 'url-empty',
+      recoveredFromError: false,
+    };
+  }
+  const loaded = loadSavedWorld();
+  return {
+    world: loaded.world,
+    source: loaded.source,
+    recoveredFromError: loaded.recoveredFromError,
+  };
+}
+
 function bootstrap(): void {
   const container = document.getElementById('app');
   if (!container) {
@@ -89,6 +146,7 @@ function bootstrap(): void {
 
   const params = new URLSearchParams(window.location.search);
   const camName: CameraPresetName = parseCameraPreset(params.get('cam'));
+  const townParam = parseTownParam(params.get('town'));
   let timeOfDay: TimeOfDay = parseTimeOfDay(params.get('time'));
   let weather: WeatherType = parseWeather(params.get('weather'));
   let viewMode: ViewMode = camName === 'overview' ? 'overview' : 'bridge';
@@ -138,31 +196,90 @@ function bootstrap(): void {
   controls.target.set(...camPreset.target);
   controls.update();
 
-  // Stage + Step 2 architecture + Step 3 ecology & living motion
+  // Step 7: Data-driven JiangnanWorld + immutable History stack + TownBuilder
+  const initialLoad = resolveInitialWorld(townParam);
+  let worldHistory: WorldHistory = createHistory(initialLoad.world);
+
   const atmosphere = createAtmosphere(scene, timeOfDay, weather);
   const lighting = createLighting(scene, timeOfDay, weather);
-  const canal = createCanalStage(scene, timeOfDay);
-  createArchBridge(scene);
-  const houses = createWaterfrontHouses(scene, timeOfDay);
-  const pagoda = createOctagonalPagoda(scene, timeOfDay);
-  const foliage = createJiangnanFoliage(scene);
   const watercraft = createWatercraftSystem(scene, timeOfDay);
   const rain = createRainSystem(scene, weather, timeOfDay);
   const lanterns = createRiverLanternSystem(scene, timeOfDay);
 
-  if (initialLanterns > 0 && initialFocusProgress === null && !initialPoemQuery) {
+  let focusGrowth: ReturnType<typeof createFocusGrowthController> | null = null;
+
+  const townBuilder = createTownBuilder(
+    scene,
+    worldHistory.present,
+    timeOfDay,
+    () => {
+      if (focusGrowth) {
+        focusGrowth.rebind({
+          houses: townBuilder.getHousesController(),
+          pagodas: townBuilder.getPagodaControllers(),
+          foliage: townBuilder.getFoliageController(),
+          watercraft,
+          lanterns,
+        });
+      }
+    },
+  );
+
+  // Keep Step 7 history/storage primitives wired cleanly for upcoming Step 8 editing
+  const applyHistoryState = (
+    nextHistory: WorldHistory,
+    persist: boolean,
+  ): void => {
+    worldHistory = nextHistory;
+    townBuilder.rebuild(worldHistory.present);
+    if (persist && townParam === null) {
+      saveWorld(worldHistory.present);
+    }
+  };
+  void undoHistory;
+  void redoHistory;
+  void clearSavedWorld;
+  void applyHistoryState;
+
+  if (
+    initialLanterns > 0 &&
+    initialFocusProgress === null &&
+    !initialPoemQuery
+  ) {
     lanterns.seedInitialLanterns(initialLanterns);
   }
 
   // Step 4: Procedural Web Audio ambient synthesizer + Focus-driven town growth
   const ambientAudio = createAmbientAudio(weather);
-  const focusGrowth = createFocusGrowthController({
-    houses,
-    pagoda,
-    foliage,
+  focusGrowth = createFocusGrowthController({
+    houses: townBuilder.getHousesController(),
+    pagodas: townBuilder.getPagodaControllers(),
+    foliage: townBuilder.getFoliageController(),
     watercraft,
     lanterns,
   });
+
+  // Expose read-only town metrics for Step 7 automated verification
+  window.__JIANGNAN_DEBUG__ = {
+    getTownStats: () => {
+      const w = townBuilder.getWorld();
+      const housesCtrl = townBuilder.getHousesController();
+      const foliageCtrl = townBuilder.getFoliageController();
+      return {
+        cols: w.cols,
+        rows: w.rows,
+        cellSize: w.cellSize,
+        houseCount: housesCtrl.houseItems.length,
+        wallCount: housesCtrl.courtyardWallItems.length,
+        pagodaCount: townBuilder.getPagodaControllers().length,
+        willowCount: foliageCtrl.willows.length,
+        peachCount: foliageCtrl.peaches.length,
+        lotusCount: foliageCtrl.lotusPatches.length,
+        source: initialLoad.source,
+        recoveredFromError: initialLoad.recoveredFromError,
+      };
+    },
+  };
 
   // Step 5: Top-right vertical Xuan-paper poem inscription + cinnabar seal
   const poemInscription = createPoemInscription(
@@ -195,9 +312,7 @@ function bootstrap(): void {
   const applyEnvironment = (): void => {
     atmosphere.apply(timeOfDay, weather);
     lighting.apply(timeOfDay, weather);
-    canal.apply(timeOfDay);
-    houses.setTimeOfDay(timeOfDay);
-    pagoda.setTimeOfDay(timeOfDay);
+    townBuilder.applyTimeOfDay(timeOfDay);
     watercraft.setTimeOfDay(timeOfDay);
     rain.setState(weather, timeOfDay);
     lanterns.setTimeOfDay(timeOfDay);
@@ -218,7 +333,9 @@ function bootstrap(): void {
     seedText: string,
     immediate = false,
   ): void => {
-    const seed = fnv1aHash(`${seedText}|${poemResult.title}|${poemResult.seal}`);
+    const seed = fnv1aHash(
+      `${seedText}|${poemResult.title}|${poemResult.seal}`,
+    );
     const rng = createMulberry32(seed);
 
     timeOfDay = poemResult.timeOfDay;
@@ -245,7 +362,7 @@ function bootstrap(): void {
     }
 
     atmosphere.setMistDensity(seededMist, immediate);
-    foliage.setPeachBlossom(seededPeach, immediate);
+    townBuilder.setPeachBlossom(seededPeach, immediate);
     poemInscription.setContent({
       title: poemResult.title,
       poemLines: poemResult.poemLines,
@@ -367,11 +484,11 @@ function bootstrap(): void {
     },
     {
       onFocusModeChange: (active, progress, immediate) => {
-        focusGrowth.setFocusMode(active, progress, immediate);
+        focusGrowth?.setFocusMode(active, progress, immediate);
         syncControlBar();
       },
       onFocusProgress: (progress, immediate) => {
-        focusGrowth.setProgress(progress, immediate);
+        focusGrowth?.setProgress(progress, immediate);
         syncControlBar();
       },
       onRunningStateChange: (running) => {
@@ -387,7 +504,8 @@ function bootstrap(): void {
       onToggleWaterAudio: (enabled) => {
         ambientAudio.setWaterEnabled(enabled);
       },
-      getStageLabel: (progress) => focusGrowth.getStageLabel(progress),
+      getStageLabel: (progress) =>
+        focusGrowth ? focusGrowth.getStageLabel(progress) : '烟波清寂',
       isGlobalShortcutBlocked: isAnyModalOpen,
     },
   );
@@ -469,9 +587,8 @@ function bootstrap(): void {
     }
 
     atmosphere.update(dt);
-    focusGrowth.update(dt);
-    canal.update(dt, elapsed);
-    foliage.update(elapsed, dt);
+    focusGrowth?.update(dt);
+    townBuilder.update(dt, elapsed);
     watercraft.update(elapsed);
     rain.update(dt);
     lanterns.update(dt, elapsed);
@@ -495,6 +612,7 @@ function bootstrap(): void {
     focusBar.dispose();
     ambientAudio.dispose();
     controlBar.dispose();
+    townBuilder.dispose();
     atmosphere.dispose();
     rain.dispose();
     lanterns.dispose();

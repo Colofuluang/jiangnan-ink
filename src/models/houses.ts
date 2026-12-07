@@ -18,8 +18,9 @@ export interface HousesController {
   setFocusGlowBoost: (boost: number) => void;
 }
 
-interface HouseSpec {
+export interface HouseSpec {
   bank: 'west' | 'east';
+  rotY?: number;
   x: number;
   z: number;
   span: number;
@@ -32,7 +33,7 @@ interface HouseSpec {
   hasCanopy: boolean;
 }
 
-interface CourtyardWallSpec {
+export interface CourtyardWallSpec {
   x: number;
   z: number;
   length: number;
@@ -41,7 +42,7 @@ interface CourtyardWallSpec {
   windowStyle: 'octagon' | 'circle' | 'none';
 }
 
-interface SharedHouseMaterials {
+export interface SharedHouseMaterials {
   wallMat: THREE.MeshStandardMaterial;
   plinthMat: THREE.MeshStandardMaterial;
   ridgeWhiteMat: THREE.MeshStandardMaterial;
@@ -56,7 +57,7 @@ interface SharedHouseMaterials {
   baseTileTex: THREE.CanvasTexture;
 }
 
-function createSharedMaterials(): SharedHouseMaterials {
+export function createSharedHouseMaterials(): SharedHouseMaterials {
   const wallTex = createWhiteWallTexture(2, 1);
   const baseTileTex = createRoofTileTexture(1, 1);
 
@@ -328,7 +329,7 @@ function createEaveLantern(
  * Builds a single Jiangnan white-wall grey-tile waterfront house in local space:
  * X = length along canal (ridge), Z = depth (+Z faces canal), Y = height above houseTerraceY.
  */
-function buildJiangnanHouse(
+export function buildJiangnanHouse(
   spec: HouseSpec,
   mats: SharedHouseMaterials,
 ): THREE.Group {
@@ -338,12 +339,12 @@ function buildJiangnanHouse(
   const halfDepth = depth * 0.5;
   const halfSpan = span * 0.5;
 
-  // 1. Bluestone plinth (青石勒脚)
+  // 1. Bluestone plinth (青石勒脚, 8cm underground skirt prevents curb-edge floating)
   const plinth = new THREE.Mesh(
-    new THREE.BoxGeometry(span + 0.08, 0.42, depth + 0.08),
+    new THREE.BoxGeometry(span + 0.08, 0.5, depth + 0.08),
     mats.plinthMat,
   );
-  plinth.position.y = 0.21;
+  plinth.position.y = 0.17;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
   attachInkEdges(plinth, 30, 0.28);
@@ -638,9 +639,10 @@ function buildJiangnanHouse(
     house.add(sill);
   }
 
-  // Position & orient house facing the canal
+  // Position & orient house facing the canal (or custom grid facing)
   house.position.set(spec.x, STAGE_LAYOUT.houseTerraceY, spec.z);
-  house.rotation.y = spec.bank === 'west' ? Math.PI / 2 : -Math.PI / 2;
+  house.rotation.y =
+    spec.rotY ?? (spec.bank === 'west' ? Math.PI / 2 : -Math.PI / 2);
   return house;
 }
 
@@ -648,7 +650,7 @@ function buildJiangnanHouse(
  * Builds a Jiangnan whitewashed courtyard wall with pitched dark-tile coping
  * and traditional decorative lattice window opening (粉墙黛瓦院墙与漏窗).
  */
-function buildCourtyardWall(
+export function buildCourtyardWall(
   spec: CourtyardWallSpec,
   mats: SharedHouseMaterials,
 ): THREE.Group {
@@ -656,12 +658,12 @@ function buildCourtyardWall(
   const { length, height, windowStyle } = spec;
   const thick = 0.26;
 
-  // Bluestone base plinth
+  // Bluestone base plinth (8cm underground skirt prevents curb-edge floating)
   const plinth = new THREE.Mesh(
-    new THREE.BoxGeometry(length + 0.08, 0.34, thick + 0.08),
+    new THREE.BoxGeometry(length + 0.08, 0.42, thick + 0.08),
     mats.plinthMat,
   );
-  plinth.position.y = 0.17;
+  plinth.position.y = 0.13;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
   attachInkEdges(plinth, 30, 0.28);
@@ -1078,7 +1080,7 @@ export function createWaterfrontHouses(
   const group = new THREE.Group();
   group.name = 'jiangnan-waterfront-houses';
 
-  const mats = createSharedMaterials();
+  const mats = createSharedHouseMaterials();
   const houseItems: THREE.Group[] = [];
   const courtyardWallItems: THREE.Group[] = [];
 

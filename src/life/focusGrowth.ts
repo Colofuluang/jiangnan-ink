@@ -7,7 +7,7 @@ import { PagodaController } from '../models/pagoda';
 
 export interface FocusGrowthTargets {
   houses: HousesController;
-  pagoda: PagodaController;
+  pagodas: PagodaController[];
   foliage: FoliageController;
   watercraft: WatercraftController;
   lanterns: RiverLanternsController;
@@ -25,6 +25,8 @@ export interface FocusGrowthController {
   ) => void;
   /** Updates target focus progress in [0, 1] while focus mode is active. */
   setProgress: (progress: number, immediate?: boolean) => void;
+  /** Rebinds growth targets after townBuilder.rebuild(world) regenerates meshes. */
+  rebind: (nextTargets: FocusGrowthTargets) => void;
   /** Advances smooth visual interpolation each frame. */
   update: (dt: number) => void;
   /** Returns current stage poem-style label for the top incense bar. */
@@ -78,7 +80,7 @@ function applyGroundedScale(
  * - 0.84 - 1.00: Warm town-wide illumination + automatic celebratory river lanterns at 100%
  */
 export function createFocusGrowthController(
-  targets: FocusGrowthTargets,
+  initialTargets: FocusGrowthTargets,
 ): FocusGrowthController {
   let focusMode = false;
   let targetProgress = 1;
@@ -87,21 +89,27 @@ export function createFocusGrowthController(
   let displayGlowBoost = 0;
   let celebratoryLanternsSpawned = false;
 
-  const { houses, pagoda, foliage, watercraft, lanterns } = targets;
+  let currentTargets = initialTargets;
+  let sortedHouses: THREE.Group[] = [];
+  let sortedWalls: THREE.Group[] = [];
 
-  // Sort houses & walls by distance from bridge (near bridge emerges slightly earlier)
-  const sortedHouses = [...houses.houseItems].sort(
-    (a, b) =>
-      Math.hypot(a.position.x, a.position.z) -
-      Math.hypot(b.position.x, b.position.z),
-  );
-  const sortedWalls = [...houses.courtyardWallItems].sort(
-    (a, b) =>
-      Math.hypot(a.position.x, a.position.z) -
-      Math.hypot(b.position.x, b.position.z),
-  );
+  const syncSortedLists = (): void => {
+    sortedHouses = [...currentTargets.houses.houseItems].sort(
+      (a, b) =>
+        Math.hypot(a.position.x, a.position.z) -
+        Math.hypot(b.position.x, b.position.z),
+    );
+    sortedWalls = [...currentTargets.houses.courtyardWallItems].sort(
+      (a, b) =>
+        Math.hypot(a.position.x, a.position.z) -
+        Math.hypot(b.position.x, b.position.z),
+    );
+  };
+  syncSortedLists();
 
   const applyVisuals = (p: number, glow: number): void => {
+    const { houses, pagodas, foliage, watercraft } = currentTargets;
+
     // 1. Courtyard walls & waterfront houses (0.16 -> 0.48)
     const wallCount = Math.max(1, sortedWalls.length);
     for (let i = 0; i < sortedWalls.length; i += 1) {
@@ -125,9 +133,11 @@ export function createFocusGrowthController(
       applyGroundedScale(house, t, 0.9);
     }
 
-    // 2. Distant octagonal pagoda (0.42 -> 0.64)
+    // 2. Distant octagonal pagoda(s) (0.42 -> 0.64)
     const pagodaT = stageRange(p, 0.42, 0.64);
-    applyGroundedScale(pagoda.group, pagodaT, 0.88);
+    for (const pagoda of pagodas) {
+      applyGroundedScale(pagoda.group, pagodaT, 0.88);
+    }
 
     // 3. Weeping willows, peach blossoms & lotus patches (0.54 -> 0.78)
     const willowCount = Math.max(1, foliage.willows.length);
@@ -169,15 +179,25 @@ export function createFocusGrowthController(
 
     // 5. Warm town-wide lighting boost in final stage (0.84 -> 1.00)
     houses.setFocusGlowBoost(glow);
-    pagoda.setFocusGlowBoost(glow);
+    for (const pagoda of pagodas) {
+      pagoda.setFocusGlowBoost(glow);
+    }
     watercraft.setFocusGlowBoost(glow);
+  };
+
+  const rebind = (nextTargets: FocusGrowthTargets): void => {
+    currentTargets = nextTargets;
+    syncSortedLists();
+    applyVisuals(displayProgress, displayGlowBoost);
   };
 
   const maybeTriggerCelebration = (p: number): void => {
     if (focusMode && p >= 0.999 && !celebratoryLanternsSpawned) {
       celebratoryLanternsSpawned = true;
-      if (lanterns.getCount() < 6) {
-        lanterns.seedInitialLanterns(6 - lanterns.getCount());
+      if (currentTargets.lanterns.getCount() < 6) {
+        currentTargets.lanterns.seedInitialLanterns(
+          6 - currentTargets.lanterns.getCount(),
+        );
       }
     }
   };
@@ -196,7 +216,7 @@ export function createFocusGrowthController(
 
       // Clear existing river lanterns when entering a tranquil early focus state
       if (clamped < 0.999) {
-        lanterns.clearLanterns();
+        currentTargets.lanterns.clearLanterns();
       } else {
         maybeTriggerCelebration(clamped);
       }
@@ -280,6 +300,7 @@ export function createFocusGrowthController(
   return {
     setFocusMode,
     setProgress,
+    rebind,
     update,
     getStageLabel,
   };
