@@ -46,8 +46,12 @@ import {
 
 export interface TownBuilderController {
   rootGroup: THREE.Group;
-  rebuild: (world: JiangnanWorld) => void;
+  rebuild: (
+    world: JiangnanWorld,
+    highlightCell?: { col: number; row: number },
+  ) => void;
   getWorld: () => JiangnanWorld;
+  getBridgeCount: () => number;
   getHousesController: () => HousesController;
   getPagodaControllers: () => PagodaController[];
   getFoliageController: () => FoliageController;
@@ -81,6 +85,18 @@ interface BankReflectionSpot {
   mesh: THREE.Mesh;
   phase: number;
   baseScaleX: number;
+}
+
+interface PopAnimation {
+  object: THREE.Object3D;
+  elapsed: number;
+  duration: number;
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.55;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
 function cellHash(col: number, row: number): number {
@@ -575,6 +591,8 @@ export function createTownBuilder(
   let warmLights: THREE.PointLight[] = [];
   let swayItems: SwayItem[] = [];
   let blossomClusters: THREE.Group[] = [];
+  let popAnimations: PopAnimation[] = [];
+  let bridgeCount = 0;
 
   let housesController: HousesController;
   let pagodaControllers: PagodaController[] = [];
@@ -659,7 +677,10 @@ export function createTownBuilder(
     }
   };
 
-  const rebuild = (world: JiangnanWorld): void => {
+  const rebuild = (
+    world: JiangnanWorld,
+    highlightCell?: { col: number; row: number },
+  ): void => {
     if (dynamicGroup) {
       rootGroup.remove(dynamicGroup);
       disposeObjectTree(
@@ -675,7 +696,24 @@ export function createTownBuilder(
     warmLights = [];
     swayItems = [];
     blossomClusters = [];
+    popAnimations = [];
     pagodaControllers = [];
+    bridgeCount = 0;
+
+    const registerPop = (
+      col: number,
+      row: number,
+      obj: THREE.Object3D,
+    ): void => {
+      if (
+        highlightCell &&
+        highlightCell.col === col &&
+        highlightCell.row === row
+      ) {
+        obj.scale.set(0.86, 0.14, 0.86);
+        popAnimations.push({ object: obj, elapsed: 0, duration: 0.34 });
+      }
+    };
 
     const nextDynamic = new THREE.Group();
     nextDynamic.name = 'jiangnan-dynamic-town';
@@ -907,6 +945,8 @@ export function createTownBuilder(
               ? Math.PI / 2
               : 0;
           bridge.rotation.y = rotY;
+          bridgeCount += 1;
+          registerPop(cell.col, cell.row, bridge);
           bridgesGroup.add(bridge);
 
           const reflection = new THREE.Mesh(
@@ -923,6 +963,7 @@ export function createTownBuilder(
         case 'house': {
           const spec = buildHouseSpecForCell(world, cell);
           const house = buildJiangnanHouse(spec, houseMats);
+          registerPop(cell.col, cell.row, house);
           houseItems.push(house);
           housesGroup.add(house);
 
@@ -980,6 +1021,7 @@ export function createTownBuilder(
             },
             houseMats,
           );
+          registerPop(cell.col, cell.row, wall);
           courtyardWallItems.push(wall);
           housesGroup.add(wall);
           break;
@@ -988,6 +1030,7 @@ export function createTownBuilder(
         case 'pagoda': {
           const pagodaGroup = buildOctagonalPagodaGroup(pagodaMats);
           pagodaGroup.position.set(wx, pagodaIslet.topY + 0.22, wz);
+          registerPop(cell.col, cell.row, pagodaGroup);
           pagodasGroup.add(pagodaGroup);
           pagodaControllers.push({
             group: pagodaGroup,
@@ -1041,6 +1084,7 @@ export function createTownBuilder(
             foliageMats.willowFrondMat,
             swayItems,
           );
+          registerPop(cell.col, cell.row, willow);
           willows.push(willow);
           foliageGroup.add(willow);
           break;
@@ -1081,6 +1125,7 @@ export function createTownBuilder(
             swayItems,
             blossomClusters,
           );
+          registerPop(cell.col, cell.row, peach);
           peaches.push(peach);
           foliageGroup.add(peach);
           break;
@@ -1101,6 +1146,7 @@ export function createTownBuilder(
             foliageMats.lotusInnerMat,
             foliageMats.lotusPodMat,
           );
+          registerPop(cell.col, cell.row, lotus);
           lotusPatches.push(lotus);
           foliageGroup.add(lotus);
           break;
@@ -1194,6 +1240,24 @@ export function createTownBuilder(
   const update = (dt: number, elapsed: number): void => {
     terrainMats.waterTex.offset.y -= dt * 0.016;
 
+    if (popAnimations.length > 0) {
+      const remaining: PopAnimation[] = [];
+      for (const anim of popAnimations) {
+        anim.elapsed += dt;
+        const t = Math.min(1, anim.elapsed / anim.duration);
+        const eased = easeOutBack(t);
+        const sy = Math.max(0.14, eased);
+        const sxz = 0.88 + 0.12 * eased;
+        anim.object.scale.set(sxz, sy, sxz);
+        if (t < 1) {
+          remaining.push(anim);
+        } else {
+          anim.object.scale.set(1, 1, 1);
+        }
+      }
+      popAnimations = remaining;
+    }
+
     if (terrainMats.bankGlowMat.opacity > 0.005) {
       for (const spot of bankReflectionSpots) {
         spot.mesh.scale.x =
@@ -1249,6 +1313,7 @@ export function createTownBuilder(
     rootGroup,
     rebuild,
     getWorld: () => currentWorld,
+    getBridgeCount: () => bridgeCount,
     getHousesController: () => housesController,
     getPagodaControllers: () => pagodaControllers,
     getFoliageController: () => foliageController,

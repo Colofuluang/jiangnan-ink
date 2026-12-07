@@ -9,6 +9,7 @@ import {
 } from './ai/localPoemEngine';
 import { requestChronicle, requestPoemToScene } from './ai/poemClient';
 import { createAmbientAudio } from './audio/ambientAudio';
+import { createBuildAudio } from './audio/buildAudio';
 import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
 import { createRainSystem } from './life/rain';
@@ -27,20 +28,36 @@ import {
   TimeOfDay,
   WeatherType,
 } from './style/palette';
+import {
+  BuildBrush,
+  BuildToolSelection,
+  createBuildToolbar,
+  FoliageVariant,
+} from './ui/buildToolbar';
 import { createControlBar, ViewMode } from './ui/controlBar';
 import { createFocusBar } from './ui/focusBar';
 import { createPoemInscription } from './ui/poemInscription';
 import { createPoemModal } from './ui/poemModal';
 import { createPostcardModal } from './ui/postcardModal';
 import { createDefaultTown, createEmptyTown } from './world/blueprints';
-import { JiangnanWorld } from './world/grid';
+import { BuilderHoverSnapshot, createBuilderInput } from './world/builderInput';
 import {
+  applyEdit,
+  Facing,
+  JiangnanWorld,
+  TerrainType,
+  WorldEditAction,
+} from './world/grid';
+import {
+  canRedo,
+  canUndo,
   createHistory,
+  pushHistory,
   redoHistory,
   undoHistory,
   WorldHistory,
 } from './world/history';
-import { clearSavedWorld, loadSavedWorld, saveWorld } from './world/storage';
+import { loadSavedWorld, saveWorld } from './world/storage';
 import { createTownBuilder } from './world/townBuilder';
 
 declare global {
@@ -53,6 +70,7 @@ declare global {
         cellSize: number;
         houseCount: number;
         wallCount: number;
+        bridgeCount: number;
         pagodaCount: number;
         willowCount: number;
         peachCount: number;
@@ -60,6 +78,25 @@ declare global {
         source: 'url-default' | 'url-empty' | 'storage' | 'default';
         recoveredFromError: boolean;
       };
+      getBuildState: () => {
+        buildMode: boolean;
+        brush: BuildBrush;
+        terrainVariant: TerrainType;
+        foliageVariant: FoliageVariant;
+        facing: Facing;
+        canUndo: boolean;
+        canRedo: boolean;
+        hovered: BuilderHoverSnapshot | null;
+      };
+      setBuildTool: (opts: Partial<BuildToolSelection>) => void;
+      previewCell: (col: number, row: number) => BuilderHoverSnapshot | null;
+      applyCell: (
+        col: number,
+        row: number,
+        forceDemolish?: boolean,
+      ) => boolean;
+      undo: () => boolean;
+      redo: () => boolean;
     };
   }
 }
@@ -75,6 +112,13 @@ interface CameraTransition {
   endFov: number;
   elapsed: number;
   duration: number;
+}
+
+const FACING_ORDER: readonly Facing[] = ['N', 'E', 'S', 'W'];
+
+function nextFacing(current: Facing): Facing {
+  const idx = FACING_ORDER.indexOf(current);
+  return FACING_ORDER[(idx + 1) % FACING_ORDER.length] ?? 'E';
 }
 
 function parseTownParam(raw: string | null): TownQueryParam {
@@ -145,11 +189,20 @@ function bootstrap(): void {
   }
 
   const params = new URLSearchParams(window.location.search);
-  const camName: CameraPresetName = parseCameraPreset(params.get('cam'));
+  const rawCamParam = params.get('cam');
+  const initialBuildMode =
+    params.get('build') === '1' || params.get('build') === 'true';
+  const camName: CameraPresetName =
+    rawCamParam !== null
+      ? parseCameraPreset(rawCamParam)
+      : initialBuildMode
+        ? 'build'
+        : 'bridge';
   const townParam = parseTownParam(params.get('town'));
   let timeOfDay: TimeOfDay = parseTimeOfDay(params.get('time'));
   let weather: WeatherType = parseWeather(params.get('weather'));
   let viewMode: ViewMode = camName === 'overview' ? 'overview' : 'bridge';
+  let buildMode = initialBuildMode;
   const initialLanterns = parseLanternCount(params.get('lanterns'));
   const focusFast =
     params.get('focusFast') === '1' || params.get('focusFast') === 'true';
@@ -192,7 +245,7 @@ function bootstrap(): void {
   controls.minPolarAngle = 0.18;
   controls.maxPolarAngle = Math.PI * 0.465;
   controls.minDistance = 8;
-  controls.maxDistance = 78;
+  controls.maxDistance = 82;
   controls.target.set(...camPreset.target);
   controls.update();
 
@@ -225,21 +278,26 @@ function bootstrap(): void {
     },
   );
 
-  // Keep Step 7 history/storage primitives wired cleanly for upcoming Step 8 editing
+  // Step 8: Build-mode tool selection & procedural placement audio
+  const buildSelection: BuildToolSelection = {
+    brush: 'house',
+    terrainVariant: 'stoneBank',
+    foliageVariant: 'willow',
+    facing: 'E',
+  };
+  const buildAudio = createBuildAudio();
+
   const applyHistoryState = (
     nextHistory: WorldHistory,
     persist: boolean,
+    highlightCell?: { col: number; row: number },
   ): void => {
     worldHistory = nextHistory;
-    townBuilder.rebuild(worldHistory.present);
+    townBuilder.rebuild(worldHistory.present, highlightCell);
     if (persist && townParam === null) {
       saveWorld(worldHistory.present);
     }
   };
-  void undoHistory;
-  void redoHistory;
-  void clearSavedWorld;
-  void applyHistoryState;
 
   if (
     initialLanterns > 0 &&
@@ -258,28 +316,6 @@ function bootstrap(): void {
     watercraft,
     lanterns,
   });
-
-  // Expose read-only town metrics for Step 7 automated verification
-  window.__JIANGNAN_DEBUG__ = {
-    getTownStats: () => {
-      const w = townBuilder.getWorld();
-      const housesCtrl = townBuilder.getHousesController();
-      const foliageCtrl = townBuilder.getFoliageController();
-      return {
-        cols: w.cols,
-        rows: w.rows,
-        cellSize: w.cellSize,
-        houseCount: housesCtrl.houseItems.length,
-        wallCount: housesCtrl.courtyardWallItems.length,
-        pagodaCount: townBuilder.getPagodaControllers().length,
-        willowCount: foliageCtrl.willows.length,
-        peachCount: foliageCtrl.peaches.length,
-        lotusCount: foliageCtrl.lotusPatches.length,
-        source: initialLoad.source,
-        recoveredFromError: initialLoad.recoveredFromError,
-      };
-    },
-  };
 
   // Step 5: Top-right vertical Xuan-paper poem inscription + cinnabar seal
   const poemInscription = createPoemInscription(
@@ -300,12 +336,40 @@ function bootstrap(): void {
     passive: true,
   });
 
+  const transitionToPreset = (
+    presetName: CameraPresetName,
+    duration = 1.0,
+  ): void => {
+    const targetPreset = CAMERA_PRESETS[presetName];
+    cameraTransition = {
+      startPos: camera.position.clone(),
+      endPos: new THREE.Vector3(...targetPreset.position),
+      startTarget: controls.target.clone(),
+      endTarget: new THREE.Vector3(...targetPreset.target),
+      startFov: camera.fov,
+      endFov: targetPreset.fov,
+      elapsed: 0,
+      duration,
+    };
+  };
+
   const syncControlBar = (): void => {
     controlBar.syncState({
       timeOfDay,
       weather,
       viewMode,
+      buildMode,
       lanternCount: lanterns.getCount(),
+    });
+  };
+
+  const syncBuildToolbar = (): void => {
+    buildToolbar.syncState({
+      ...buildSelection,
+      visible: buildMode,
+      timeOfDay,
+      canUndo: canUndo(worldHistory),
+      canRedo: canRedo(worldHistory),
     });
   };
 
@@ -321,6 +385,8 @@ function bootstrap(): void {
     poemInscription.setTheme(timeOfDay);
     poemModal.setTheme(timeOfDay);
     postcardModal.setTheme(timeOfDay);
+    builderInput.setTheme(timeOfDay);
+    syncBuildToolbar();
     syncControlBar();
   };
 
@@ -389,7 +455,8 @@ function bootstrap(): void {
 
   const postcardModal = createPostcardModal(container, timeOfDay, {
     onCaptureSnapshot: () => {
-      // Synchronously render one fresh frame outside the rAF loop to guarantee zero black-screen capture
+      // Hide build ghost before capturing clean postcard frame
+      builderInput.hidePreview();
       controls.update();
       clampCameraSafetyBounds();
       renderer.render(scene, camera);
@@ -405,12 +472,195 @@ function bootstrap(): void {
   const isAnyModalOpen = (): boolean =>
     poemModal.isOpen() || postcardModal.isOpen();
 
+  const playSoundForAction = (action: WorldEditAction): void => {
+    if (action.kind === 'clearStructure') {
+      buildAudio.playRemove();
+      return;
+    }
+    if (action.kind === 'setTerrain') {
+      buildAudio.playPlace(action.terrain === 'water' ? 'water' : 'stone');
+      return;
+    }
+    const st = action.structure.type;
+    if (st === 'willow' || st === 'peach' || st === 'lotus') {
+      buildAudio.playPlace('foliage');
+    } else if (st === 'archBridge') {
+      buildAudio.playPlace('stone');
+    } else {
+      buildAudio.playPlace('wood');
+    }
+  };
+
+  const handleApplyBuildAction = (
+    action: WorldEditAction,
+    cell: { col: number; row: number },
+  ): void => {
+    const nextWorld = applyEdit(worldHistory.present, action);
+    if (nextWorld === worldHistory.present) {
+      return;
+    }
+    const nextHist = pushHistory(worldHistory, nextWorld);
+    applyHistoryState(
+      nextHist,
+      true,
+      action.kind === 'clearStructure' ? undefined : cell,
+    );
+    playSoundForAction(action);
+    syncBuildToolbar();
+  };
+
+  const handleUndo = (): boolean => {
+    if (!canUndo(worldHistory)) {
+      return false;
+    }
+    applyHistoryState(undoHistory(worldHistory), true);
+    buildAudio.playRemove();
+    syncBuildToolbar();
+    builderInput.refreshPreview();
+    return true;
+  };
+
+  const handleRedo = (): boolean => {
+    if (!canRedo(worldHistory)) {
+      return false;
+    }
+    applyHistoryState(redoHistory(worldHistory), true);
+    buildAudio.playPlace('wood');
+    syncBuildToolbar();
+    builderInput.refreshPreview();
+    return true;
+  };
+
+  const setBuildMode = (nextMode: boolean, animate = true): void => {
+    if (nextMode === buildMode) {
+      return;
+    }
+    buildMode = nextMode;
+    builderInput.setEnabled(buildMode);
+    if (animate) {
+      transitionToPreset(buildMode ? 'build' : viewMode, 0.9);
+    }
+    syncBuildToolbar();
+    syncControlBar();
+  };
+
+  const builderInput = createBuilderInput({
+    scene,
+    camera,
+    domElement: renderer.domElement,
+    overlayContainer: container,
+    getWorld: () => worldHistory.present,
+    getSelection: () => buildSelection,
+    isInteractionBlocked: isAnyModalOpen,
+    onApplyAction: handleApplyBuildAction,
+  });
+  builderInput.setTheme(timeOfDay);
+  builderInput.setEnabled(buildMode);
+
+  const buildToolbar = createBuildToolbar(
+    container,
+    {
+      ...buildSelection,
+      visible: buildMode,
+      timeOfDay,
+      canUndo: canUndo(worldHistory),
+      canRedo: canRedo(worldHistory),
+    },
+    {
+      onSelectBrush: (brush) => {
+        buildSelection.brush = brush;
+        syncBuildToolbar();
+        builderInput.refreshPreview();
+      },
+      onSelectTerrainVariant: (variant) => {
+        buildSelection.terrainVariant = variant;
+        syncBuildToolbar();
+        builderInput.refreshPreview();
+      },
+      onSelectFoliageVariant: (variant) => {
+        buildSelection.foliageVariant = variant;
+        syncBuildToolbar();
+        builderInput.refreshPreview();
+      },
+      onRotate: () => {
+        buildSelection.facing = nextFacing(buildSelection.facing);
+        syncBuildToolbar();
+        builderInput.refreshPreview();
+      },
+      onUndo: () => {
+        handleUndo();
+      },
+      onRedo: () => {
+        handleRedo();
+      },
+      onExitBuildMode: () => {
+        setBuildMode(false, true);
+      },
+      isGlobalShortcutBlocked: isAnyModalOpen,
+    },
+  );
+
+  // Expose town & build metrics + deterministic helpers for automated verification
+  window.__JIANGNAN_DEBUG__ = {
+    getTownStats: () => {
+      const w = townBuilder.getWorld();
+      const housesCtrl = townBuilder.getHousesController();
+      const foliageCtrl = townBuilder.getFoliageController();
+      return {
+        cols: w.cols,
+        rows: w.rows,
+        cellSize: w.cellSize,
+        houseCount: housesCtrl.houseItems.length,
+        wallCount: housesCtrl.courtyardWallItems.length,
+        bridgeCount: townBuilder.getBridgeCount(),
+        pagodaCount: townBuilder.getPagodaControllers().length,
+        willowCount: foliageCtrl.willows.length,
+        peachCount: foliageCtrl.peaches.length,
+        lotusCount: foliageCtrl.lotusPatches.length,
+        source: initialLoad.source,
+        recoveredFromError: initialLoad.recoveredFromError,
+      };
+    },
+    getBuildState: () => ({
+      buildMode,
+      brush: buildSelection.brush,
+      terrainVariant: buildSelection.terrainVariant,
+      foliageVariant: buildSelection.foliageVariant,
+      facing: buildSelection.facing,
+      canUndo: canUndo(worldHistory),
+      canRedo: canRedo(worldHistory),
+      hovered: builderInput.getHoveredCell(),
+    }),
+    setBuildTool: (opts) => {
+      if (opts.brush) {
+        buildSelection.brush = opts.brush;
+      }
+      if (opts.terrainVariant) {
+        buildSelection.terrainVariant = opts.terrainVariant;
+      }
+      if (opts.foliageVariant) {
+        buildSelection.foliageVariant = opts.foliageVariant;
+      }
+      if (opts.facing) {
+        buildSelection.facing = opts.facing;
+      }
+      syncBuildToolbar();
+      builderInput.refreshPreview();
+    },
+    previewCell: (col, row) => builderInput.previewCellForTest(col, row),
+    applyCell: (col, row, forceDemolish) =>
+      builderInput.applyAtCell(col, row, forceDemolish),
+    undo: handleUndo,
+    redo: handleRedo,
+  };
+
   const controlBar = createControlBar(
     container,
     {
       timeOfDay,
       weather,
       viewMode,
+      buildMode,
       lanternCount: lanterns.getCount(),
     },
     {
@@ -436,23 +686,23 @@ function bootstrap(): void {
       },
       onViewChange: (nextView) => {
         viewMode = nextView;
-        const targetPreset = CAMERA_PRESETS[nextView];
-        cameraTransition = {
-          startPos: camera.position.clone(),
-          endPos: new THREE.Vector3(...targetPreset.position),
-          startTarget: controls.target.clone(),
-          endTarget: new THREE.Vector3(...targetPreset.target),
-          startFov: camera.fov,
-          endFov: targetPreset.fov,
-          elapsed: 0,
-          duration: 1.05,
-        };
+        if (buildMode) {
+          buildMode = false;
+          builderInput.setEnabled(false);
+          syncBuildToolbar();
+        }
+        transitionToPreset(nextView, 1.05);
         syncControlBar();
       },
+      onToggleBuildMode: () => {
+        setBuildMode(!buildMode, true);
+      },
       onOpenPoemModal: () => {
+        builderInput.hidePreview();
         poemModal.open();
       },
       onOpenPostcardModal: () => {
+        builderInput.hidePreview();
         postcardModal.open();
       },
       isGlobalShortcutBlocked: isAnyModalOpen,
@@ -528,12 +778,14 @@ function bootstrap(): void {
   };
 
   if (openPoemModalInitially) {
+    builderInput.hidePreview();
     poemModal.open();
   }
 
   const finalizeInitialReady = (): void => {
     renderer.render(scene, camera);
     if (openPostcardInitially) {
+      builderInput.hidePreview();
       postcardModal.open();
     }
     window.__JIANGNAN_READY__ = true;
@@ -606,6 +858,9 @@ function bootstrap(): void {
     controls.removeEventListener('start', cancelTransition);
     renderer.domElement.removeEventListener('pointerdown', cancelTransition);
     renderer.domElement.removeEventListener('wheel', cancelTransition);
+    builderInput.dispose();
+    buildToolbar.dispose();
+    buildAudio.dispose();
     postcardModal.dispose();
     poemModal.dispose();
     poemInscription.dispose();

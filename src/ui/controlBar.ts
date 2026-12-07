@@ -6,6 +6,7 @@ export interface ControlBarState {
   timeOfDay: TimeOfDay;
   weather: WeatherType;
   viewMode: ViewMode;
+  buildMode: boolean;
   lanternCount: number;
 }
 
@@ -14,6 +15,7 @@ export interface ControlBarCallbacks {
   onWeatherChange: (weather: WeatherType) => void;
   onReleaseLantern: () => void;
   onViewChange: (viewMode: ViewMode) => void;
+  onToggleBuildMode: () => void;
   onOpenPoemModal: () => void;
   onOpenPostcardModal: () => void;
   isGlobalShortcutBlocked?: () => boolean;
@@ -144,7 +146,19 @@ export function createControlBar(
   nav.appendChild(viewGroup);
   nav.appendChild(createDivider());
 
-  // 5. 以诗造景
+  // 5. 营造模式开关
+  const buildGroup = createGroup();
+  const buildBtn = document.createElement('button');
+  buildBtn.type = 'button';
+  buildBtn.className = 'ink-btn ink-btn-build';
+  buildBtn.dataset.action = 'toggle-build';
+  buildBtn.textContent = '营造';
+  bindClick(buildBtn, () => callbacks.onToggleBuildMode());
+  buildGroup.appendChild(buildBtn);
+  nav.appendChild(buildGroup);
+  nav.appendChild(createDivider());
+
+  // 6. 以诗造景
   const poemGroup = createGroup();
   const poemBtn = document.createElement('button');
   poemBtn.type = 'button';
@@ -155,7 +169,7 @@ export function createControlBar(
   nav.appendChild(poemGroup);
   nav.appendChild(createDivider());
 
-  // 6. 明信片
+  // 7. 明信片
   const postcardGroup = createGroup();
   const postcardBtn = document.createElement('button');
   postcardBtn.type = 'button';
@@ -170,6 +184,7 @@ export function createControlBar(
   // Global keyboard shortcuts with full IME & editable-field protection
   let isComposing = false;
   let currentWeather: WeatherType = initialState.weather;
+  let currentBuildMode = initialState.buildMode;
 
   const onCompositionStart = (): void => {
     isComposing = true;
@@ -190,6 +205,14 @@ export function createControlBar(
     if (isEditableElement(event.target)) {
       return;
     }
+    if (event.code === 'KeyL') {
+      callbacks.onReleaseLantern();
+      return;
+    }
+    // In build mode, Digit1-5 & KeyR belong to the 5-brush builder toolbar
+    if (currentBuildMode) {
+      return;
+    }
     if (event.code === 'Digit1') {
       callbacks.onTimeChange('day');
     } else if (event.code === 'Digit2') {
@@ -198,8 +221,6 @@ export function createControlBar(
       callbacks.onTimeChange('night');
     } else if (event.code === 'KeyR') {
       callbacks.onWeatherChange(currentWeather === 'rain' ? 'clear' : 'rain');
-    } else if (event.code === 'KeyL') {
-      callbacks.onReleaseLantern();
     }
   };
 
@@ -209,6 +230,7 @@ export function createControlBar(
 
   const syncState = (state: ControlBarState): void => {
     currentWeather = state.weather;
+    currentBuildMode = state.buildMode;
     nav.dataset.theme = state.timeOfDay;
 
     for (const [val, btn] of timeButtons.entries()) {
@@ -222,10 +244,13 @@ export function createControlBar(
       btn.setAttribute('aria-pressed', String(active));
     }
     for (const [val, btn] of viewButtons.entries()) {
-      const active = val === state.viewMode;
+      const active = !state.buildMode && val === state.viewMode;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     }
+
+    buildBtn.classList.toggle('is-active', state.buildMode);
+    buildBtn.setAttribute('aria-pressed', String(state.buildMode));
 
     lanternBadge.textContent =
       state.lanternCount > 0 ? String(state.lanternCount) : '';

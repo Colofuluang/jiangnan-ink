@@ -950,8 +950,218 @@ canvas {
   border-color: rgba(233, 227, 215, 0.3);
 }
 
+/* ================= Step 8: Minimalist 5-Brush Builder Toolbar & Hint ================= */
+.ink-btn-build {
+  opacity: 0.94;
+  color: #2f5b55;
+  font-weight: 600;
+}
+
+.ink-control-bar[data-theme="night"] .ink-btn-build {
+  color: #8fd1c7;
+}
+
+.ink-control-bar .ink-btn-build.is-active {
+  color: #f4efe6;
+  background: #2f5b55;
+}
+
+.ink-control-bar[data-theme="night"] .ink-btn-build.is-active {
+  color: #1a2831;
+  background: #8fd1c7;
+}
+
+.ink-build-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: 60px;
+  transform: translateX(-50%);
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: #262321;
+  user-select: none;
+  max-width: calc(100vw - 24px);
+  transition: color 0.25s ease;
+}
+
+.ink-build-toolbar[hidden] {
+  display: none;
+}
+
+.ink-build-toolbar[data-theme="night"] {
+  color: #e9e3d7;
+}
+
+.ink-build-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(244, 239, 230, 0.88);
+  border: 1px solid rgba(52, 49, 47, 0.2);
+  box-shadow: 0 4px 14px rgba(38, 35, 33, 0.1);
+}
+
+.ink-build-subrow[hidden] {
+  display: none;
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-subrow {
+  background: rgba(31, 44, 54, 0.86);
+  border-color: rgba(202, 216, 224, 0.22);
+  box-shadow: 0 4px 16px rgba(10, 16, 22, 0.42);
+}
+
+.ink-build-subgroup {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ink-build-subgroup[hidden] {
+  display: none;
+}
+
+.ink-build-mainrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(244, 239, 230, 0.9);
+  border: 1px solid rgba(52, 49, 47, 0.22);
+  box-shadow: 0 6px 20px rgba(38, 35, 33, 0.14);
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.ink-build-toolbar[data-theme="dusk"] .ink-build-mainrow,
+.ink-build-toolbar[data-theme="dusk"] .ink-build-subrow {
+  background: rgba(243, 233, 222, 0.9);
+  border-color: rgba(88, 66, 56, 0.24);
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-mainrow {
+  background: rgba(31, 44, 54, 0.86);
+  border-color: rgba(202, 216, 224, 0.24);
+  box-shadow: 0 6px 22px rgba(10, 16, 22, 0.46);
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-btn:hover:not(:disabled) {
+  background: rgba(244, 239, 230, 0.12);
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-btn.is-active {
+  color: #1f2c36;
+  background: #e6d7bd;
+}
+
+.ink-build-brush,
+.ink-build-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ink-build-demolish {
+  color: #a83c32;
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-demolish {
+  color: #e68272;
+}
+
+.ink-build-toolbar .ink-build-demolish.is-active {
+  color: #f4efe6;
+  background: #b84438;
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-demolish.is-active {
+  color: #1f2c36;
+  background: #e68272;
+}
+
+.ink-build-key {
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  opacity: 0.68;
+  background: rgba(52, 49, 47, 0.08);
+  letter-spacing: 0.02em;
+}
+
+.ink-build-toolbar .ink-btn.is-active .ink-build-key {
+  opacity: 0.9;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-key {
+  background: rgba(233, 227, 215, 0.14);
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-btn.is-active .ink-build-key {
+  background: rgba(31, 44, 54, 0.16);
+}
+
+.ink-build-hint {
+  position: fixed;
+  z-index: 30;
+  pointer-events: none;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(244, 239, 230, 0.94);
+  border: 1px solid rgba(184, 68, 56, 0.52);
+  box-shadow: 0 6px 18px rgba(38, 35, 33, 0.16);
+  color: #9f372c;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.ink-build-hint[hidden] {
+  display: none;
+}
+
+.ink-build-hint[data-theme="night"] {
+  background: rgba(31, 44, 54, 0.94);
+  border-color: rgba(230, 130, 114, 0.6);
+  box-shadow: 0 6px 20px rgba(8, 12, 16, 0.5);
+  color: #f09c8e;
+}
+
 /* ================= Step 6: Mobile Narrow-Screen Responsive Layout (e.g. 390x844) ================= */
 @media (max-width: 640px) {
+  .ink-build-toolbar {
+    left: 10px;
+    right: 10px;
+    bottom: 92px;
+    transform: none;
+    max-width: none;
+  }
+
+  .ink-build-mainrow {
+    width: 100%;
+    height: auto;
+    padding: 6px 8px;
+    border-radius: 14px;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 4px;
+    column-gap: 4px;
+  }
+
+  .ink-build-mainrow .ink-control-divider {
+    display: none;
+  }
+
+  .ink-build-key {
+    display: none;
+  }
   .ink-focus-bar {
     top: 10px;
     left: 10px;
