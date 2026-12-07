@@ -1,0 +1,17 @@
+# macOS & External Drive AppleDouble files
+._*
+**/._*
+.DS_Store
+**/.DS_Store
+
+# Environment & secrets
+.env
+.env*
+
+# Dependencies & build outputs
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local agent context & verification screenshots
+.context/
