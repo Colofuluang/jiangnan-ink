@@ -1,3 +1,4 @@
+import type { ChronicleResult } from '../ai/localPoemEngine';
 import { TimeOfDay } from '../style/palette';
 
 export type FocusStatus = 'idle' | 'running' | 'paused' | 'completed';
@@ -16,14 +17,17 @@ export interface FocusBarCallbacks {
   ) => void;
   onFocusProgress: (progress: number, immediate: boolean) => void;
   onRunningStateChange: (running: boolean) => void;
+  onFocusComplete?: (focusMinutes: number) => void;
   onToggleRainAudio: (enabled: boolean) => void;
   onToggleWaterAudio: (enabled: boolean) => void;
   getStageLabel: (progress: number) => string;
+  isGlobalShortcutBlocked?: () => boolean;
 }
 
 export interface FocusBarController {
   setTheme: (timeOfDay: TimeOfDay) => void;
   syncAudioState: (rainEnabled: boolean, waterEnabled: boolean) => void;
+  setChronicle: (chronicle: ChronicleResult) => void;
   dispose: () => void;
 }
 
@@ -358,21 +362,34 @@ export function createFocusBar(
 
     // Completion overlay
     overlay.hidden = !overlayVisible;
-    if (overlayVisible) {
+    if (overlayVisible && !chronicleLoaded) {
+      cardTitle.textContent = '一炷香尽 · 满城灯明';
+      cardQuote.textContent = '烟波渐起粉墙影，一盏莲灯伴晚晴。';
       cardMeta.textContent = options.fastMode
-        ? '15 秒速测周期已圆满，河灯与满城灯火为你而明。'
-        : `本轮 ${durationMinutes} 分钟专注已圆满，河灯与满城灯火为你而明。`;
+        ? '15 秒速测周期已圆满，正在题写《江南风物志》…'
+        : `本轮 ${durationMinutes} 分钟专注已圆满，正在题写《江南风物志》…`;
     }
+  };
+
+  let chronicleLoaded = false;
+
+  const setChronicle = (chronicle: ChronicleResult): void => {
+    chronicleLoaded = true;
+    cardTitle.textContent = chronicle.headline;
+    cardQuote.textContent = chronicle.poemLines.join('，');
+    cardMeta.textContent = chronicle.chatter;
   };
 
   const finishSession = (): void => {
     stopTick();
     status = 'completed';
     progress = 1;
+    chronicleLoaded = false;
     overlayVisible = true;
     callbacks.onFocusProgress(1, false);
     callbacks.onRunningStateChange(false);
     renderUI();
+    callbacks.onFocusComplete?.(durationMinutes);
   };
 
   const startTick = (): void => {
@@ -548,6 +565,9 @@ export function createFocusBar(
     if (event.metaKey || event.ctrlKey || event.altKey) {
       return;
     }
+    if (callbacks.isGlobalShortcutBlocked?.()) {
+      return;
+    }
     if (isEditableElement(event.target)) {
       return;
     }
@@ -584,6 +604,9 @@ export function createFocusBar(
   }
 
   renderUI();
+  if (options.initialProgress !== null && options.initialProgress >= 1) {
+    callbacks.onFocusComplete?.(durationMinutes);
+  }
 
   const setTheme = (timeOfDay: TimeOfDay): void => {
     bar.dataset.theme = timeOfDay;
@@ -611,6 +634,7 @@ export function createFocusBar(
   return {
     setTheme,
     syncAudioState,
+    setChronicle,
     dispose,
   };
 }

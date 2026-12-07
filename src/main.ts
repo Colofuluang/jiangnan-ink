@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import './style/base.css';
+import {
+  createMulberry32,
+  DEFAULT_INSCRIPTION,
+  fnv1aHash,
+  PoemToSceneResult,
+} from './ai/localPoemEngine';
+import { requestChronicle, requestPoemToScene } from './ai/poemClient';
 import { createAmbientAudio } from './audio/ambientAudio';
 import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
@@ -27,6 +34,8 @@ import {
 } from './style/palette';
 import { createControlBar, ViewMode } from './ui/controlBar';
 import { createFocusBar } from './ui/focusBar';
+import { createPoemInscription } from './ui/poemInscription';
+import { createPoemModal } from './ui/poemModal';
 
 declare global {
   interface Window {
@@ -86,6 +95,8 @@ function bootstrap(): void {
   const focusFast =
     params.get('focusFast') === '1' || params.get('focusFast') === 'true';
   const initialFocusProgress = parseFocusProgress(params.get('focusProgress'));
+  const initialPoemQuery = params.get('poem')?.trim() ?? '';
+  const openPoemModalInitially = params.get('poemModal') === '1';
 
   const camPreset = CAMERA_PRESETS[camName];
 
@@ -138,7 +149,7 @@ function bootstrap(): void {
   const rain = createRainSystem(scene, weather, timeOfDay);
   const lanterns = createRiverLanternSystem(scene, timeOfDay);
 
-  if (initialLanterns > 0 && initialFocusProgress === null) {
+  if (initialLanterns > 0 && initialFocusProgress === null && !initialPoemQuery) {
     lanterns.seedInitialLanterns(initialLanterns);
   }
 
@@ -151,6 +162,13 @@ function bootstrap(): void {
     watercraft,
     lanterns,
   });
+
+  // Step 5: Top-right vertical Xuan-paper poem inscription + cinnabar seal
+  const poemInscription = createPoemInscription(
+    container,
+    timeOfDay,
+    DEFAULT_INSCRIPTION,
+  );
 
   let cameraTransition: CameraTransition | null = null;
   const cancelTransition = (): void => {
@@ -184,8 +202,69 @@ function bootstrap(): void {
     lanterns.setTimeOfDay(timeOfDay);
     ambientAudio.setWeather(weather);
     focusBar.setTheme(timeOfDay);
+    poemInscription.setTheme(timeOfDay);
+    poemModal.setTheme(timeOfDay);
     syncControlBar();
   };
+
+  /**
+   * Applies AI / local poem-to-scene mood JSON combined with deterministic FNV-1a / Mulberry32
+   * seed to smoothly drive timeOfDay, weather, lanterns, peachBlossom, mistDensity, and inscription.
+   */
+  const applyPoemScene = (
+    poemResult: PoemToSceneResult,
+    seedText: string,
+    immediate = false,
+  ): void => {
+    const seed = fnv1aHash(`${seedText}|${poemResult.title}|${poemResult.seal}`);
+    const rng = createMulberry32(seed);
+
+    timeOfDay = poemResult.timeOfDay;
+    weather = poemResult.weather;
+
+    const seededMist = THREE.MathUtils.clamp(
+      poemResult.mistDensity + (rng() - 0.5) * 0.06,
+      0,
+      1,
+    );
+    const seededPeach = THREE.MathUtils.clamp(
+      poemResult.peachBlossom + (rng() - 0.5) * 0.08,
+      0,
+      1,
+    );
+
+    if (poemResult.lanterns) {
+      const targetLanterns = 5 + Math.floor(rng() * 4);
+      if (lanterns.getCount() < targetLanterns) {
+        lanterns.seedInitialLanterns(targetLanterns - lanterns.getCount());
+      }
+    } else {
+      lanterns.clearLanterns();
+    }
+
+    atmosphere.setMistDensity(seededMist, immediate);
+    foliage.setPeachBlossom(seededPeach, immediate);
+    poemInscription.setContent({
+      title: poemResult.title,
+      poemLines: poemResult.poemLines,
+      seal: poemResult.seal,
+    });
+    poemInscription.setCollapsed(false);
+    applyEnvironment();
+  };
+
+  const poemModal = createPoemModal(container, timeOfDay, {
+    onSubmitPoem: async (text) => {
+      const { result, source } = await requestPoemToScene(text);
+      applyPoemScene(result, text, false);
+      return {
+        statusMessage:
+          source === 'ai'
+            ? `已依诗意「${result.title}」重绘水乡`
+            : `已以本地意境「${result.title}」入画`,
+      };
+    },
+  });
 
   const controlBar = createControlBar(
     container,
@@ -201,6 +280,7 @@ function bootstrap(): void {
           return;
         }
         timeOfDay = nextTime;
+        atmosphere.setMistDensity(null);
         applyEnvironment();
       },
       onWeatherChange: (nextWeather) => {
@@ -208,6 +288,7 @@ function bootstrap(): void {
           return;
         }
         weather = nextWeather;
+        atmosphere.setMistDensity(null);
         applyEnvironment();
       },
       onReleaseLantern: () => {
@@ -229,8 +310,28 @@ function bootstrap(): void {
         };
         syncControlBar();
       },
+      onOpenPoemModal: () => {
+        poemModal.open();
+      },
+      isGlobalShortcutBlocked: () => poemModal.isOpen(),
     },
   );
+
+  const handleFocusComplete = (focusMinutes: number): void => {
+    void requestChronicle({
+      timeOfDay,
+      weather,
+      lanternCount: lanterns.getCount(),
+      focusMinutes,
+    }).then(({ result }) => {
+      focusBar.setChronicle(result);
+      poemInscription.setContent({
+        title: '江南风物志',
+        poemLines: result.poemLines,
+        seal: '一炷清香',
+      });
+    });
+  };
 
   const focusBar = createFocusBar(
     container,
@@ -249,13 +350,12 @@ function bootstrap(): void {
         syncControlBar();
       },
       onRunningStateChange: (running) => {
-        // Keep ambient sound smoothly audible when running or in free roam;
-        // do not hard-cut, only keep smooth GainNode envelope if user toggles
         ambientAudio.setPaused(false);
         if (running) {
           syncControlBar();
         }
       },
+      onFocusComplete: handleFocusComplete,
       onToggleRainAudio: (enabled) => {
         ambientAudio.setRainEnabled(enabled);
       },
@@ -263,6 +363,7 @@ function bootstrap(): void {
         ambientAudio.setWaterEnabled(enabled);
       },
       getStageLabel: (progress) => focusGrowth.getStageLabel(progress),
+      isGlobalShortcutBlocked: () => poemModal.isOpen(),
     },
   );
 
@@ -283,9 +384,23 @@ function bootstrap(): void {
     }
   };
 
-  // Render first deterministic t=0 frame immediately and flag readiness for screenshot capture
-  renderer.render(scene, camera);
-  window.__JIANGNAN_READY__ = true;
+  if (openPoemModalInitially) {
+    poemModal.open();
+  }
+
+  const finalizeInitialReady = (): void => {
+    renderer.render(scene, camera);
+    window.__JIANGNAN_READY__ = true;
+  };
+
+  if (initialPoemQuery) {
+    void requestPoemToScene(initialPoemQuery).then(({ result }) => {
+      applyPoemScene(result, initialPoemQuery, true);
+      finalizeInitialReady();
+    });
+  } else {
+    finalizeInitialReady();
+  }
 
   let rafId = 0;
   let lastTimestamp = performance.now();
@@ -325,9 +440,10 @@ function bootstrap(): void {
       }
     }
 
+    atmosphere.update(dt);
     focusGrowth.update(dt);
     canal.update(dt, elapsed);
-    foliage.update(elapsed);
+    foliage.update(elapsed, dt);
     watercraft.update(elapsed);
     rain.update(dt);
     lanterns.update(dt, elapsed);
@@ -345,6 +461,8 @@ function bootstrap(): void {
     controls.removeEventListener('start', cancelTransition);
     renderer.domElement.removeEventListener('pointerdown', cancelTransition);
     renderer.domElement.removeEventListener('wheel', cancelTransition);
+    poemModal.dispose();
+    poemInscription.dispose();
     focusBar.dispose();
     ambientAudio.dispose();
     controlBar.dispose();

@@ -22,6 +22,8 @@ interface MountainBandSpec {
 export interface AtmosphereController {
   group: THREE.Group;
   apply: (timeOfDay: TimeOfDay, weather: WeatherType) => void;
+  setMistDensity: (mistDensity: number | null, immediate?: boolean) => void;
+  update: (dt: number) => void;
   dispose: () => void;
 }
 
@@ -233,12 +235,29 @@ export function createAtmosphere(
   scene.background = bgColor;
   scene.fog = fog;
 
+  let baseFogDensity = TIME_PRESETS[initialTime].fogDensity;
+  let mistOverride: number | null = null;
+  let targetFogDensity = baseFogDensity;
+
+  const recomputeTargetFog = (): void => {
+    if (mistOverride === null) {
+      targetFogDensity = baseFogDensity;
+    } else {
+      const clamped = THREE.MathUtils.clamp(mistOverride, 0, 1);
+      // Map mistDensity [0, 1] smoothly around base fog density (0.65x clear -> 1.55x misty)
+      const factor = 0.65 + clamped * 0.9;
+      targetFogDensity = baseFogDensity * factor;
+    }
+  };
+
   const apply = (timeOfDay: TimeOfDay, weather: WeatherType): void => {
     const preset = TIME_PRESETS[timeOfDay];
     bgColor.set(preset.fogColor);
     fog.color.set(preset.fogColor);
-    fog.density =
+    baseFogDensity =
       weather === 'rain' ? preset.rainFogDensity : preset.fogDensity;
+    recomputeTargetFog();
+    fog.density = targetFogDensity;
 
     skyMat.map = skyTexCache[timeOfDay];
     skyMat.needsUpdate = true;
@@ -246,6 +265,29 @@ export function createAtmosphere(
     for (const entry of mountainEntries) {
       entry.material.map = mountainTexCache[timeOfDay][entry.layerIndex];
       entry.material.needsUpdate = true;
+    }
+  };
+
+  const setMistDensity = (
+    mistDensity: number | null,
+    immediate = false,
+  ): void => {
+    mistOverride =
+      mistDensity === null || !Number.isFinite(mistDensity)
+        ? null
+        : THREE.MathUtils.clamp(mistDensity, 0, 1);
+    recomputeTargetFog();
+    if (immediate) {
+      fog.density = targetFogDensity;
+    }
+  };
+
+  const update = (dt: number): void => {
+    const rate = 1 - Math.exp(-dt * 3.2);
+    if (Math.abs(targetFogDensity - fog.density) > 0.00002) {
+      fog.density += (targetFogDensity - fog.density) * rate;
+    } else {
+      fog.density = targetFogDensity;
     }
   };
 
@@ -261,5 +303,5 @@ export function createAtmosphere(
     }
   };
 
-  return { group, apply, dispose };
+  return { group, apply, setMistDensity, update, dispose };
 }

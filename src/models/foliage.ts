@@ -11,7 +11,8 @@ export interface FoliageController {
   willows: THREE.Group[];
   peaches: THREE.Group[];
   lotusPatches: THREE.Group[];
-  update: (elapsed: number) => void;
+  setPeachBlossom: (amount: number, immediate?: boolean) => void;
+  update: (elapsed: number, dt?: number) => void;
 }
 
 interface WillowSpec {
@@ -214,6 +215,7 @@ function buildPeachBlossomTree(
   barkMat: THREE.MeshStandardMaterial,
   blossomMat: THREE.MeshStandardMaterial,
   swayItems: SwayItem[],
+  blossomClusters: THREE.Group[],
 ): THREE.Group {
   const rng = createRng(spec.seed);
   const tree = new THREE.Group();
@@ -287,6 +289,7 @@ function buildPeachBlossomTree(
       cluster.add(cardB);
 
       tree.add(cluster);
+      blossomClusters.push(cluster);
       swayItems.push({
         object: cluster,
         baseRotX: cluster.rotation.x,
@@ -483,6 +486,7 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
   const lotusPodMat = createMatteMaterial({ color: '#cbb168', roughness: 0.9 });
 
   const swayItems: SwayItem[] = [];
+  const blossomClusters: THREE.Group[] = [];
   const willows: THREE.Group[] = [];
   const peaches: THREE.Group[] = [];
   const lotusPatches: THREE.Group[] = [];
@@ -494,7 +498,13 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
   }
 
   for (const spec of PEACH_SPECS) {
-    const tree = buildPeachBlossomTree(spec, barkMat, peachBlossomMat, swayItems);
+    const tree = buildPeachBlossomTree(
+      spec,
+      barkMat,
+      peachBlossomMat,
+      swayItems,
+      blossomClusters,
+    );
     peaches.push(tree);
     group.add(tree);
   }
@@ -513,7 +523,42 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
 
   scene.add(group);
 
-  const update = (elapsed: number): void => {
+  let targetPeachAmount = 0.65;
+  let currentPeachAmount = 0.65;
+
+  const applyPeachClusters = (amount: number): void => {
+    const clamped = THREE.MathUtils.clamp(amount, 0, 1);
+    const clusterScale = 0.28 + clamped * 0.98;
+    for (let i = 0; i < blossomClusters.length; i += 1) {
+      const cluster = blossomClusters[i];
+      if (!cluster) {
+        continue;
+      }
+      const threshold = ((i * 37) % 10) / 10;
+      const show = clamped > 0.06 && (clamped >= 0.45 || threshold <= clamped * 2.1);
+      cluster.visible = show;
+      if (show) {
+        cluster.scale.setScalar(clusterScale);
+      }
+    }
+  };
+
+  const setPeachBlossom = (amount: number, immediate = false): void => {
+    targetPeachAmount = THREE.MathUtils.clamp(amount, 0, 1);
+    if (immediate) {
+      currentPeachAmount = targetPeachAmount;
+      applyPeachClusters(currentPeachAmount);
+    }
+  };
+
+  applyPeachClusters(currentPeachAmount);
+
+  const update = (elapsed: number, dt = 0.016): void => {
+    if (Math.abs(targetPeachAmount - currentPeachAmount) > 0.002) {
+      const rate = 1 - Math.exp(-dt * 3.5);
+      currentPeachAmount += (targetPeachAmount - currentPeachAmount) * rate;
+      applyPeachClusters(currentPeachAmount);
+    }
     for (const item of swayItems) {
       item.object.rotation.z =
         item.baseRotZ + Math.sin(elapsed * 1.15 + item.phase) * item.amp;
@@ -522,5 +567,5 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
     }
   };
 
-  return { group, willows, peaches, lotusPatches, update };
+  return { group, willows, peaches, lotusPatches, setPeachBlossom, update };
 }

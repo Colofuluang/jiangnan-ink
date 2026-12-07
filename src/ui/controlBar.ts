@@ -14,6 +14,8 @@ export interface ControlBarCallbacks {
   onWeatherChange: (weather: WeatherType) => void;
   onReleaseLantern: () => void;
   onViewChange: (viewMode: ViewMode) => void;
+  onOpenPoemModal: () => void;
+  isGlobalShortcutBlocked?: () => boolean;
 }
 
 export interface ControlBarController {
@@ -139,6 +141,17 @@ export function createControlBar(
     viewGroup.appendChild(btn);
   }
   nav.appendChild(viewGroup);
+  nav.appendChild(createDivider());
+
+  // 5. 以诗造景
+  const poemGroup = createGroup();
+  const poemBtn = document.createElement('button');
+  poemBtn.type = 'button';
+  poemBtn.className = 'ink-btn ink-btn-poem';
+  poemBtn.textContent = '以诗造景';
+  bindClick(poemBtn, () => callbacks.onOpenPoemModal());
+  poemGroup.appendChild(poemBtn);
+  nav.appendChild(poemGroup);
 
   container.appendChild(nav);
 
@@ -157,6 +170,9 @@ export function createControlBar(
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
+    if (callbacks.isGlobalShortcutBlocked?.()) {
       return;
     }
     if (isEditableElement(event.target)) {

@@ -432,3 +432,385 @@ canvas {
 .ink-focus-overlay[data-theme="night"] .ink-btn-outline {
   border-color: rgba(233, 227, 215, 0.3);
 }
+
+/* ================= Step 5: Bottom Bar Poem Button ================= */
+.ink-btn-poem {
+  opacity: 0.94;
+  color: #34312f;
+  font-weight: 500;
+}
+
+.ink-control-bar[data-theme="night"] .ink-btn-poem {
+  color: #e9decb;
+}
+
+/* ================= Step 5: Top-Right Vertical Poem Inscription & Cinnabar Seal ================= */
+.ink-inscription {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  color: #262321;
+  user-select: none;
+  pointer-events: auto;
+  transition: color 0.25s ease;
+}
+
+.ink-inscription[data-theme="night"] {
+  color: #ece5d8;
+}
+
+.ink-inscription-toggle {
+  appearance: none;
+  border: 1px solid rgba(52, 49, 47, 0.22);
+  background: rgba(244, 239, 230, 0.86);
+  color: inherit;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.82;
+  box-shadow: 0 3px 12px rgba(38, 35, 33, 0.1);
+  transition: opacity 0.18s ease, background-color 0.22s ease, border-color 0.22s ease;
+}
+
+.ink-inscription-toggle:hover {
+  opacity: 1;
+}
+
+.ink-inscription[data-theme="night"] .ink-inscription-toggle {
+  background: rgba(31, 44, 54, 0.84);
+  border-color: rgba(202, 216, 224, 0.26);
+  box-shadow: 0 4px 14px rgba(10, 16, 22, 0.4);
+}
+
+.ink-inscription-body {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 10px 10px;
+  max-width: 150px;
+  border-radius: 8px;
+  background: rgba(244, 239, 230, 0.84);
+  border: 1px solid rgba(52, 49, 47, 0.2);
+  box-shadow: 0 6px 20px rgba(38, 35, 33, 0.12);
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.ink-inscription-body[hidden] {
+  display: none;
+}
+
+.ink-inscription[data-theme="dusk"] .ink-inscription-body {
+  background: rgba(243, 233, 222, 0.84);
+  border-color: rgba(88, 66, 56, 0.24);
+}
+
+.ink-inscription[data-theme="night"] .ink-inscription-body {
+  background: rgba(28, 40, 50, 0.8);
+  border-color: rgba(202, 216, 224, 0.22);
+  box-shadow: 0 8px 24px rgba(10, 16, 22, 0.44);
+}
+
+.ink-inscription-lines {
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 5px;
+}
+
+.ink-inscription-line {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 13px;
+  line-height: 1.25;
+  letter-spacing: 0.14em;
+  opacity: 0.92;
+  white-space: nowrap;
+}
+
+.ink-inscription-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding-top: 2px;
+  border-right: 1px solid rgba(52, 49, 47, 0.12);
+  padding-right: 6px;
+}
+
+.ink-inscription[data-theme="night"] .ink-inscription-meta {
+  border-right-color: rgba(233, 227, 215, 0.16);
+}
+
+.ink-inscription-title {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+.ink-cinnabar-seal {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 3px;
+  border: 1.5px solid #b84438;
+  background: rgba(184, 68, 56, 0.08);
+  color: #b84438;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ink-cinnabar-seal[data-len="2"] {
+  grid-template-columns: 1fr;
+  width: 20px;
+  height: 28px;
+  font-size: 10px;
+}
+
+.ink-inscription[data-theme="night"] .ink-cinnabar-seal {
+  border-color: #d86858;
+  background: rgba(216, 104, 88, 0.14);
+  color: #e68272;
+}
+
+.ink-seal-char {
+  display: block;
+}
+
+/* ================= Step 5: "以诗造景" Xuan-paper Modal ================= */
+.ink-poem-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(34, 32, 30, 0.3);
+  padding: 20px;
+}
+
+.ink-poem-overlay[hidden] {
+  display: none;
+}
+
+.ink-poem-card {
+  width: min(460px, 94vw);
+  padding: 10px;
+  border-radius: 14px;
+  background: #f4efe6;
+  border: 1px solid rgba(52, 49, 47, 0.26);
+  box-shadow: 0 20px 52px rgba(26, 24, 22, 0.28);
+  color: #262321;
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-poem-card {
+  background: #1f2c36;
+  border-color: rgba(202, 216, 224, 0.28);
+  box-shadow: 0 22px 54px rgba(8, 12, 16, 0.58);
+  color: #ede6da;
+}
+
+.ink-poem-card-inner {
+  padding: 20px 22px 18px;
+  border-radius: 10px;
+  border: 1px solid rgba(52, 49, 47, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-poem-card-inner {
+  border-color: rgba(233, 227, 215, 0.16);
+}
+
+.ink-poem-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ink-poem-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.ink-poem-subtitle {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  opacity: 0.72;
+  margin-top: 4px;
+}
+
+.ink-poem-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ink-poem-textarea {
+  width: 100%;
+  resize: none;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(52, 49, 47, 0.24);
+  background: rgba(255, 252, 246, 0.9);
+  color: inherit;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  outline: none;
+}
+
+.ink-poem-textarea:focus {
+  border-color: #b84438;
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-poem-textarea {
+  background: rgba(20, 30, 38, 0.88);
+  border-color: rgba(233, 227, 215, 0.24);
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-poem-textarea:focus {
+  border-color: #e2b46b;
+}
+
+.ink-poem-counter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.ink-poem-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ink-poem-chip {
+  appearance: none;
+  border: 1px solid rgba(52, 49, 47, 0.18);
+  background: rgba(52, 49, 47, 0.04);
+  color: inherit;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.84;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
+}
+
+.ink-poem-chip:hover {
+  opacity: 1;
+  background: rgba(184, 68, 56, 0.1);
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-poem-chip {
+  border-color: rgba(233, 227, 215, 0.2);
+  background: rgba(244, 239, 230, 0.06);
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-poem-chip:hover {
+  background: rgba(226, 180, 107, 0.18);
+}
+
+.ink-byok-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.ink-byok-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  opacity: 0.68;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ink-byok-toggle:hover {
+  opacity: 0.96;
+}
+
+.ink-byok-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ink-byok-box[hidden] {
+  display: none;
+}
+
+.ink-byok-input {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(52, 49, 47, 0.24);
+  background: rgba(255, 252, 246, 0.88);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-byok-input {
+  background: rgba(20, 30, 38, 0.88);
+  border-color: rgba(233, 227, 215, 0.24);
+}
+
+.ink-poem-status {
+  min-height: 16px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: #a83c32;
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-poem-status {
+  color: #e2b46b;
+}
+
+.ink-poem-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-btn-primary {
+  color: #1f2c36;
+  background: #e2b46b;
+}
+
+.ink-poem-overlay[data-theme="night"] .ink-btn-outline {
+  border-color: rgba(233, 227, 215, 0.3);
+}
