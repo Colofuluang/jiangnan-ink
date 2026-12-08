@@ -59,6 +59,17 @@ import { createPoemInscription } from './ui/poemInscription';
 import { createPoemModal } from './ui/poemModal';
 import { createPostcardModal } from './ui/postcardModal';
 import { createResidentBubble } from './ui/residentBubble';
+import {
+  createSceneryDebugOverlay,
+  SceneryDebugOverlayController,
+} from './ui/sceneryDebugOverlay';
+import {
+  detectScenes,
+  loadSessionScenery,
+  parseSceneryDebugParam,
+  SceneHit,
+  ScenerySaveData,
+} from './scenery';
 import { createDefaultTown, createEmptyTown, createShowcaseTown } from './world/blueprints';
 import { BuilderHoverSnapshot, createBuilderInput } from './world/builderInput';
 import {
@@ -118,6 +129,17 @@ declare global {
       };
       getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
       getPeopleStats: () => PeopleBatchStats | null;
+      getSceneryStats: () => {
+        hits: readonly SceneHit[];
+        uniqueSceneIds: readonly string[];
+        foundCount: number;
+        foundIds: readonly string[];
+        source: 'storage' | 'empty' | 'url-reset' | 'url-all';
+        recoveredFromError: boolean;
+        persistAllowed: boolean;
+        debugOverlayActive: boolean;
+        detectMs: number;
+      };
       getResidentSimStats: () => ResidentSimulationStats | null;
       stepResidents: (seconds: number) => ResidentSimulationStats | null;
       openResidentBubbleByRole: (role?: string) => { id: string; role: string; text: string } | null;
@@ -284,6 +306,13 @@ function bootstrap(): void {
   const initialPoemQuery = params.get('poem')?.trim() ?? '';
   const openPoemModalInitially = params.get('poemModal') === '1';
   const openPostcardInitially = params.get('postcard') === '1';
+  const sceneryDebugEnabled = parseSceneryDebugParam(window.location.search);
+  const scenerySession = loadSessionScenery(window.location.search);
+  const scenerySave: ScenerySaveData = scenerySession.data;
+  let currentSceneHits: SceneHit[] = [];
+  let lastSceneryDetectMs = 0;
+  const sceneryDebugOverlay: SceneryDebugOverlayController | null =
+    sceneryDebugEnabled ? createSceneryDebugOverlay(container) : null;
 
   const scene = new THREE.Scene();
 
@@ -473,6 +502,18 @@ function bootstrap(): void {
   };
   const buildAudio = createBuildAudio();
 
+  const refreshSceneryState = (): void => {
+    const t0 = performance.now();
+    currentSceneHits = detectScenes(worldHistory.present, { timeOfDay, weather });
+    lastSceneryDetectMs = performance.now() - t0;
+    sceneryDebugOverlay?.setHits(
+      worldHistory.present,
+      currentSceneHits,
+      scenerySave,
+      lastSceneryDetectMs,
+    );
+  };
+
   const applyHistoryState = (
     nextHistory: WorldHistory,
     persist: boolean,
@@ -480,6 +521,7 @@ function bootstrap(): void {
   ): void => {
     worldHistory = nextHistory;
     townBuilder.rebuild(worldHistory.present, highlightCell);
+    refreshSceneryState();
     if (persist && townParam === null && peopleParam === null) {
       saveWorld(worldHistory.present);
     }
@@ -563,6 +605,7 @@ function bootstrap(): void {
     poemModal.setTheme(timeOfDay);
     postcardModal.setTheme(timeOfDay);
     builderInput.setTheme(timeOfDay);
+    refreshSceneryState();
     syncBuildToolbar();
     syncControlBar();
   };
@@ -721,6 +764,7 @@ function bootstrap(): void {
     strokeWorkingWorld = null;
     if (base && finalWorld && finalWorld !== base) {
       worldHistory = pushHistory(worldHistory, finalWorld);
+      refreshSceneryState();
       if (townParam === null && peopleParam === null) {
         saveWorld(worldHistory.present);
       }
@@ -972,6 +1016,17 @@ function bootstrap(): void {
         : peopleController
           ? peopleController.getStats()
           : null,
+    getSceneryStats: () => ({
+      hits: currentSceneHits,
+      uniqueSceneIds: Array.from(new Set(currentSceneHits.map((h) => h.sceneId))),
+      foundCount: Object.keys(scenerySave.found).length,
+      foundIds: Object.keys(scenerySave.found),
+      source: scenerySession.source,
+      recoveredFromError: scenerySession.recoveredFromError,
+      persistAllowed: scenerySession.persistAllowed,
+      debugOverlayActive: sceneryDebugOverlay !== null,
+      detectMs: lastSceneryDetectMs,
+    }),
     getResidentSimStats: () =>
       residentSystem ? residentSystem.getStats() : null,
     stepResidents: (seconds: number) => {
@@ -1257,6 +1312,12 @@ function bootstrap(): void {
   }
 
   const finalizeInitialReady = (): void => {
+    refreshSceneryState();
+    sceneryDebugOverlay?.updateProjection(
+      cameraRig.camera,
+      window.innerWidth,
+      window.innerHeight,
+    );
     renderer.render(scene, cameraRig.camera);
     if (openPostcardInitially) {
       builderInput.hidePreview();
@@ -1305,6 +1366,11 @@ function bootstrap(): void {
 
     grounding?.update(elapsed, !townBuilder.isAnimating());
     cameraRig.update(dt);
+    sceneryDebugOverlay?.updateProjection(
+      cameraRig.camera,
+      window.innerWidth,
+      window.innerHeight,
+    );
     renderer.render(scene, cameraRig.camera);
   };
   rafId = window.requestAnimationFrame(renderLoop);
@@ -1316,6 +1382,7 @@ function bootstrap(): void {
     renderer.domElement.removeEventListener('pointerdown', handleCanvasPointerDown);
     renderer.domElement.removeEventListener('pointerup', handleCanvasPointerUp);
     residentBubble.dispose();
+    sceneryDebugOverlay?.dispose();
     builderInput.dispose();
     buildToolbar.dispose();
     buildAudio.dispose();
