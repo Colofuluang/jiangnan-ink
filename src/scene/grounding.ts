@@ -81,6 +81,15 @@ export function cloneGroundingMesh(obj: THREE.Mesh, material: THREE.Material | T
   return copy;
 }
 
+/** Temporary pickup ancestors affect display only; sibling order is not a geometric change. */
+export function getTownTransformSignature(town: THREE.Group): string {
+  return town.children.flatMap(group => group.children.flatMap(layer =>
+    layer.children.flatMap(o => o.userData.movePickupMask ? o.children : [o])
+      .filter(o => o instanceof THREE.Group)
+      .map(o => `${o.id}:${o.visible}:${o.scale.toArray().map(n => Math.round(n * 50)).join(',')}`),
+  )).sort().join('|');
+}
+
 export function createGrounding(renderer: THREE.WebGLRenderer, town: THREE.Group, boats: THREE.Group) {
   const heightRT = new THREE.WebGLRenderTarget(768, 768, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   const fieldsRT = new THREE.WebGLRenderTarget(768, 768, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -209,7 +218,7 @@ export function createGrounding(renderer: THREE.WebGLRenderer, town: THREE.Group
       renderer.xr.enabled = xrEnabled;
     }
   };
-  const signature = (): string => town.children.flatMap(group => group.children.flatMap(layer => layer.children.filter(o => o instanceof THREE.Group).map(o => `${o.id}:${o.visible}:${o.scale.toArray().map(n => Math.round(n * 50)).join(',')}`))).join('|');
+  const signature = (): string => getTownTransformSignature(town);
   const requestBake = (): void => { pending = true; };
   const update = (elapsed: number, settled = true): void => {
     if (elapsed - lastTransformCheck >= 0.5) {

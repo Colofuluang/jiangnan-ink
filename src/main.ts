@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { STAGE_LAYOUT } from './scene/layout';
 import './style/base.css';
 import {
   createMulberry32,
@@ -111,7 +112,7 @@ import {
   toWalkHotspotTargets,
 } from './scenery';
 import { createDefaultTown, createEmptyTown, createShowcaseTown } from './world/blueprints';
-import { BuilderHoverSnapshot, createBuilderInput } from './world/builderInput';
+import { BuilderHoverSnapshot, MoveStateSnapshot, createBuilderInput } from './world/builderInput';
 import {
   generateJiangnanTown,
   nextTownLayout,
@@ -206,7 +207,12 @@ declare global {
       closeResidentBubble: () => void;
       setStaticPeopleCount: (count: number) => PeopleBatchStats | null;
       getOrthoFramingState: () => ReturnType<ReturnType<typeof createCameraRig>['getOrthoFramingState']>;
+      getWorldSnapshot: () => JiangnanWorld;
+      projectCell: (col: number, row: number) => { x: number; y: number };
       getBuildState: () => {
+        pickup: MoveStateSnapshot | null;
+        hiddenOwners: number;
+        historyDepth: number;
         buildMode: boolean;
         brush: BuildBrush;
         terrainVariant: TerrainType;
@@ -786,7 +792,9 @@ function bootstrap(): void {
   const syncBuildToolbar = (): void => {
     buildToolbar.syncState({
       ...buildSelection,
+      facing: builderInput.getMoveState()?.facing ?? buildSelection.facing,
       visible: buildMode,
+      carrying: builderInput.getMoveState() !== null,
       timeOfDay,
       canUndo: canUndo(worldHistory),
       canRedo: canRedo(worldHistory),
@@ -887,6 +895,7 @@ function bootstrap(): void {
   const postcardModal = createPostcardModal(container, timeOfDay, {
     onCaptureSnapshot: () => {
       // Hide build ghost before capturing clean postcard frame
+      builderInput.cancelPickup();
       builderInput.hidePreview();
       controls.update();
       cameraRig.clamp();
@@ -915,6 +924,7 @@ function bootstrap(): void {
     }),
     onGoToAnchor: (_sceneId, anchor) => {
       residentBubble.close();
+      builderInput.cancelPickup();
       builderInput.hidePreview();
       if (buildMode) {
         buildMode = false;
@@ -929,6 +939,7 @@ function bootstrap(): void {
     },
   });
 
+  const isBuildInteractionBlocked = (): boolean => isAnyModalOpen() || focusOverlayOpen;
   const isAnyModalOpen = (): boolean =>
     poemModal.isOpen() ||
     postcardModal.isOpen() ||
@@ -1020,6 +1031,7 @@ function bootstrap(): void {
   let generatedTownCounter = 0;
 
   const replaceWholeTown = (nextWorld: JiangnanWorld, notice?: string): void => {
+    builderInput.cancelPickup();
     deferredCeremonies = [];
     syncHotspotsToResidents([]);
     sceneryCeremony.clearQueue();
@@ -1068,6 +1080,7 @@ function bootstrap(): void {
   };
 
   const handleUndo = (): boolean => {
+    builderInput.cancelPickup();
     if (!canUndo(worldHistory)) {
       return false;
     }
@@ -1079,6 +1092,7 @@ function bootstrap(): void {
   };
 
   const handleRedo = (): boolean => {
+    builderInput.cancelPickup();
     if (!canRedo(worldHistory)) {
       return false;
     }
@@ -1112,11 +1126,19 @@ function bootstrap(): void {
     overlayContainer: container,
     getWorld: () => strokeWorkingWorld ?? worldHistory.present,
     getSelection: () => buildSelection,
-    isInteractionBlocked: isAnyModalOpen,
+    isInteractionBlocked: isBuildInteractionBlocked,
     setCameraOrbitEnabled: (orbitEnabled) => {
       controls.enabled = orbitEnabled;
     },
     onApplyAction: handleApplyBuildAction,
+    onPickupHidden: (cells) => townBuilder.setPickupHidden(cells),
+    onPickupChange: () => syncBuildToolbar(),
+    onMoveCommit: (world, cell, structure) => {
+      buildSelection.facing = structure.facing ?? buildSelection.facing;
+      applyHistoryState(pushHistory(worldHistory, world), true, cell);
+      playSoundForAction({ kind: 'placeStructure', col: cell.col, row: cell.row, structure });
+      syncBuildToolbar();
+    },
     onStrokeStart: handleStrokeStart,
     onStrokePaint: handleStrokePaint,
     onStrokeEnd: handleStrokeEnd,
@@ -1129,37 +1151,44 @@ function bootstrap(): void {
     {
       ...buildSelection,
       visible: buildMode,
+      carrying: builderInput.getMoveState() !== null,
       timeOfDay,
       canUndo: canUndo(worldHistory),
       canRedo: canRedo(worldHistory),
     },
     {
       onSelectBrush: (brush) => {
+        builderInput.cancelPickup();
         buildSelection.brush = brush;
         syncBuildToolbar();
         builderInput.refreshPreview();
       },
       onSelectTerrainVariant: (variant) => {
+        builderInput.cancelPickup();
         buildSelection.terrainVariant = variant;
         syncBuildToolbar();
         builderInput.refreshPreview();
       },
       onSelectHouseVariant: (variant) => {
+        builderInput.cancelPickup();
         buildSelection.houseVariant = variant;
         syncBuildToolbar();
         builderInput.refreshPreview();
       },
       onSelectBridgeVariant: (variant) => {
+        builderInput.cancelPickup();
         buildSelection.bridgeVariant = variant;
         syncBuildToolbar();
         builderInput.refreshPreview();
       },
       onSelectFoliageVariant: (variant) => {
+        builderInput.cancelPickup();
         buildSelection.foliageVariant = variant;
         syncBuildToolbar();
         builderInput.refreshPreview();
       },
       onRotate: () => {
+        if (builderInput.rotatePickup() || buildSelection.brush === 'move') return;
         buildSelection.facing = nextFacing(buildSelection.facing);
         syncBuildToolbar();
         builderInput.refreshPreview();
@@ -1179,10 +1208,12 @@ function bootstrap(): void {
       onClearTown: () => {
         handleClearTown();
       },
+      onCancelPickup: () => builderInput.cancelPickup(),
+      onBeforeTownAction: () => { builderInput.cancelPickup(); },
       onExitBuildMode: () => {
         setBuildMode(false, true);
       },
-      isGlobalShortcutBlocked: isAnyModalOpen,
+      isGlobalShortcutBlocked: isBuildInteractionBlocked,
     },
   );
 
@@ -1297,6 +1328,7 @@ function bootstrap(): void {
     }),
     openSceneryAlbum: () => {
       residentBubble.close();
+      builderInput.cancelPickup();
       builderInput.hidePreview();
       sceneryAlbumModal?.open();
     },
@@ -1305,6 +1337,7 @@ function bootstrap(): void {
     },
     openPostcardWithScene: (optionId?: string) => {
       residentBubble.close();
+      builderInput.cancelPickup();
       builderInput.hidePreview();
       postcardModal.open(optionId);
     },
@@ -1427,7 +1460,16 @@ function bootstrap(): void {
       };
     },
     getOrthoFramingState: () => cameraRig.getOrthoFramingState(),
+    getWorldSnapshot: () => worldHistory.present,
+    projectCell: (col, row) => {
+      const p = gridToWorld(worldHistory.present, col, row);
+      const v = new THREE.Vector3(p.x, STAGE_LAYOUT.houseTerraceY + 0.06, p.z).project(cameraRig.camera);
+      return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
+    },
     getBuildState: () => ({
+      pickup: builderInput.getMoveState(),
+      hiddenOwners: townBuilder.getPickupHiddenCount(),
+      historyDepth: worldHistory.past.length,
       buildMode,
       brush: buildSelection.brush,
       terrainVariant: buildSelection.terrainVariant,
@@ -1440,6 +1482,7 @@ function bootstrap(): void {
       hovered: builderInput.getHoveredCell(),
     }),
     setBuildTool: (opts) => {
+      builderInput.cancelPickup();
       if (opts.brush) {
         buildSelection.brush = opts.brush;
       }
@@ -1532,16 +1575,19 @@ function bootstrap(): void {
       },
       onOpenSceneryAlbum: () => {
         residentBubble.close();
+        builderInput.cancelPickup();
         builderInput.hidePreview();
         sceneryAlbumModal?.open();
       },
       onOpenPoemModal: () => {
         residentBubble.close();
+        builderInput.cancelPickup();
         builderInput.hidePreview();
         poemModal.open();
       },
       onOpenPostcardModal: () => {
         residentBubble.close();
+        builderInput.cancelPickup();
         builderInput.hidePreview();
         postcardModal.open();
       },
@@ -1610,6 +1656,7 @@ function bootstrap(): void {
       },
       onFocusComplete: handleFocusComplete,
       onOverlayVisibilityChange: (visible) => {
+        if (visible) builderInput.cancelPickup();
         focusOverlayOpen = visible;
         flushDeferredCeremoniesIfReady();
       },
@@ -1636,6 +1683,7 @@ function bootstrap(): void {
   window.addEventListener('resize', handleResize);
 
   if (openPoemModalInitially) {
+    builderInput.cancelPickup();
     builderInput.hidePreview();
     poemModal.open();
   }
@@ -1649,6 +1697,7 @@ function bootstrap(): void {
     );
     renderer.render(scene, cameraRig.camera);
     if (openPostcardInitially) {
+      builderInput.cancelPickup();
       builderInput.hidePreview();
       postcardModal.open();
     }
@@ -1681,6 +1730,7 @@ function bootstrap(): void {
       }
     }
 
+    if (isBuildInteractionBlocked()) builderInput.cancelPickup();
     atmosphere.update(dt);
     focusGrowth?.update(dt);
     townBuilder.update(dt, elapsed);

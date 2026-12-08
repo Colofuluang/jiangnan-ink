@@ -5,6 +5,8 @@ import { BuildToolSelection } from '../ui/buildToolbar';
 import {
   canApply,
   CELL_SIZE,
+  CellStructure,
+  Facing,
   EditValidationResult,
   facingToRadians,
   getCell,
@@ -18,6 +20,7 @@ import {
   WorldEditAction,
   worldToGrid,
 } from './grid';
+import { BuildingPickup, createPickup, previewMove } from './move';
 import {
   resolveBridgePlacement,
   resolveDockContext,
@@ -38,6 +41,9 @@ export interface BuilderInputOptions {
     action: WorldEditAction,
     cell: { col: number; row: number },
   ) => void;
+  onPickupHidden: (cells: readonly { col: number; row: number }[]) => void;
+  onMoveCommit: (world: JiangnanWorld, cell: { col: number; row: number }, structure: CellStructure) => void;
+  onPickupChange: () => void;
   onStrokeStart?: () => void;
   onStrokePaint?: (
     action: WorldEditAction,
@@ -53,7 +59,17 @@ export interface BuilderHoverSnapshot {
   reason: string | null;
 }
 
+export interface MoveStateSnapshot {
+  anchor: { col: number; row: number };
+  cells: readonly { col: number; row: number }[];
+  turns: number;
+  facing: Facing;
+}
+
 export interface BuilderInputController {
+  cancelPickup: () => boolean;
+  rotatePickup: () => boolean;
+  getMoveState: () => MoveStateSnapshot | null;
   setEnabled: (enabled: boolean) => void;
   setTheme: (timeOfDay: TimeOfDay) => void;
   refreshPreview: () => void;
@@ -719,6 +735,22 @@ export function createBuilderInput(
 
   const ghost = createGhostPool();
   scene.add(ghost.root);
+  // Extra silhouettes share the original pool's geometry/materials and only exist while carrying a run.
+  const moveGhosts: Array<typeof ghost> = [];
+  const clearMoveGhosts = (): void => {
+    for (const g of moveGhosts) scene.remove(g.root);
+    moveGhosts.length = 0;
+  };
+  const addMoveGhost = (): void => {
+    const root = ghost.root.clone(true);
+    const variants = { ...ghost.variants };
+    for (const kind of Object.keys(variants) as GhostKind[]) {
+      variants[kind] = root.children[ghost.root.children.indexOf(ghost.variants[kind])] as THREE.Group;
+    }
+    const copy = { ...ghost, root, variants, footprintGroup: root.children[0] as THREE.Group };
+    moveGhosts.push(copy);
+    scene.add(root);
+  };
 
   // Floating invalid-reason tooltip (strictly textContent to prevent XSS)
   const hintEl = document.createElement('div');
@@ -734,6 +766,9 @@ export function createBuilderInput(
   const hitPoint = new THREE.Vector3();
   const projectVec = new THREE.Vector3();
 
+  let pickup: BuildingPickup | null = null;
+  let moveTurns = 0;
+  let grabOffset = { col: 0, row: 0 };
   let enabled = false;
   let currentTheme: TimeOfDay = 'day';
   let hovered: BuilderHoverSnapshot | null = null;
@@ -755,6 +790,7 @@ export function createBuilderInput(
 
   const hidePreview = (): void => {
     ghost.root.visible = false;
+    for (const g of moveGhosts) g.root.visible = false;
     hintEl.hidden = true;
     hovered = null;
   };
@@ -776,140 +812,129 @@ export function createBuilderInput(
     hintEl.style.top = `${clampedY}px`;
   };
 
+  const cancelPickup = (): boolean => {
+    if (!pickup) return false;
+    pickup = null;
+    moveTurns = 0;
+    pointerDownInfo = null;
+    options.onPickupHidden([]);
+    clearMoveGhosts();
+    hidePreview();
+    options.onPickupChange();
+    return true;
+  };
+
+  const getMoveState = (): MoveStateSnapshot | null => pickup ? {
+    anchor: pickup.anchor, cells: pickup.cells, turns: moveTurns,
+    facing: (['N', 'E', 'S', 'W'] as const)[
+      ((['N', 'E', 'S', 'W'] as readonly Facing[]).indexOf(pickup.sources[0]!.structure.facing ?? 'S') + moveTurns) % 4]!,
+  } : null;
+
   const updateGhostForCell = (
     col: number,
     row: number,
     hintScreenPos?: { x: number; y: number },
   ): BuilderHoverSnapshot | null => {
     const world = getWorld();
-    const cell = getCell(world, col, row);
-    if (!cell) {
-      hidePreview();
-      return null;
-    }
-
     const selection = getSelection();
-    const action = buildActionForCell(selection, col, row, false);
-    const validation = validatePreviewAction(world, action);
-    const kind = getGhostKind(selection, cell);
-
-    const { x: cellX, z: cellZ } = gridToWorld(world, col, row);
-    let x = cellX;
-    let z = cellZ;
-    let baseY: number = STAGE_LAYOUT.houseTerraceY;
-    if (cell.terrain === 'water') {
-      baseY = STAGE_LAYOUT.waterY + 0.05;
-    } else if (cell.terrain === 'islet') {
-      baseY = STAGE_LAYOUT.pagodaIslet.topY;
-    }
-    if (
-      kind === 'archBridge' ||
-      kind === 'zigzagBridge' ||
-      kind === 'flatBridge' ||
-      kind === 'dock' ||
-      kind === 'lotus'
-    ) {
-      baseY = STAGE_LAYOUT.waterY + 0.05;
-    }
-
-    for (const [k, group] of Object.entries(ghost.variants) as Array<
-      [GhostKind, THREE.Group]
-    >) {
-      group.visible = k === kind;
-    }
-
-    // Default 1-cell ground footprint pad/frame
-    ghost.footprintGroup.scale.set(1, 1, 1);
-    ghost.footprintGroup.position.set(0, 0, 0);
-
-    const activeVariant = ghost.variants[kind];
-    activeVariant.scale.set(1, 1, 1);
-
-    if (kind === 'archBridge') {
-      const est = resolveBridgePlacement(world, col, row, selection.facing);
-      x = est.x;
-      z = est.z;
-      activeVariant.rotation.y = est.rotY;
-      activeVariant.scale.set(est.spanCells === 1 ? 0.58 : 1, 1, est.spanCells === 1 ? 0.86 : 1);
-    } else if (kind === 'zigzagBridge' || kind === 'flatBridge') {
-      const ctx = resolveFootBridgeContext(world, col, row, selection.facing);
-      activeVariant.rotation.y = ctx.rotY;
-    } else if (kind === 'paifang') {
-      const ctx = resolvePaifangContext(world, col, row, selection.facing);
-      activeVariant.rotation.y = ctx.rotY;
-    } else if (kind === 'dock') {
-      const ctx = resolveDockContext(world, col, row, selection.facing);
-      activeVariant.rotation.y = ctx.rotY;
-    } else if (kind === 'teahouse') {
-      // Teahouse spans 2 cells along its ridge axis (+CELL_SIZE/2 shift in X for N/S, Z for E/W)
-      const ns = selection.facing === 'N' || selection.facing === 'S';
-      x = cellX + (ns ? CELL_SIZE * 0.5 : 0);
-      z = cellZ + (ns ? 0 : CELL_SIZE * 0.5);
-      activeVariant.rotation.y = facingToRadians(selection.facing);
-      ghost.footprintGroup.scale.set(ns ? 2 : 1, 1, ns ? 1 : 2);
-    } else if (
-      kind === 'house' ||
-      kind === 'operaStage' ||
-      kind === 'watersideCorridor' ||
-      kind === 'courtyardWall' ||
-      kind === 'willow'
-    ) {
-      activeVariant.rotation.y = facingToRadians(selection.facing);
-    } else {
-      activeVariant.rotation.y = 0;
-    }
-
-    ghost.root.position.set(x, baseY, z);
-
-    const isNight = currentTheme === 'night';
-    if (validation.ok) {
-      if (kind === 'demolish') {
-        ghost.fillMat.color.set('#c45347');
-        ghost.fillMat.emissive.set('#7a2921');
-        ghost.frameMat.color.set('#c45347');
-        ghost.padMat.color.set('#c45347');
-        ghost.padMat.opacity = 0.2;
-      } else {
-        ghost.fillMat.color.set(isNight ? '#6cb2a8' : '#3c6e68');
-        ghost.fillMat.emissive.set(isNight ? '#356862' : '#244743');
-        ghost.frameMat.color.set(isNight ? '#8fd1c7' : '#2a5a54');
-        ghost.padMat.color.set(isNight ? '#6cb2a8' : '#3c6e68');
-        ghost.padMat.opacity = 0.18;
+    if (pickup && (world !== pickup.world || selection.brush !== 'move')) cancelPickup();
+    const cell = getCell(world, col, row);
+    if (!cell) { hidePreview(); return null; }
+    hidePreview();
+    let validation: EditValidationResult;
+    let actions: readonly WorldEditAction[];
+    let previewWorld = world;
+    if (selection.brush === 'move') {
+      if (!pickup) {
+        // No demolition ghost while choosing the source, especially over an implicit tea cell.
+        hovered = { col, row, valid: createPickup(world, col, row) !== null, reason: null };
+        return hovered;
       }
-      ghost.fillMat.opacity = 0.48;
-      hintEl.hidden = true;
+      const preview = previewMove(pickup, col - grabOffset.col, row - grabOffset.row, moveTurns);
+      validation = preview;
+      actions = preview.actions;
+      previewWorld = preview.ok ? preview.world : pickup.clearedWorld;
     } else {
-      // Pale cinnabar warning tint + concise textContent reason
-      ghost.fillMat.color.set('#c85a4d');
-      ghost.fillMat.emissive.set('#842c22');
-      ghost.fillMat.opacity = 0.42;
-      ghost.frameMat.color.set('#b84438');
-      ghost.padMat.color.set('#c85a4d');
-      ghost.padMat.opacity = 0.22;
+      const action = buildActionForCell(selection, col, row);
+      validation = validatePreviewAction(world, action);
+      actions = [action];
+    }
 
-      const reason = validation.reason ?? '此处暂不可营造';
-      hintEl.textContent = reason;
+    const views = [ghost, ...moveGhosts];
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i]!;
+      const view = views[i]!;
+      const structure = action.kind === 'placeStructure' ? action.structure : null;
+      const targetCell = getCell(world, action.col, action.row) ?? cell;
+      const kind: GhostKind = structure
+        ? structure.type === 'pavilion'
+          ? structure.pavilionVariant === 'hexagon' ? 'pavilionHexagon' : 'pavilionSquare'
+          : structure.type === 'house' && targetCell.terrain === 'islet' ? 'pagoda'
+          : structure.type as GhostKind
+        : getGhostKind(selection, targetCell);
+      const facing = structure?.facing ?? selection.facing;
+      const pos = gridToWorld(world, action.col, action.row);
+      let x = pos.x + (structure?.offsetX ?? 0), z = pos.z + (structure?.offsetZ ?? 0);
+      let baseY = targetCell.terrain === 'water' ? STAGE_LAYOUT.waterY + 0.05
+        : targetCell.terrain === 'islet' ? STAGE_LAYOUT.pagodaIslet.topY : STAGE_LAYOUT.houseTerraceY;
+      for (const [k, group] of Object.entries(view.variants)) group.visible = k === kind;
+      view.footprintGroup.scale.set(1, 1, 1);
+      view.footprintGroup.position.set(0, 0, 0);
+      const active = view.variants[kind];
+      active.scale.set(1, 1, 1);
+      active.rotation.y = facingToRadians(facing);
+      if (kind === 'archBridge') {
+        const est = resolveBridgePlacement(previewWorld, action.col, action.row, facing);
+        if (structure?.offsetX === undefined && structure?.offsetZ === undefined) { x = est.x; z = est.z; }
+        active.rotation.y = est.rotY;
+        active.scale.set(est.spanCells === 1 ? 0.58 : 1, 1, est.spanCells === 1 ? 0.86 : 1);
+        baseY = STAGE_LAYOUT.waterY + 0.05;
+      } else if (kind === 'zigzagBridge' || kind === 'flatBridge') {
+        active.rotation.y = resolveFootBridgeContext(previewWorld, action.col, action.row, facing).rotY;
+        baseY = STAGE_LAYOUT.waterY + 0.05;
+      } else if (kind === 'paifang') {
+        active.rotation.y = resolvePaifangContext(previewWorld, action.col, action.row, facing).rotY;
+      } else if (kind === 'dock') {
+        active.rotation.y = resolveDockContext(previewWorld, action.col, action.row, facing).rotY;
+        baseY = STAGE_LAYOUT.waterY + 0.05;
+      } else if (kind === 'teahouse') {
+        const ns = facing === 'N' || facing === 'S';
+        x += ns ? CELL_SIZE / 2 : 0; z += ns ? 0 : CELL_SIZE / 2;
+        view.footprintGroup.scale.set(ns ? 2 : 1, 1, ns ? 1 : 2);
+      } else if (kind === 'house' && structure?.spanCells === 2) {
+        active.scale.x = 2;
+      }
+      view.root.position.set(x, baseY, z);
+      view.root.visible = true;
+    }
+    const night = currentTheme === 'night';
+    const demolish = selection.brush === 'demolish';
+    const color = !validation.ok || demolish ? '#c85a4d' : night ? '#6cb2a8' : '#3c6e68';
+    ghost.fillMat.color.set(color);
+    ghost.fillMat.emissive.set(!validation.ok || demolish ? '#842c22' : '#244743');
+    ghost.fillMat.opacity = validation.ok ? 0.48 : 0.42;
+    ghost.frameMat.color.set(!validation.ok ? '#b84438' : color);
+    ghost.padMat.color.set(color);
+    ghost.padMat.opacity = validation.ok ? 0.18 : 0.22;
+    if (!validation.ok) {
+      hintEl.textContent = validation.reason ?? '此处暂不可营造';
       hintEl.hidden = false;
-
-      if (hintScreenPos) {
-        positionHintNear(hintScreenPos.x, hintScreenPos.y);
-      } else {
-        projectVec.set(x, baseY + 1.4, z).project(getCamera());
-        const sx = (projectVec.x * 0.5 + 0.5) * window.innerWidth;
-        const sy = (-projectVec.y * 0.5 + 0.5) * window.innerHeight;
-        positionHintNear(sx, sy);
+      if (hintScreenPos) positionHintNear(hintScreenPos.x, hintScreenPos.y);
+      else {
+        projectVec.copy(ghost.root.position).project(getCamera());
+        positionHintNear((projectVec.x * 0.5 + 0.5) * window.innerWidth, (-projectVec.y * 0.5 + 0.5) * window.innerHeight);
       }
     }
-
-    ghost.root.visible = true;
-
-    hovered = {
-      col,
-      row,
-      valid: validation.ok,
-      reason: validation.ok ? null : (validation.reason ?? null),
-    };
+    hovered = { col, row, valid: validation.ok, reason: validation.ok ? null : validation.reason ?? null };
     return hovered;
+  };
+
+  const rotatePickup = (): boolean => {
+    if (!pickup) return false;
+    moveTurns = (moveTurns + 1) % 4;
+    if (hovered) updateGhostForCell(hovered.col, hovered.row);
+    options.onPickupChange();
+    return true;
   };
 
   const pickCellFromClientPos = (
@@ -959,6 +984,29 @@ export function createBuilderInput(
     row: number,
     forceDemolish = false,
   ): boolean => {
+    if (isInteractionBlocked()) { cancelPickup(); return false; }
+    if (getSelection().brush === 'move') {
+      if (forceDemolish) return cancelPickup();
+      if (!pickup) {
+        pickup = createPickup(getWorld(), col, row);
+        if (!pickup) return false;
+        grabOffset = { col: col - pickup.anchor.col, row: row - pickup.anchor.row };
+        moveTurns = 0;
+        for (let i = 1; i < pickup.sources.length; i++) addMoveGhost();
+        options.onPickupHidden(pickup.cells);
+        options.onPickupChange();
+        updateGhostForCell(col, row);
+        return true;
+      }
+      if (getWorld() !== pickup.world) { cancelPickup(); return false; }
+      const result = previewMove(pickup, col - grabOffset.col, row - grabOffset.row, moveTurns);
+      if (!result.ok) { updateGhostForCell(col, row); return false; }
+      const original = pickup.world;
+      const first = result.actions[0]!;
+      cancelPickup();
+      if (result.world !== original) options.onMoveCommit(result.world, first, first.structure);
+      return true;
+    }
     const world = getWorld();
     const action = buildActionForCell(getSelection(), col, row, forceDemolish);
     const validation = validatePreviewAction(world, action);
@@ -1003,6 +1051,7 @@ export function createBuilderInput(
     }
     if (isInteractionBlocked()) {
       endActiveStroke();
+      cancelPickup();
       hidePreview();
       return;
     }
@@ -1044,6 +1093,11 @@ export function createBuilderInput(
     }
 
     const selection = getSelection();
+    if (selection.brush === 'move' && pickup) {
+      // A carried model owns the click; OrbitControls must not start a competing pan/rotate.
+      event.stopPropagation();
+      event.preventDefault();
+    }
     if (event.button === 0 && isDragPaintSelection(selection)) {
       const picked = pickCellFromClientPos(event.clientX, event.clientY);
       if (picked) {
@@ -1101,10 +1155,9 @@ export function createBuilderInput(
     lastClientY = event.clientY;
     hasPointerPos = true;
 
+    if (getSelection().brush === 'move' && event.button === 2) { cancelPickup(); return; }
     const picked = pickCellFromClientPos(event.clientX, event.clientY);
-    if (!picked) {
-      return;
-    }
+    if (!picked) return;
 
     const forceDemolish = event.button === 2;
     applyAtCell(picked.col, picked.row, forceDemolish);
@@ -1116,6 +1169,7 @@ export function createBuilderInput(
   };
 
   const onWindowBlur = (): void => {
+    cancelPickup();
     pointerDownInfo = null;
     endActiveStroke();
   };
@@ -1167,6 +1221,7 @@ export function createBuilderInput(
     enabled = nextEnabled;
     gridOverlay.lines.visible = nextEnabled;
     if (!nextEnabled) {
+      cancelPickup();
       pointerDownInfo = null;
       endActiveStroke();
       hidePreview();
@@ -1175,6 +1230,7 @@ export function createBuilderInput(
 
   const refreshPreview = (): void => {
     if (!enabled || isInteractionBlocked()) {
+      cancelPickup();
       hidePreview();
       return;
     }
@@ -1192,6 +1248,7 @@ export function createBuilderInput(
     row: number,
   ): BuilderHoverSnapshot | null => {
     if (!enabled || isInteractionBlocked()) {
+      cancelPickup();
       hidePreview();
       return null;
     }
@@ -1199,6 +1256,7 @@ export function createBuilderInput(
   };
 
   const dispose = (): void => {
+    cancelPickup();
     endActiveStroke();
     domElement.removeEventListener('pointermove', onPointerMove);
     domElement.removeEventListener('pointerdown', onPointerDownCapture, true);
@@ -1219,6 +1277,9 @@ export function createBuilderInput(
   };
 
   return {
+    cancelPickup,
+    rotatePickup,
+    getMoveState,
     setEnabled,
     setTheme,
     refreshPreview,

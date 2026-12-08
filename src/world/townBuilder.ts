@@ -60,6 +60,8 @@ export interface TownBuilderController {
     world: JiangnanWorld,
     highlightCell?: { col: number; row: number },
   ) => void;
+  setPickupHidden: (cells: readonly GridCoord[]) => void;
+  getPickupHiddenCount: () => number;
   getWorld: () => JiangnanWorld;
   getHaloCount: () => number;
   isAnimating: () => boolean;
@@ -492,6 +494,34 @@ export function createTownBuilder(
   const batches = createInstanceBatches(rootGroup);
   const rebuildStats = { rebuilt: 0, reused: 0, lastRebuildMs: 0 };
   const cache = new Map<string, { signature: string; object: THREE.Object3D; sway: SwayItem[]; blossoms: THREE.Group[] }>();
+  const movableObjects = new Map<THREE.Object3D, readonly GridCoord[]>();
+  const pickupMasks: Array<{ object: THREE.Object3D; parent: THREE.Object3D; mask: THREE.Group }> = [];
+  const visibleInTown = (object: THREE.Object3D): boolean => {
+    for (let p: THREE.Object3D | null = object; p; p = p.parent) if (!p.visible) return false;
+    return true;
+  };
+  const setPickupHidden = (cells: readonly GridCoord[]): void => {
+    for (const { object, parent, mask } of pickupMasks) {
+      parent.add(object);
+      mask.removeFromParent();
+    }
+    pickupMasks.length = 0;
+    for (const [object, covered] of movableObjects) {
+      if (!covered.some(c => cells.some(p => p.col === c.col && p.row === c.row)) || !object.parent) continue;
+      const parent = object.parent;
+      const mask = new THREE.Group();
+      mask.name = 'move-pickup-mask';
+      mask.userData.movePickupMask = true;
+      mask.visible = false;
+      parent.add(mask);
+      mask.add(object);
+      pickupMasks.push({ object, parent, mask });
+    }
+    // Ancestor masks hide original geometry, batch instances and child halos without a rebuild.
+    batches.sync();
+    for (const light of warmLights) light.visible = visibleInTown(light.userData.emitter as THREE.Object3D);
+    for (const spot of bankReflectionSpots) spot.mesh.visible = visibleInTown(spot.mesh.userData.emitter as THREE.Object3D);
+  };
   const bridgeMats = createArchBridgeMaterials();
   const houseMats = createSharedHouseMaterials();
   const pagodaMats = createPagodaMaterials();
@@ -680,6 +710,8 @@ export function createTownBuilder(
     world: JiangnanWorld,
     highlightCell?: { col: number; row: number },
   ): void => {
+    setPickupHidden([]);
+    movableObjects.clear();
     const started = performance.now();
     rebuildStats.rebuilt = rebuildStats.reused = 0;
     const retained = new Set<string>();
@@ -728,6 +760,7 @@ export function createTownBuilder(
       cells: readonly GridCoord[],
       obj: THREE.Object3D,
     ): void => {
+      movableObjects.set(obj, cells);
       if (!highlightCell) {
         return;
       }
@@ -1246,7 +1279,7 @@ export function createTownBuilder(
   const update = (dt: number, elapsed: number): void => {
     water.update(elapsed);
     halos.update();
-    for (const light of warmLights) light.visible = (light.userData.emitter as THREE.Object3D).visible;
+    for (const light of warmLights) light.visible = visibleInTown(light.userData.emitter as THREE.Object3D);
 
     if (popAnimations.length > 0) {
       const remaining: PopAnimation[] = [];
@@ -1271,7 +1304,7 @@ export function createTownBuilder(
 
     if (terrainMats.bankGlowMat.opacity > 0.005) {
       for (const spot of bankReflectionSpots) {
-        spot.mesh.visible = (spot.mesh.userData.emitter as THREE.Object3D).visible;
+        spot.mesh.visible = visibleInTown(spot.mesh.userData.emitter as THREE.Object3D);
         spot.mesh.scale.x =
           spot.baseScaleX *
           (0.94 + 0.08 * Math.sin(elapsed * 1.4 + spot.phase));
@@ -1295,6 +1328,7 @@ export function createTownBuilder(
   };
 
   const dispose = (): void => {
+    setPickupHidden([]);
     halos.clear();
     batches.dispose();
     cache.clear();
@@ -1330,16 +1364,18 @@ export function createTownBuilder(
     batches.sync();
     halos.update();
     for (const light of warmLights) {
-      light.visible = (light.userData.emitter as THREE.Object3D).visible;
+      light.visible = visibleInTown(light.userData.emitter as THREE.Object3D);
     }
     for (const spot of bankReflectionSpots) {
-      spot.mesh.visible = (spot.mesh.userData.emitter as THREE.Object3D).visible;
+      spot.mesh.visible = visibleInTown(spot.mesh.userData.emitter as THREE.Object3D);
     }
   };
 
   return {
     rootGroup,
     rebuild,
+    setPickupHidden,
+    getPickupHiddenCount: () => pickupMasks.length,
     getWorld: () => currentWorld,
     getHaloCount: halos.count,
     isAnimating: () => popAnimations.length > 0,

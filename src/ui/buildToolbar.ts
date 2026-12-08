@@ -1,7 +1,7 @@
 import { TimeOfDay } from '../style/palette';
 import { Facing, TerrainType } from '../world/grid';
 
-export type BuildBrush = 'terrain' | 'house' | 'bridge' | 'foliage' | 'demolish';
+export type BuildBrush = 'terrain' | 'house' | 'bridge' | 'foliage' | 'demolish' | 'move';
 
 export type HouseToolVariant =
   | 'cottage1F'
@@ -41,6 +41,7 @@ export interface BuildToolSelection {
 
 export interface BuildToolbarState extends BuildToolSelection {
   visible: boolean;
+  carrying: boolean;
   timeOfDay: TimeOfDay;
   canUndo: boolean;
   canRedo: boolean;
@@ -59,6 +60,8 @@ export interface BuildToolbarCallbacks {
   onRestoreDefaultTown: () => void;
   onClearTown: () => void;
   onExitBuildMode: () => void;
+  onCancelPickup: () => boolean;
+  onBeforeTownAction: () => void;
   isGlobalShortcutBlocked?: () => boolean;
 }
 
@@ -84,6 +87,7 @@ const BRUSH_ITEMS: ReadonlyArray<{
   { id: 'bridge', label: '桥坊', keyHint: '3' },
   { id: 'foliage', label: '园林', keyHint: '4' },
   { id: 'demolish', label: '拆除', keyHint: '5' },
+  { id: 'move', label: '移屋', keyHint: 'M' },
 ];
 
 const TERRAIN_VARIANTS: ReadonlyArray<SubItem<TerrainType>> = [
@@ -232,6 +236,7 @@ export function createBuildToolbar(
   };
 
   const openConfirm = (kind: Exclude<PendingConfirmKind, null>): void => {
+    callbacks.onBeforeTownAction();
     clearNoticeTimer();
     pendingConfirm = kind;
     confirmBar.dataset.mode = 'confirm';
@@ -454,6 +459,8 @@ export function createBuildToolbar(
       return;
     }
 
+    if (event.repeat) return;
+    if (event.code === 'Space') event.preventDefault();
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.code === 'KeyZ') {
       event.preventDefault();
@@ -490,10 +497,15 @@ export function createBuildToolbar(
       case 'Digit5':
         callbacks.onSelectBrush('demolish');
         break;
+      case 'KeyM':
+        callbacks.onSelectBrush('move');
+        break;
       case 'KeyR':
         callbacks.onRotate();
         break;
       case 'Escape':
+        event.preventDefault();
+        if (callbacks.onCancelPickup()) return;
         if (pendingConfirm !== null) {
           hideBanner();
         } else {
@@ -553,8 +565,9 @@ export function createBuildToolbar(
       btn.setAttribute('aria-pressed', String(active));
     }
 
-    rotateLabel.textContent = `朝向·${FACING_LABELS[state.facing]}`;
+    rotateLabel.textContent = state.brush === 'move' && !state.carrying ? '拾起后旋转' : `朝向·${FACING_LABELS[state.facing]}`;
     rotateBtn.disabled =
+      (state.brush === 'move' && !state.carrying) ||
       state.brush === 'terrain' ||
       state.brush === 'demolish' ||
       (state.brush === 'foliage' && state.foliageVariant !== 'courtyardWall' && state.foliageVariant !== 'willow') ||
