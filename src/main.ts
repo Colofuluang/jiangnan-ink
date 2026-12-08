@@ -12,6 +12,11 @@ import { createBuildAudio } from './audio/buildAudio';
 import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
 import { createRainSystem } from './life/rain';
+import {
+  createResidentSystem,
+  ResidentSimulationStats,
+  ResidentSystemController,
+} from './life/residents';
 import { createWatercraftSystem } from './life/watercraft';
 import {
   buildShowcaseStaticPeople,
@@ -53,6 +58,7 @@ import { createFocusBar } from './ui/focusBar';
 import { createPoemInscription } from './ui/poemInscription';
 import { createPoemModal } from './ui/poemModal';
 import { createPostcardModal } from './ui/postcardModal';
+import { createResidentBubble } from './ui/residentBubble';
 import { createDefaultTown, createEmptyTown, createShowcaseTown } from './world/blueprints';
 import { BuilderHoverSnapshot, createBuilderInput } from './world/builderInput';
 import {
@@ -112,6 +118,10 @@ declare global {
       };
       getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
       getPeopleStats: () => PeopleBatchStats | null;
+      getResidentSimStats: () => ResidentSimulationStats | null;
+      stepResidents: (seconds: number) => ResidentSimulationStats | null;
+      openResidentBubbleByRole: (role?: string) => { id: string; role: string; text: string } | null;
+      closeResidentBubble: () => void;
       setStaticPeopleCount: (count: number) => PeopleBatchStats | null;
       getOrthoFramingState: () => ReturnType<ReturnType<typeof createCameraRig>['getOrthoFramingState']>;
       getBuildState: () => {
@@ -312,6 +322,7 @@ function bootstrap(): void {
   const lanterns = createRiverLanternSystem(scene, timeOfDay);
 
   let focusGrowth: ReturnType<typeof createFocusGrowthController> | null = null;
+  let residentSystem: ResidentSystemController | null = null;
 
   let grounding: ReturnType<typeof createGrounding> | null = null;
   let inDragStroke = false;
@@ -324,6 +335,7 @@ function bootstrap(): void {
     (resolved) => {
       if (!inDragStroke) {
         grounding?.requestBake();
+        residentSystem?.setWorld(worldHistory.present, resolved);
       }
       watercraft.setRoutes(resolved.waterRoutes);
       if (focusGrowth) {
@@ -336,6 +348,9 @@ function bootstrap(): void {
           watercraft,
           lanterns,
           onVisualsApplied: () => townBuilder.syncVisibilityAndEffects(),
+          onFocusStateApplied: (active, p) => {
+            residentSystem?.setFocusState(active, p);
+          },
         });
       }
     },
@@ -407,8 +422,45 @@ function bootstrap(): void {
   if (peopleParam === 'static') {
     peopleController = createPeopleBatchRenderer(MAX_RESIDENT_COUNT, timeOfDay);
     scene.add(peopleController.rootGroup);
+    scene.add(peopleController.lanternHaloMesh);
     populateStaticPeople();
+  } else {
+    // Step 21: Live Jiangnan street-life residents (mutually exclusive with ?people=static)
+    residentSystem = createResidentSystem(
+      worldHistory.present,
+      townBuilder.getResolvedTown(),
+      timeOfDay,
+      weather,
+    );
+    residentSystem.setBoatGroup(watercraft.group);
+    scene.add(residentSystem.rootGroup);
+    scene.add(residentSystem.lanternHaloMesh);
   }
+
+  const residentBubble = createResidentBubble(container, timeOfDay);
+  const residentRaycaster = new THREE.Raycaster();
+  const residentPickNdc = new THREE.Vector2();
+  let residentPointerDown: { x: number; y: number } | null = null;
+
+  const projectResidentBubble = (): void => {
+    if (!residentBubble.isOpen() || !residentSystem) {
+      return;
+    }
+    const activeId = residentBubble.getActiveResidentId();
+    if (!activeId) {
+      return;
+    }
+    const worldPos = residentSystem.getResidentWorldPosition(activeId);
+    if (!worldPos) {
+      residentBubble.close();
+      return;
+    }
+    worldPos.project(cameraRig.camera);
+    const inFront = worldPos.z >= -1 && worldPos.z <= 1;
+    const screenX = (worldPos.x * 0.5 + 0.5) * window.innerWidth;
+    const screenY = (-worldPos.y * 0.5 + 0.5) * window.innerHeight;
+    residentBubble.updateScreenPosition(screenX, screenY, inFront);
+  };
 
   // Step 16: Grouped 5-brush + 21-style selection & procedural placement audio
   const buildSelection: BuildToolSelection = {
@@ -452,6 +504,9 @@ function bootstrap(): void {
     watercraft,
     lanterns,
     onVisualsApplied: () => townBuilder.syncVisibilityAndEffects(),
+    onFocusStateApplied: (active, p) => {
+      residentSystem?.setFocusState(active, p);
+    },
   });
 
   // Step 5: Top-right vertical Xuan-paper poem inscription + cinnabar seal
@@ -498,6 +553,8 @@ function bootstrap(): void {
     grounding?.setTimeOfDay(timeOfDay);
     watercraft.setTimeOfDay(timeOfDay);
     peopleController?.setTimeOfDay(timeOfDay);
+    residentSystem?.setEnvironment(timeOfDay, weather);
+    residentBubble.setTheme(timeOfDay);
     rain.setState(weather, timeOfDay);
     lanterns.setTimeOfDay(timeOfDay);
     ambientAudio.setWeather(weather);
@@ -748,6 +805,9 @@ function bootstrap(): void {
       return;
     }
     buildMode = nextMode;
+    if (buildMode) {
+      residentBubble.close();
+    }
     builderInput.setEnabled(buildMode);
     if (animate) {
       transitionToPreset(buildMode ? 'build' : viewMode, 0.9);
@@ -837,22 +897,161 @@ function bootstrap(): void {
     },
   );
 
+  const handleCanvasPointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) {
+      residentPointerDown = null;
+      return;
+    }
+    residentPointerDown = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleCanvasPointerUp = (e: PointerEvent): void => {
+    if (e.button !== 0 || !residentPointerDown) {
+      residentPointerDown = null;
+      return;
+    }
+    const moveDist = Math.hypot(
+      e.clientX - residentPointerDown.x,
+      e.clientY - residentPointerDown.y,
+    );
+    residentPointerDown = null;
+    if (moveDist > 5) {
+      return;
+    }
+    if (buildMode || isAnyModalOpen()) {
+      residentBubble.close();
+      return;
+    }
+    // Clicking blank space closes an open bubble and blocks click-through re-picking
+    if (residentBubble.isOpen()) {
+      residentBubble.close();
+      return;
+    }
+    if (!residentSystem) {
+      return;
+    }
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+    residentPickNdc.set(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    residentRaycaster.setFromCamera(residentPickNdc, cameraRig.camera);
+    const picked = residentSystem.pickResident(residentRaycaster);
+    if (picked) {
+      residentBubble.show(picked, { timeOfDay, weather });
+      projectResidentBubble();
+    }
+  };
+
+  renderer.domElement.addEventListener('pointerdown', handleCanvasPointerDown);
+  renderer.domElement.addEventListener('pointerup', handleCanvasPointerUp);
+
   // Expose town & build metrics + deterministic helpers for automated verification
   window.__JIANGNAN_DEBUG__ = {
     getRenderingStats: () => ({
       ...grounding!.getStats(),
       shadowMapEnabled: renderer.shadowMap.enabled,
       waterOpaque: townBuilder.isWaterOpaque(),
-      haloCount: townBuilder.getHaloCount(),
+      haloCount:
+        townBuilder.getHaloCount() +
+        (residentSystem
+          ? residentSystem.getStats().lanternHaloCount
+          : peopleController
+            ? peopleController.getLanternHaloCount()
+            : 0),
       drawCalls: renderer.info.render.calls,
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
     }),
-    getPeopleStats: () => (peopleController ? peopleController.getStats() : null),
+    getPeopleStats: () =>
+      residentSystem
+        ? residentSystem.getStats().batchStats
+        : peopleController
+          ? peopleController.getStats()
+          : null,
+    getResidentSimStats: () =>
+      residentSystem ? residentSystem.getStats() : null,
+    stepResidents: (seconds: number) => {
+      if (!residentSystem) return null;
+      const steps = Math.max(1, Math.round(seconds * 30));
+      const stepDt = seconds / steps;
+      for (let i = 0; i < steps; i += 1) {
+        elapsed += stepDt;
+        watercraft.update(elapsed);
+        residentSystem.update(stepDt, elapsed, cameraRig.camera.quaternion);
+      }
+      projectResidentBubble();
+      renderer.render(scene, cameraRig.camera);
+      return residentSystem.getStats();
+    },
+    openResidentBubbleByRole: (role?: string) => {
+      if (!residentSystem || buildMode || isAnyModalOpen()) {
+        return null;
+      }
+      const list = residentSystem.getStats().batchStats;
+      if (list.residentCount === 0) return null;
+      const graph = residentSystem.getWalkGraph();
+      void graph;
+      // Pick closest visible in-frustum resident matching role (or any visible resident)
+      const camPos = cameraRig.camera.position;
+      const testRay = new THREE.Raycaster();
+      const targetVec = new THREE.Vector3();
+      const projVec = new THREE.Vector3();
+      const dirVec = new THREE.Vector3();
+      const candidates: Array<{
+        picked: NonNullable<ReturnType<ResidentSystemController['pickResident']>>;
+        dist: number;
+      }> = [];
+      for (let i = 1; i <= 200; i += 1) {
+        for (const prefix of ['res-walk-', 'res-spot-', 'res-boat-0-', 'res-boat-1-']) {
+          const id = `${prefix}${i}`;
+          const wp = residentSystem.getResidentWorldPosition(id);
+          if (!wp) continue;
+          projVec.copy(wp).project(cameraRig.camera);
+          if (
+            projVec.z < -1 ||
+            projVec.z > 1 ||
+            Math.abs(projVec.x) > 0.82 ||
+            Math.abs(projVec.y) > 0.72
+          ) {
+            continue;
+          }
+          targetVec.set(wp.x, wp.y - 0.82, wp.z);
+          dirVec.subVectors(targetVec, camPos).normalize();
+          testRay.set(camPos, dirVec);
+          const hit = residentSystem.pickResident(testRay);
+          if (hit && (!role || hit.role === role)) {
+            candidates.push({ picked: hit, dist: camPos.distanceTo(targetVec) });
+          }
+        }
+      }
+      candidates.sort((a, b) => a.dist - b.dist);
+      const chosen = candidates[0]?.picked;
+      if (!chosen) return null;
+      residentBubble.show(chosen, { timeOfDay, weather });
+      projectResidentBubble();
+      return {
+        id: chosen.id,
+        role: chosen.role,
+        text: residentBubble.getCurrentText(),
+      };
+    },
+    closeResidentBubble: () => {
+      residentBubble.close();
+    },
     setStaticPeopleCount: (count: number) => {
+      if (residentSystem) {
+        residentBubble.close();
+        residentSystem.dispose();
+        residentSystem = null;
+      }
       if (!peopleController) {
         peopleController = createPeopleBatchRenderer(MAX_RESIDENT_COUNT, timeOfDay);
         scene.add(peopleController.rootGroup);
+        scene.add(peopleController.lanternHaloMesh);
       }
       populateStaticPeople(count);
       renderer.render(scene, cameraRig.camera);
@@ -982,10 +1181,12 @@ function bootstrap(): void {
         setBuildMode(!buildMode, true);
       },
       onOpenPoemModal: () => {
+        residentBubble.close();
         builderInput.hidePreview();
         poemModal.open();
       },
       onOpenPostcardModal: () => {
+        residentBubble.close();
         builderInput.hidePreview();
         postcardModal.open();
       },
@@ -1087,7 +1288,18 @@ function bootstrap(): void {
     focusGrowth?.update(dt);
     townBuilder.update(dt, elapsed);
     watercraft.update(elapsed);
-    syncBoatmenToWatercraft();
+    if (residentSystem) {
+      residentSystem.update(dt, elapsed, cameraRig.camera.quaternion);
+      if (residentBubble.isOpen()) {
+        if (buildMode || isAnyModalOpen()) {
+          residentBubble.close();
+        } else {
+          projectResidentBubble();
+        }
+      }
+    } else {
+      syncBoatmenToWatercraft();
+    }
     rain.update(dt);
     lanterns.update(dt, elapsed);
 
@@ -1101,6 +1313,9 @@ function bootstrap(): void {
     window.cancelAnimationFrame(rafId);
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('beforeunload', handleUnload);
+    renderer.domElement.removeEventListener('pointerdown', handleCanvasPointerDown);
+    renderer.domElement.removeEventListener('pointerup', handleCanvasPointerUp);
+    residentBubble.dispose();
     builderInput.dispose();
     buildToolbar.dispose();
     buildAudio.dispose();
@@ -1112,6 +1327,7 @@ function bootstrap(): void {
     controlBar.dispose();
     grounding?.dispose();
     townBuilder.dispose();
+    residentSystem?.dispose();
     peopleController?.dispose();
     atmosphere.dispose();
     rain.dispose();

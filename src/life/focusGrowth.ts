@@ -14,6 +14,7 @@ export interface FocusGrowthTargets {
   watercraft: WatercraftController;
   lanterns: RiverLanternsController;
   onVisualsApplied?: () => void;
+  onFocusStateApplied?: (focusActive: boolean, displayProgress: number) => void;
 }
 
 export interface FocusGrowthController {
@@ -223,6 +224,7 @@ export function createFocusGrowthController(
     }
     watercraft.setFocusGlowBoost(glow);
     currentTargets.onVisualsApplied?.();
+    currentTargets.onFocusStateApplied?.(focusMode, p);
   };
 
   const rebind = (nextTargets: FocusGrowthTargets): void => {

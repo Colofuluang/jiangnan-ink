@@ -2642,3 +2642,753 @@ function resolveLifeProps(
 
   return props;
 }
+
+/** Exact arch bridge deck elevation matching src/models/archBridge.ts. */
+export function getArchBridgeDeckY(localX: number, spanCells: 1 | 2): number {
+  const halfLen = spanCells === 1 ? 6.0 : 10.2;
+  const deckRise = spanCells === 1 ? 2.18 : 2.86;
+  const t = Math.min(1, Math.abs(localX) / halfLen);
+  const rise = deckRise * Math.pow(Math.cos(t * Math.PI * 0.5), 1.45);
+  return STAGE_LAYOUT.bankTopY + rise;
+}
+
+export type WalkNodeKind =
+  | 'stonePath'
+  | 'gravelPath'
+  | 'archBridge'
+  | 'zigzagBridge'
+  | 'flatBridge'
+  | 'dock'
+  | 'pavilion'
+  | 'teahouse'
+  | 'operaStage'
+  | 'watersideStair'
+  | 'bankFishing'
+  | 'sceneryHotspot';
+
+export interface WalkHotspotInput {
+  readonly id: string;
+  readonly col: number;
+  readonly row: number;
+  readonly x?: number;
+  readonly z?: number;
+  readonly weight?: number;
+  readonly label?: string;
+}
+
+export interface WalkNode {
+  readonly id: string;
+  readonly kind: WalkNodeKind;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly col: number;
+  readonly row: number;
+  readonly faceYaw?: number;
+  readonly anchorKey?: string;
+  readonly isBridge?: boolean;
+  readonly hotspotWeight?: number;
+}
+
+export interface WalkEdge {
+  readonly from: number;
+  readonly to: number;
+  readonly length: number;
+  readonly kind: 'street' | 'bridge' | 'entry';
+}
+
+export interface WalkAdjacencyEdge {
+  readonly to: number;
+  readonly length: number;
+}
+
+export type WalkActivityKind =
+  | 'teahouse'
+  | 'operaStage'
+  | 'washerwoman'
+  | 'fisherman'
+  | 'pavilion'
+  | 'dock'
+  | 'hotspot';
+
+export interface WalkActivitySpot {
+  readonly id: string;
+  readonly kind: WalkActivityKind;
+  readonly nodeId: string;
+  readonly nodeIndex: number;
+  readonly col: number;
+  readonly row: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly faceYaw: number;
+  readonly anchorKey: string;
+  readonly weight: number;
+}
+
+export interface WalkGraph {
+  readonly nodes: readonly WalkNode[];
+  readonly edges: readonly WalkEdge[];
+  readonly adjacency: readonly (readonly WalkAdjacencyEdge[])[];
+  readonly destinations: readonly number[];
+  readonly activitySpots: readonly WalkActivitySpot[];
+  readonly walkableCellKeys: ReadonlySet<string>;
+  readonly hotspotNodeIndices: readonly number[];
+}
+
+function facingToDelta(facing: Facing): readonly [number, number] {
+  if (facing === 'E') return [1, 0];
+  if (facing === 'W') return [-1, 0];
+  if (facing === 'S') return [0, 1];
+  return [0, -1];
+}
+
+/**
+ * Pure function building the Jiangnan pedestrian walk graph from immutable world state:
+ * covers front-of-house narrow bluestone strips, gravel lanes, single-arch bridges (with true
+ * arch elevation), multi-segment zigzag bridges (along exact bend polylines), flat bridges,
+ * wooden docks, pavilions, teahouses, opera stages, waterside stairs & bank fishing spots,
+ * plus an optional lightweight mount point for external hotspots (reserved for Step 24).
+ */
+export function buildWalkGraph(
+  world: JiangnanWorld,
+  preResolved?: ResolvedJiangnanTown,
+  externalHotspots?: readonly WalkHotspotInput[],
+): WalkGraph {
+  const resolved = preResolved ?? resolveJiangnanTown(world);
+  const nodes: WalkNode[] = [];
+  const edges: WalkEdge[] = [];
+  const adjacency: WalkAdjacencyEdge[][] = [];
+  const destinations: number[] = [];
+  const activitySpots: WalkActivitySpot[] = [];
+  const hotspotNodeIndices: number[] = [];
+  const walkableCellKeys = new Set<string>();
+  const cellToNodeIndex = new Map<string, number>();
+  const edgeDedup = new Set<string>();
+
+  const addNode = (node: WalkNode): number => {
+    const idx = nodes.length;
+    nodes.push(node);
+    adjacency.push([]);
+    return idx;
+  };
+
+  const addEdge = (a: number, b: number, kind: WalkEdge['kind']): void => {
+    if (a === b || a < 0 || b < 0 || a >= nodes.length || b >= nodes.length) {
+      return;
+    }
+    const lo = a < b ? a : b;
+    const hi = a < b ? b : a;
+    const key = `${lo}:${hi}`;
+    if (edgeDedup.has(key)) {
+      return;
+    }
+    edgeDedup.add(key);
+    const na = nodes[a]!;
+    const nb = nodes[b]!;
+    const length = Math.hypot(nb.x - na.x, nb.y - na.y, nb.z - na.z);
+    if (length < 0.001) {
+      return;
+    }
+    edges.push({ from: a, to: b, length, kind });
+    adjacency[a]!.push({ to: b, length });
+    adjacency[b]!.push({ to: a, length });
+  };
+
+  // Mark cells occupied by solid structures (paifang, willow, peach & stoneLantern remain passable)
+  const solidOccupied = new Set<string>();
+  for (const cell of world.cells) {
+    const st = cell.structure.type;
+    if (
+      st === 'none' ||
+      st === 'paifang' ||
+      st === 'willow' ||
+      st === 'peach' ||
+      st === 'stoneLantern'
+    ) {
+      continue;
+    }
+    for (const fp of getStructureFootprint(cell.col, cell.row, cell.structure)) {
+      solidOccupied.add(cellKey(fp.col, fp.row));
+    }
+  }
+  for (const cw of resolved.courtyardWalls) {
+    for (const c of cw.cells) {
+      solidOccupied.add(cellKey(c.col, c.row));
+    }
+  }
+
+  // 1. Open stoneBank street / lane nodes (narrow front stone strips & gravel paths)
+  const bankByKey = new Map<string, ResolvedBankCell>();
+  for (const bank of resolved.banks) {
+    bankByKey.set(cellKey(bank.col, bank.row), bank);
+  }
+
+  for (const bank of resolved.banks) {
+    const key = cellKey(bank.col, bank.row);
+    if (solidOccupied.has(key)) {
+      continue;
+    }
+    const cell = getCell(world, bank.col, bank.row);
+    if (!cell || cell.terrain !== 'stoneBank') {
+      continue;
+    }
+
+    let ox = 0;
+    let oz = 0;
+    let kind: WalkNodeKind = bank.isWaterfront ? 'stonePath' : 'gravelPath';
+    if (bank.pavingStrips.length > 0) {
+      const preferred =
+        bank.pavingStrips.find((s) => s.kind === 'stone') ?? bank.pavingStrips[0]!;
+      ox = preferred.offsetX;
+      oz = preferred.offsetZ;
+      kind = preferred.kind === 'stone' ? 'stonePath' : 'gravelPath';
+    }
+
+    // Keep street node strictly inside land margin (>= 1.05m from any water edge)
+    const maxWaterMargin = CELL_SIZE * 0.5 - 1.05;
+    for (const edge of bank.waterEdges) {
+      if (edge.dc > 0 && ox > maxWaterMargin) ox = maxWaterMargin;
+      if (edge.dc < 0 && ox < -maxWaterMargin) ox = -maxWaterMargin;
+      if (edge.dr > 0 && oz > maxWaterMargin) oz = maxWaterMargin;
+      if (edge.dr < 0 && oz < -maxWaterMargin) oz = -maxWaterMargin;
+    }
+
+    const y = (bank.isWaterfront ? STAGE_LAYOUT.bankTopY : STAGE_LAYOUT.houseTerraceY) + 0.025;
+    const idx = addNode({
+      id: `street:${bank.col},${bank.row}`,
+      kind,
+      x: bank.x + ox,
+      y,
+      z: bank.z + oz,
+      col: bank.col,
+      row: bank.row,
+      anchorKey: key,
+    });
+    cellToNodeIndex.set(key, idx);
+    walkableCellKeys.add(key);
+  }
+
+  // Connect 4-neighbor walkable street cells (and safe diagonals when both orthogonal neighbors are walkable)
+  for (const [key, idx] of cellToNodeIndex.entries()) {
+    const node = nodes[idx]!;
+    const eIdx = cellToNodeIndex.get(cellKey(node.col + 1, node.row));
+    const sIdx = cellToNodeIndex.get(cellKey(node.col, node.row + 1));
+    const wIdx = cellToNodeIndex.get(cellKey(node.col - 1, node.row));
+    const nIdx = cellToNodeIndex.get(cellKey(node.col, node.row - 1));
+    if (eIdx !== undefined) addEdge(idx, eIdx, 'street');
+    if (sIdx !== undefined) addEdge(idx, sIdx, 'street');
+
+    if (eIdx !== undefined && sIdx !== undefined) {
+      const seIdx = cellToNodeIndex.get(cellKey(node.col + 1, node.row + 1));
+      if (seIdx !== undefined) addEdge(idx, seIdx, 'street');
+    }
+    if (wIdx !== undefined && sIdx !== undefined) {
+      const swIdx = cellToNodeIndex.get(cellKey(node.col - 1, node.row + 1));
+      if (swIdx !== undefined) addEdge(idx, swIdx, 'street');
+    }
+    // Keep reference to nIdx unused warning free
+    if (nIdx !== undefined && key.length === 0) {
+      addEdge(idx, nIdx, 'street');
+    }
+  }
+
+  const findNearestStreetNode = (
+    wx: number,
+    wz: number,
+    maxDist: number,
+  ): number => {
+    let bestIdx = -1;
+    let bestDistSq = maxDist * maxDist;
+    for (const idx of cellToNodeIndex.values()) {
+      const n = nodes[idx]!;
+      const dx = n.x - wx;
+      const dz = n.z - wz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = idx;
+      }
+    }
+    return bestIdx;
+  };
+
+  // 2. Single-arch bridges (exact arch deck elevation sampled along local X)
+  for (let bi = 0; bi < resolved.bridges.length; bi += 1) {
+    const br = resolved.bridges[bi]!;
+    const halfLen = br.spanCells === 1 ? 6.0 : 10.2;
+    const cosR = Math.cos(br.rotY);
+    const sinR = Math.sin(br.rotY);
+    const anchor = br.cells[0] ? cellKey(br.cells[0].col, br.cells[0].row) : `arch-${bi}`;
+    const sampleFracs = [-1, -0.68, -0.34, 0, 0.34, 0.68, 1];
+    const chain: number[] = [];
+
+    for (let si = 0; si < sampleFracs.length; si += 1) {
+      const localX = sampleFracs[si]! * halfLen;
+      const wx = br.x + localX * cosR;
+      const wz = br.z - localX * sinR;
+      const wy = getArchBridgeDeckY(localX, br.spanCells) + 0.025;
+      const approxCol = Math.round((wx - world.originX) / world.cellSize - 0.5);
+      const approxRow = Math.round((wz - world.originZ) / world.cellSize - 0.5);
+      const idx = addNode({
+        id: `arch:${bi}:${si}`,
+        kind: 'archBridge',
+        x: wx,
+        y: wy,
+        z: wz,
+        col: approxCol,
+        row: approxRow,
+        anchorKey: anchor,
+        isBridge: true,
+      });
+      chain.push(idx);
+      if (si > 0) {
+        addEdge(chain[si - 1]!, idx, 'bridge');
+      }
+    }
+
+    const negEnd = nodes[chain[0]!]!;
+    const posEnd = nodes[chain[chain.length - 1]!]!;
+    const negStreet = findNearestStreetNode(negEnd.x, negEnd.z, 9.5);
+    const posStreet = findNearestStreetNode(posEnd.x, posEnd.z, 9.5);
+    if (negStreet >= 0) addEdge(negStreet, chain[0]!, 'bridge');
+    if (posStreet >= 0) addEdge(posStreet, chain[chain.length - 1]!, 'bridge');
+  }
+
+  // 3. Zigzag bridges (exact multi-bend polyline), flat bridges & wooden docks
+  for (let gi = 0; gi < resolved.bridgeGarden.length; gi += 1) {
+    const item = resolved.bridgeGarden[gi]!;
+    const cosR = Math.cos(item.rotY);
+    const sinR = Math.sin(item.rotY);
+    const toWorld = (lx: number, lz: number): { x: number; z: number } => ({
+      x: item.x + lx * cosR + lz * sinR,
+      z: item.z - lx * sinR + lz * cosR,
+    });
+    const anchor = cellKey(item.col, item.row);
+
+    if (item.kind === 'zigzagBridge') {
+      const effectiveSpan = Math.max(1, item.spanCells ?? 1);
+      const halfSpan = CELL_SIZE * effectiveSpan * 0.5;
+      const landingLen = 0.96;
+      const xStart = -(halfSpan - landingLen + 0.08);
+      const xEnd = halfSpan - landingLen + 0.08;
+      const bends: Array<readonly [number, number]> = [];
+      if (effectiveSpan === 1) {
+        bends.push([-0.98, 0.96], [0.98, -0.96]);
+      } else {
+        const bendCount = Math.max(
+          3,
+          item.bendCount ?? Math.min(9, effectiveSpan * 2 - 1),
+        );
+        const zigZ = 1.44;
+        for (let i = 0; i < bendCount; i += 1) {
+          const frac = (i + 1) / (bendCount + 1);
+          const bx = xStart + (xEnd - xStart) * frac;
+          const bz = (i % 2 === 0 ? 1 : -1) * zigZ;
+          bends.push([bx, bz]);
+        }
+      }
+      const localPts: Array<readonly [number, number]> = [
+        [-halfSpan, 0],
+        [xStart, 0],
+        ...bends,
+        [xEnd, 0],
+        [halfSpan, 0],
+      ];
+      const chain: number[] = [];
+      const deckY = STAGE_LAYOUT.bankTopY + 0.025;
+      for (let pi = 0; pi < localPts.length; pi += 1) {
+        const [lx, lz] = localPts[pi]!;
+        const wp = toWorld(lx, lz);
+        const idx = addNode({
+          id: `zigzag:${gi}:${pi}`,
+          kind: 'zigzagBridge',
+          x: wp.x,
+          y: deckY,
+          z: wp.z,
+          col: item.col,
+          row: item.row,
+          anchorKey: anchor,
+          isBridge: true,
+        });
+        chain.push(idx);
+        if (pi > 0) {
+          addEdge(chain[pi - 1]!, idx, 'bridge');
+        }
+      }
+      const negEnd = nodes[chain[0]!]!;
+      const posEnd = nodes[chain[chain.length - 1]!]!;
+      const negStreet = findNearestStreetNode(negEnd.x, negEnd.z, 8.0);
+      const posStreet = findNearestStreetNode(posEnd.x, posEnd.z, 8.0);
+      if (negStreet >= 0) addEdge(negStreet, chain[0]!, 'bridge');
+      if (posStreet >= 0) addEdge(posStreet, chain[chain.length - 1]!, 'bridge');
+    } else if (item.kind === 'flatBridge') {
+      const localPts: Array<readonly [number, number]> = [
+        [-CELL_SIZE * 0.5, 0],
+        [0, 0],
+        [CELL_SIZE * 0.5, 0],
+      ];
+      const chain: number[] = [];
+      const deckY = STAGE_LAYOUT.bankTopY + 0.025;
+      for (let pi = 0; pi < localPts.length; pi += 1) {
+        const [lx, lz] = localPts[pi]!;
+        const wp = toWorld(lx, lz);
+        const idx = addNode({
+          id: `flat:${gi}:${pi}`,
+          kind: 'flatBridge',
+          x: wp.x,
+          y: deckY,
+          z: wp.z,
+          col: item.col,
+          row: item.row,
+          anchorKey: anchor,
+          isBridge: true,
+        });
+        chain.push(idx);
+        if (pi > 0) {
+          addEdge(chain[pi - 1]!, idx, 'bridge');
+        }
+      }
+      const negEnd = nodes[chain[0]!]!;
+      const posEnd = nodes[chain[chain.length - 1]!]!;
+      const negStreet = findNearestStreetNode(negEnd.x, negEnd.z, 8.0);
+      const posStreet = findNearestStreetNode(posEnd.x, posEnd.z, 8.0);
+      if (negStreet >= 0) addEdge(negStreet, chain[0]!, 'bridge');
+      if (posStreet >= 0) addEdge(posStreet, chain[chain.length - 1]!, 'bridge');
+    } else if (item.kind === 'dock') {
+      const cell = getCell(world, item.col, item.row);
+      const dockCtx = resolveDockContext(
+        world,
+        item.col,
+        item.row,
+        cell?.structure.facing ?? 'S',
+      );
+      const faceYaw = Math.atan2(
+        dockCtx.berthX - item.x,
+        dockCtx.berthZ - item.z,
+      );
+      const idx = addNode({
+        id: `dock:${item.col},${item.row}`,
+        kind: 'dock',
+        x: item.x,
+        y: 0.78,
+        z: item.z,
+        col: item.col,
+        row: item.row,
+        faceYaw,
+        anchorKey: anchor,
+      });
+      const bankIdx =
+        cellToNodeIndex.get(cellKey(dockCtx.bankCol, dockCtx.bankRow)) ??
+        findNearestStreetNode(item.x, item.z, 5.5);
+      if (bankIdx >= 0) {
+        addEdge(bankIdx, idx, 'entry');
+      }
+      destinations.push(idx);
+      activitySpots.push({
+        id: `spot:dock:${item.col},${item.row}`,
+        kind: 'dock',
+        nodeId: nodes[idx]!.id,
+        nodeIndex: idx,
+        col: item.col,
+        row: item.row,
+        x: item.x,
+        y: 0.78,
+        z: item.z,
+        faceYaw,
+        anchorKey: anchor,
+        weight: 1.2,
+      });
+    }
+  }
+
+  // 4. Landmark entrances & activity spots: teahouse, operaStage, pavilion
+  for (const bld of resolved.buildings) {
+    const st = bld.structure.type;
+    if (st !== 'teahouse' && st !== 'operaStage' && st !== 'pavilion') {
+      continue;
+    }
+    const facing = bld.structure.facing ?? 'E';
+    const [fdc, fdr] = facingToDelta(facing);
+    const faceYaw = Math.atan2(fdc, fdr);
+    const anchor = cellKey(bld.col, bld.row);
+
+    // Find an adjacent walkable street cell (prefer front cell in facing direction)
+    let streetIdx = cellToNodeIndex.get(cellKey(bld.col + fdc, bld.row + fdr)) ?? -1;
+    if (streetIdx < 0) {
+      for (const [dc, dr] of CARDINAL_DIRS) {
+        const cand = cellToNodeIndex.get(cellKey(bld.col + dc, bld.row + dr));
+        if (cand !== undefined) {
+          streetIdx = cand;
+          break;
+        }
+      }
+    }
+    if (streetIdx < 0) {
+      streetIdx = findNearestStreetNode(bld.x, bld.z, 7.5);
+    }
+
+    if (st === 'teahouse') {
+      const streetNode = streetIdx >= 0 ? nodes[streetIdx]! : null;
+      const sx = streetNode
+        ? bld.x * 0.35 + streetNode.x * 0.65
+        : bld.x + fdc * 2.4;
+      const sz = streetNode
+        ? bld.z * 0.35 + streetNode.z * 0.65
+        : bld.z + fdr * 2.4;
+      const sy = streetNode ? streetNode.y : bld.y + 0.025;
+      const idx = addNode({
+        id: `teahouse:${bld.col},${bld.row}`,
+        kind: 'teahouse',
+        x: sx,
+        y: sy,
+        z: sz,
+        col: bld.col,
+        row: bld.row,
+        faceYaw,
+        anchorKey: anchor,
+      });
+      if (streetIdx >= 0) {
+        addEdge(streetIdx, idx, 'entry');
+      }
+      destinations.push(idx);
+      activitySpots.push({
+        id: `spot:teahouse:${bld.col},${bld.row}`,
+        kind: 'teahouse',
+        nodeId: nodes[idx]!.id,
+        nodeIndex: idx,
+        col: bld.col,
+        row: bld.row,
+        x: sx,
+        y: sy,
+        z: sz,
+        faceYaw,
+        anchorKey: anchor,
+        weight: 1.6,
+      });
+    } else if (st === 'operaStage') {
+      // Opera actor performs on the raised stage platform (~bld.y + 0.86) facing front
+      const stageY = bld.y + 0.86;
+      const stageX = bld.x + fdc * 0.45;
+      const stageZ = bld.z + fdr * 0.45;
+      const idx = addNode({
+        id: `stage:${bld.col},${bld.row}`,
+        kind: 'operaStage',
+        x: stageX,
+        y: stageY,
+        z: stageZ,
+        col: bld.col,
+        row: bld.row,
+        faceYaw,
+        anchorKey: anchor,
+      });
+      if (streetIdx >= 0) {
+        addEdge(streetIdx, idx, 'entry');
+        destinations.push(streetIdx);
+      }
+      activitySpots.push({
+        id: `spot:stage:${bld.col},${bld.row}`,
+        kind: 'operaStage',
+        nodeId: nodes[idx]!.id,
+        nodeIndex: idx,
+        col: bld.col,
+        row: bld.row,
+        x: stageX,
+        y: stageY,
+        z: stageZ,
+        faceYaw,
+        anchorKey: anchor,
+        weight: 1.5,
+      });
+    } else if (st === 'pavilion') {
+      const sy = bld.y + 0.14;
+      const idx = addNode({
+        id: `pavilion:${bld.col},${bld.row}`,
+        kind: 'pavilion',
+        x: bld.x,
+        y: sy,
+        z: bld.z,
+        col: bld.col,
+        row: bld.row,
+        faceYaw,
+        anchorKey: anchor,
+      });
+      if (streetIdx >= 0) {
+        addEdge(streetIdx, idx, 'entry');
+      }
+      destinations.push(idx);
+      activitySpots.push({
+        id: `spot:pavilion:${bld.col},${bld.row}`,
+        kind: 'pavilion',
+        nodeId: nodes[idx]!.id,
+        nodeIndex: idx,
+        col: bld.col,
+        row: bld.row,
+        x: bld.x,
+        y: sy,
+        z: bld.z,
+        faceYaw,
+        anchorKey: anchor,
+        weight: 1.2,
+      });
+    }
+  }
+
+  // 5. Waterside stairs -> washerwoman spots
+  const stairCellKeys = new Set<string>();
+  for (let si = 0; si < resolved.stairs.length; si += 1) {
+    const st = resolved.stairs[si]!;
+    const key = cellKey(st.col, st.row);
+    stairCellKeys.add(key);
+    const faceYaw = Math.atan2(st.dirX, st.dirZ);
+    const px = st.edgeX + st.dirX * -0.85;
+    const pz = st.edgeZ + st.dirZ * -0.85;
+    const py = STAGE_LAYOUT.bankTopY + 0.025;
+    const idx = addNode({
+      id: `stair:${st.col},${st.row}:${si}`,
+      kind: 'watersideStair',
+      x: px,
+      y: py,
+      z: pz,
+      col: st.col,
+      row: st.row,
+      faceYaw,
+      anchorKey: key,
+    });
+    const bankIdx = cellToNodeIndex.get(key) ?? findNearestStreetNode(px, pz, 5.2);
+    if (bankIdx >= 0) {
+      addEdge(bankIdx, idx, 'entry');
+    }
+    activitySpots.push({
+      id: `spot:wash:${st.col},${st.row}:${si}`,
+      kind: 'washerwoman',
+      nodeId: nodes[idx]!.id,
+      nodeIndex: idx,
+      col: st.col,
+      row: st.row,
+      x: px,
+      y: py,
+      z: pz,
+      faceYaw,
+      anchorKey: key,
+      weight: 1.1,
+    });
+  }
+
+  // 6. Quiet waterfront banks -> fisherman spots (spaced out, clear of stairs & buildings)
+  const fishingUsed: Array<{ x: number; z: number }> = [];
+  for (const bank of resolved.banks) {
+    if (fishingUsed.length >= 10) {
+      break;
+    }
+    const key = cellKey(bank.col, bank.row);
+    if (
+      !bank.isWaterfront ||
+      bank.waterEdges.length === 0 ||
+      stairCellKeys.has(key) ||
+      !cellToNodeIndex.has(key)
+    ) {
+      continue;
+    }
+    // Space fishing spots at least 10m apart
+    if (fishingUsed.some((p) => Math.hypot(p.x - bank.x, p.z - bank.z) < 10.5)) {
+      continue;
+    }
+    const edge = bank.waterEdges[0]!;
+    const faceYaw = Math.atan2(edge.dc, edge.dr);
+    const fx = bank.x + edge.dc * (CELL_SIZE * 0.5 - 0.95);
+    const fz = bank.z + edge.dr * (CELL_SIZE * 0.5 - 0.95);
+    const fy = STAGE_LAYOUT.bankTopY + 0.025;
+    const idx = addNode({
+      id: `fish:${bank.col},${bank.row}`,
+      kind: 'bankFishing',
+      x: fx,
+      y: fy,
+      z: fz,
+      col: bank.col,
+      row: bank.row,
+      faceYaw,
+      anchorKey: key,
+    });
+    const bankIdx = cellToNodeIndex.get(key)!;
+    addEdge(bankIdx, idx, 'entry');
+    fishingUsed.push({ x: bank.x, z: bank.z });
+    activitySpots.push({
+      id: `spot:fish:${bank.col},${bank.row}`,
+      kind: 'fisherman',
+      nodeId: nodes[idx]!.id,
+      nodeIndex: idx,
+      col: bank.col,
+      row: bank.row,
+      x: fx,
+      y: fy,
+      z: fz,
+      faceYaw,
+      anchorKey: key,
+      weight: 1.0,
+    });
+  }
+
+  // 7. External hotspots / scenery entry nodes (lightweight mount point for Step 24)
+  if (externalHotspots && externalHotspots.length > 0) {
+    for (const hs of externalHotspots) {
+      const wp = gridToWorld(world, hs.col, hs.row);
+      const hx = hs.x ?? wp.x;
+      const hz = hs.z ?? wp.z;
+      const nearStreet = findNearestStreetNode(hx, hz, 12.0);
+      const hy =
+        nearStreet >= 0
+          ? nodes[nearStreet]!.y
+          : STAGE_LAYOUT.bankTopY + 0.025;
+      const weight = Math.max(0.5, hs.weight ?? 2.0);
+      const idx = addNode({
+        id: `hotspot:${hs.id}`,
+        kind: 'sceneryHotspot',
+        x: hx,
+        y: hy,
+        z: hz,
+        col: hs.col,
+        row: hs.row,
+        anchorKey: cellKey(hs.col, hs.row),
+        hotspotWeight: weight,
+      });
+      if (nearStreet >= 0) {
+        addEdge(nearStreet, idx, 'entry');
+      }
+      hotspotNodeIndices.push(idx);
+      destinations.push(idx);
+      activitySpots.push({
+        id: `spot:hotspot:${hs.id}`,
+        kind: 'hotspot',
+        nodeId: nodes[idx]!.id,
+        nodeIndex: idx,
+        col: hs.col,
+        row: hs.row,
+        x: hx,
+        y: hy,
+        z: hz,
+        faceYaw: 0,
+        anchorKey: cellKey(hs.col, hs.row),
+        weight,
+      });
+    }
+  }
+
+  // Also include well-connected stonePath street nodes as wander destinations
+  for (const idx of cellToNodeIndex.values()) {
+    const n = nodes[idx]!;
+    if (n.kind === 'stonePath' && (adjacency[idx]?.length ?? 0) >= 2) {
+      destinations.push(idx);
+    }
+  }
+
+  return {
+    nodes,
+    edges,
+    adjacency,
+    destinations,
+    activitySpots,
+    walkableCellKeys,
+    hotspotNodeIndices,
+  };
+}

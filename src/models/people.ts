@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import { createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
 import { INK_PALETTE, TimeOfDay } from '../style/palette';
+import { createSoftGlowTexture } from '../style/step3Textures';
 import {
   getCell,
   gridToWorld,
   JiangnanWorld,
 } from '../world/grid';
-import { ResolvedJiangnanTown } from '../world/resolver';
+import {
+  getArchBridgeDeckY,
+  ResolvedJiangnanTown,
+} from '../world/resolver';
+
+export { getArchBridgeDeckY };
 
 export type PeopleQueryParam = 'static' | null;
 
@@ -233,11 +239,18 @@ export interface PeopleBatchStats {
 
 export interface PeopleBatchController {
   rootGroup: THREE.Group;
+  /** Single InstancedMesh batch for warm night/dusk hand-lantern halos (0 draw calls in day/tranquil). */
+  lanternHaloMesh: THREE.InstancedMesh;
   readonly maxCount: number;
   setResidents: (residents: readonly ResidentDescriptor[]) => void;
   updatePose: (index: number, posePatch: Partial<ResidentPose>) => void;
+  /** Updates a resident pose in-place without immediate GPU buffer upload; pair with flush(). */
+  updatePoseDeferred: (index: number, posePatch: Partial<ResidentPose>) => void;
+  /** Rebuilds all instanced buffers once per frame and billboards lantern halos to cameraQuaternion. */
+  flush: (cameraQuaternion?: THREE.Quaternion) => void;
   getResidents: () => readonly ResidentDescriptor[];
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  getLanternHaloCount: () => number;
   getStats: () => PeopleBatchStats;
   dispose: () => void;
 }
@@ -962,6 +975,30 @@ export function createPeopleBatchRenderer(
     emissiveIntensity: initialTime === 'night' ? 1.45 : initialTime === 'dusk' ? 0.65 : 0.08,
   });
 
+  // Single InstancedMesh for warm hand-lantern halos (dusk/night only; zero instances in day/tranquil)
+  let currentTimeOfDay: TimeOfDay = initialTime;
+  const haloGeo = new THREE.PlaneGeometry(1.18, 1.18);
+  const haloTex = typeof document !== 'undefined' ? createSoftGlowTexture() : null;
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: haloTex,
+    color: '#ffc27a',
+    transparent: true,
+    opacity: initialTime === 'night' ? 0.34 : initialTime === 'dusk' ? 0.16 : 0,
+    blending: THREE.AdditiveBlending,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const lanternHaloMesh = new THREE.InstancedMesh(haloGeo, haloMat, clampedMax);
+  lanternHaloMesh.name = 'people-batch-lanternHalo';
+  lanternHaloMesh.count = 0;
+  lanternHaloMesh.visible = false;
+  lanternHaloMesh.frustumCulled = false;
+  lanternHaloMesh.castShadow = false;
+  lanternHaloMesh.receiveShadow = false;
+  lanternHaloMesh.renderOrder = 3;
+
   const batchCapacities: Record<ResidentPartName, number> = {
     contactShadow: clampedMax,
     head: clampedMax,
@@ -1041,6 +1078,10 @@ export function createPeopleBatchRenderer(
   const eTemp = new THREE.Euler();
   const vPos = new THREE.Vector3();
   const vScale = new THREE.Vector3();
+  const vHaloPos = new THREE.Vector3();
+  const qHaloIdentity = new THREE.Quaternion();
+  const lastCameraQuat = new THREE.Quaternion();
+  let hasCameraQuat = false;
   const cWhite = new THREE.Color('#ffffff');
   const cTmp = new THREE.Color();
 
@@ -1062,11 +1103,18 @@ export function createPeopleBatchRenderer(
     counts[part] = idx + 1;
   };
 
-  const rebuildAllInstances = (): void => {
+  const rebuildAllInstances = (cameraQuat?: THREE.Quaternion): void => {
+    if (cameraQuat) {
+      lastCameraQuat.copy(cameraQuat);
+      hasCameraQuat = true;
+    }
     const counts = {} as Record<ResidentPartName, number>;
     for (const name of RESIDENT_PART_NAMES) {
       counts[name] = 0;
     }
+    let haloCount = 0;
+    const emitHalos = currentTimeOfDay === 'night' || currentTimeOfDay === 'dusk';
+    const activeHaloQuat = hasCameraQuat ? lastCameraQuat : qHaloIdentity;
 
     const total = Math.min(clampedMax, currentResidents.length);
     for (let i = 0; i < total; i += 1) {
@@ -1318,6 +1366,16 @@ export function createPeopleBatchRenderer(
         mLocal.compose(vPos, qTemp, vScale);
         mPart.multiplyMatrices(mArmL, mLocal);
         pushInstance(counts, 'handLantern', mPart, cWhite);
+
+        if (emitHalos && haloCount < clampedMax) {
+          vHaloPos.set(0, -0.15, 0).applyMatrix4(mPart);
+          const hs = (currentTimeOfDay === 'night' ? 1.0 : 0.72) * scale;
+          vScale.set(hs, hs, hs);
+          mLocal.compose(vHaloPos, activeHaloQuat, vScale);
+          lanternHaloMesh.setMatrixAt(haloCount, mLocal);
+          haloCount += 1;
+          vScale.set(1, 1, 1);
+        }
       }
     }
 
@@ -1331,10 +1389,33 @@ export function createPeopleBatchRenderer(
         mesh.instanceColor.needsUpdate = true;
       }
     }
+
+    lanternHaloMesh.count = haloCount;
+    lanternHaloMesh.visible = emitHalos && haloCount > 0;
+    lanternHaloMesh.instanceMatrix.needsUpdate = true;
+  };
+
+  const applyPosePatchInPlace = (
+    index: number,
+    posePatch: Partial<ResidentPose>,
+  ): boolean => {
+    const target = currentResidents[index];
+    if (!target) {
+      return false;
+    }
+    target.pose = {
+      ...target.pose,
+      ...posePatch,
+      props: posePatch.props
+        ? { ...(target.pose.props ?? {}), ...posePatch.props }
+        : target.pose.props,
+    };
+    return true;
   };
 
   return {
     rootGroup,
+    lanternHaloMesh,
     maxCount: clampedMax,
     setResidents: (residents) => {
       currentResidents = residents.slice(0, clampedMax).map((r) => ({
@@ -1347,24 +1428,27 @@ export function createPeopleBatchRenderer(
       rebuildAllInstances();
     },
     updatePose: (index, posePatch) => {
-      const target = currentResidents[index];
-      if (!target) {
-        return;
+      if (applyPosePatchInPlace(index, posePatch)) {
+        rebuildAllInstances();
       }
-      target.pose = {
-        ...target.pose,
-        ...posePatch,
-        props: posePatch.props
-          ? { ...(target.pose.props ?? {}), ...posePatch.props }
-          : target.pose.props,
-      };
-      rebuildAllInstances();
+    },
+    updatePoseDeferred: (index, posePatch) => {
+      applyPosePatchInPlace(index, posePatch);
+    },
+    flush: (cameraQuat) => {
+      rebuildAllInstances(cameraQuat);
     },
     getResidents: () => currentResidents,
     setTimeOfDay: (timeOfDay) => {
+      currentTimeOfDay = timeOfDay;
       lanternMat.emissiveIntensity =
         timeOfDay === 'night' ? 1.55 : timeOfDay === 'dusk' ? 0.65 : 0.08;
+      haloMat.opacity =
+        timeOfDay === 'night' ? 0.34 : timeOfDay === 'dusk' ? 0.16 : 0;
+      rebuildAllInstances();
     },
+    getLanternHaloCount: () =>
+      lanternHaloMesh.visible ? lanternHaloMesh.count : 0,
     getStats: () => {
       const roleCounts = {} as Record<ResidentRole, number>;
       for (const role of RESIDENT_ROLES) {
@@ -1400,18 +1484,14 @@ export function createPeopleBatchRenderer(
       sharedSolidMat.dispose();
       sharedDoubleMat.dispose();
       lanternMat.dispose();
+      lanternHaloMesh.removeFromParent();
+      lanternHaloMesh.dispose();
+      haloGeo.dispose();
+      haloMat.dispose();
+      haloTex?.dispose();
       currentResidents = [];
     },
   };
-}
-
-/** Exact arch bridge deck elevation matching src/models/archBridge.ts. */
-export function getArchBridgeDeckY(localX: number, spanCells: 1 | 2): number {
-  const halfLen = spanCells === 1 ? 6.0 : 10.2;
-  const deckRise = spanCells === 1 ? 2.18 : 2.86;
-  const t = Math.min(1, Math.abs(localX) / halfLen);
-  const rise = deckRise * Math.pow(Math.cos(t * Math.PI * 0.5), 1.45);
-  return STAGE_LAYOUT.bankTopY + rise;
 }
 
 /**
