@@ -10,6 +10,11 @@ import { requestChronicle, requestPoemToScene } from './ai/poemClient';
 import { createAmbientAudio } from './audio/ambientAudio';
 import { createBuildAudio } from './audio/buildAudio';
 import { createSceneryAudio } from './audio/sceneryAudio';
+import {
+  createFestivalSystem,
+  FestivalController,
+  FestivalRuntimeStats,
+} from './life/festivals';
 import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
 import { createRainSystem } from './life/rain';
@@ -18,6 +23,10 @@ import {
   ResidentSimulationStats,
   ResidentSystemController,
 } from './life/residents';
+import {
+  createSeasonalParticles,
+  SeasonalParticlesStats,
+} from './life/seasonalParticles';
 import { createWatercraftSystem } from './life/watercraft';
 import {
   buildShowcaseStaticPeople,
@@ -40,6 +49,12 @@ import { createCameraRig } from './scene/cameraRig';
 import { createDiorama } from './scene/diorama';
 import { createGrounding } from './scene/grounding';
 import { createLighting } from './scene/lighting';
+import {
+  FestivalId,
+  hasFestivalDebugParam,
+  parseFestivalParam,
+  resolveActiveFestival,
+} from './style/festival';
 import {
   hasSeasonDebugParam,
   parseSeason,
@@ -156,6 +171,10 @@ declare global {
       getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
       getSeason: () => Season;
       setSeason: (next: Season) => void;
+      getFestival: () => FestivalId;
+      setFestival: (next: FestivalId) => void;
+      getSeasonalParticlesStats: () => SeasonalParticlesStats;
+      getFestivalStats: () => FestivalRuntimeStats | null;
       getPeopleStats: () => PeopleBatchStats | null;
       getSceneryStats: () => {
         hits: readonly SceneHit[];
@@ -339,6 +358,9 @@ function bootstrap(): void {
   const rawSeasonParam = params.get('season');
   const hasSeasonParam = hasSeasonDebugParam(rawSeasonParam);
   let season: Season = parseSeason(rawSeasonParam);
+  const rawFestivalParam = params.get('festival');
+  const hasFestivalParam = hasFestivalDebugParam(rawFestivalParam);
+  let festival: FestivalId = resolveActiveFestival(rawFestivalParam);
   let timeOfDay: TimeOfDay = parseTimeOfDay(params.get('time'));
   let weather: WeatherType = parseWeather(params.get('weather'));
   let viewMode: ViewMode = camName === 'overview' ? 'overview' : 'bridge';
@@ -357,6 +379,7 @@ function bootstrap(): void {
     townParam,
     peopleParam,
     rawSeasonParam,
+    rawFestivalParam,
   );
   let scenerySave: ScenerySaveData = scenerySession.data;
   let activeSceneIds: ReadonlySet<SceneId> = new Set<SceneId>();
@@ -414,10 +437,12 @@ function bootstrap(): void {
   atmosphere.setOrthographic(cameraRig.isOrthographic);
   const watercraft = createWatercraftSystem(scene, timeOfDay);
   const rain = createRainSystem(scene, weather, timeOfDay);
+  const seasonalParticles = createSeasonalParticles(scene, season, timeOfDay);
   const lanterns = createRiverLanternSystem(scene, timeOfDay);
 
   let focusGrowth: ReturnType<typeof createFocusGrowthController> | null = null;
   let residentSystem: ResidentSystemController | null = null;
+  let festivalSystem: FestivalController | null = null;
 
   let grounding: ReturnType<typeof createGrounding> | null = null;
   let inDragStroke = false;
@@ -433,6 +458,7 @@ function bootstrap(): void {
         residentSystem?.setWorld(worldHistory.present, resolved);
       }
       watercraft.setRoutes(resolved.waterRoutes);
+      festivalSystem?.setRoutes(resolved.waterRoutes);
       if (focusGrowth) {
         focusGrowth.rebind({
           houses: townBuilder.getHousesController(),
@@ -445,6 +471,8 @@ function bootstrap(): void {
           onVisualsApplied: () => townBuilder.syncVisibilityAndEffects(),
           onFocusStateApplied: (active, p) => {
             residentSystem?.setFocusState(active, p);
+            seasonalParticles.setFocusState(active, p);
+            festivalSystem?.setFocusState(active, p);
           },
         });
       }
@@ -678,7 +706,7 @@ function bootstrap(): void {
     worldHistory = nextHistory;
     townBuilder.rebuild(worldHistory.present, highlightCell);
     refreshSceneryState();
-    if (persist && !hasSeasonParam && townParam === null && peopleParam === null) {
+    if (persist && !hasSeasonParam && !hasFestivalParam && townParam === null && peopleParam === null) {
       saveWorld(worldHistory.present);
     }
   };
@@ -704,6 +732,8 @@ function bootstrap(): void {
     onVisualsApplied: () => townBuilder.syncVisibilityAndEffects(),
     onFocusStateApplied: (active, p) => {
       residentSystem?.setFocusState(active, p);
+      seasonalParticles.setFocusState(active, p);
+      festivalSystem?.setFocusState(active, p);
     },
   });
 
@@ -730,6 +760,7 @@ function bootstrap(): void {
     controlBarRef?.syncState({
       timeOfDay,
       weather,
+      season,
       viewMode,
       buildMode,
       lanternCount: lanterns.getCount(),
@@ -737,6 +768,20 @@ function bootstrap(): void {
       sceneryTotalCount: SCENERY_CATALOG.length,
     });
   };
+
+  festivalSystem = createFestivalSystem({
+    scene,
+    lanterns,
+    onLanternWarmBoostChange: (boost) => {
+      townBuilder.setFestivalWarmth(boost);
+    },
+    onLanternCountChanged: () => {
+      syncControlBar();
+    },
+    initialFestival: festival,
+    initialTime: timeOfDay,
+  });
+  festivalSystem.setRoutes(townBuilder.getResolvedTown().waterRoutes);
 
   const syncBuildToolbar = (): void => {
     buildToolbar.syncState({
@@ -760,7 +805,9 @@ function bootstrap(): void {
     residentSystem?.setEnvironment(timeOfDay, weather);
     residentBubble.setTheme(timeOfDay);
     rain.setState(weather, timeOfDay);
+    seasonalParticles.setState(season, timeOfDay);
     lanterns.setTimeOfDay(timeOfDay);
+    festivalSystem?.setTimeOfDay(timeOfDay);
     ambientAudio.setWeather(weather);
     focusBar.setTheme(timeOfDay);
     poemInscription.setTheme(timeOfDay);
@@ -849,6 +896,8 @@ function bootstrap(): void {
         inscription: poemInscription.getContent(),
         timeOfDay,
         weather,
+        season,
+        festival,
       };
     },
     getSceneOptions: () =>
@@ -958,7 +1007,7 @@ function bootstrap(): void {
     if (base && finalWorld && finalWorld !== base) {
       worldHistory = pushHistory(worldHistory, finalWorld);
       refreshSceneryState();
-      if (!hasSeasonParam && townParam === null && peopleParam === null) {
+      if (!hasSeasonParam && !hasFestivalParam && townParam === null && peopleParam === null) {
         saveWorld(worldHistory.present);
       }
       grounding?.requestBake();
@@ -1211,6 +1260,14 @@ function bootstrap(): void {
       season = parseSeason(next);
       applyEnvironment();
     },
+    getFestival: () => festival,
+    setFestival: (next: FestivalId) => {
+      festival = parseFestivalParam(next) ?? 'none';
+      festivalSystem?.setFestival(festival);
+      syncControlBar();
+    },
+    getSeasonalParticlesStats: () => seasonalParticles.getStats(),
+    getFestivalStats: () => (festivalSystem ? festivalSystem.getStats() : null),
     getPeopleStats: () =>
       residentSystem
         ? residentSystem.getStats().batchStats
@@ -1425,6 +1482,7 @@ function bootstrap(): void {
     {
       timeOfDay,
       weather,
+      season,
       viewMode,
       buildMode,
       lanternCount: lanterns.getCount(),
@@ -1446,6 +1504,13 @@ function bootstrap(): void {
         }
         weather = nextWeather;
         atmosphere.setMistDensity(null);
+        applyEnvironment();
+      },
+      onSeasonChange: (nextSeason) => {
+        if (nextSeason === season) {
+          return;
+        }
+        season = nextSeason;
         applyEnvironment();
       },
       onReleaseLantern: () => {
@@ -1633,7 +1698,9 @@ function bootstrap(): void {
       syncBoatmenToWatercraft();
     }
     rain.update(dt);
+    seasonalParticles.update(dt, elapsed);
     lanterns.update(dt, elapsed);
+    festivalSystem?.update(dt, elapsed, cameraRig.camera);
 
     grounding?.update(elapsed, !townBuilder.isAnimating());
     cameraRig.update(dt);
@@ -1679,6 +1746,8 @@ function bootstrap(): void {
     peopleController?.dispose();
     atmosphere.dispose();
     rain.dispose();
+    seasonalParticles.dispose();
+    festivalSystem?.dispose();
     lanterns.dispose();
     cameraRig.dispose();
     diorama.dispose();

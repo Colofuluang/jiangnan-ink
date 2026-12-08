@@ -1,10 +1,11 @@
-import { TimeOfDay, WeatherType } from '../style/palette';
+import { Season, TimeOfDay, WeatherType } from '../style/palette';
 
 export type ViewMode = 'bridge' | 'overview';
 
 export interface ControlBarState {
   timeOfDay: TimeOfDay;
   weather: WeatherType;
+  season: Season;
   viewMode: ViewMode;
   buildMode: boolean;
   lanternCount: number;
@@ -15,6 +16,7 @@ export interface ControlBarState {
 export interface ControlBarCallbacks {
   onTimeChange: (timeOfDay: TimeOfDay) => void;
   onWeatherChange: (weather: WeatherType) => void;
+  onSeasonChange: (season: Season) => void;
   onReleaseLantern: () => void;
   onViewChange: (viewMode: ViewMode) => void;
   onToggleBuildMode: () => void;
@@ -57,6 +59,7 @@ export function createControlBar(
 
   const timeButtons = new Map<TimeOfDay, HTMLButtonElement>();
   const weatherButtons = new Map<WeatherType, HTMLButtonElement>();
+  const seasonButtons = new Map<Season, HTMLButtonElement>();
   const viewButtons = new Map<ViewMode, HTMLButtonElement>();
   const cleanups: Array<() => void> = [];
 
@@ -113,6 +116,29 @@ export function createControlBar(
     weatherGroup.appendChild(btn);
   }
   nav.appendChild(weatherGroup);
+  nav.appendChild(createDivider());
+
+  // 2b. 春 | 夏 | 秋 | 冬
+  const seasonGroup = createGroup();
+  seasonGroup.classList.add('ink-season-group');
+  seasonGroup.setAttribute('aria-label', '四季切换');
+  const seasonItems: Array<[Season, string]> = [
+    ['spring', '春'],
+    ['summer', '夏'],
+    ['autumn', '秋'],
+    ['winter', '冬'],
+  ];
+  for (const [value, label] of seasonItems) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ink-btn ink-btn-season';
+    btn.dataset.season = value;
+    btn.textContent = label;
+    bindClick(btn, () => callbacks.onSeasonChange(value));
+    seasonButtons.set(value, btn);
+    seasonGroup.appendChild(btn);
+  }
+  nav.appendChild(seasonGroup);
   nav.appendChild(createDivider());
 
   // 3. 放河灯
@@ -260,6 +286,11 @@ export function createControlBar(
     }
     for (const [val, btn] of weatherButtons.entries()) {
       const active = val === state.weather;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    for (const [val, btn] of seasonButtons.entries()) {
+      const active = val === state.season;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     }

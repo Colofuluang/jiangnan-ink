@@ -76,6 +76,7 @@ export interface TownBuilderController {
   syncVisibilityAndEffects: () => void;
   applyTimeOfDay: (timeOfDay: TimeOfDay) => void;
   applySeason: (season: Season) => void;
+  setFestivalWarmth: (boost: number) => void;
   setPeachBlossom: (amount: number, immediate?: boolean) => void;
   update: (dt: number, elapsed: number) => void;
   dispose: () => void;
@@ -1355,6 +1356,10 @@ export function createTownBuilder(
     syncVisibilityAndEffects,
     applyTimeOfDay,
     applySeason,
+    setFestivalWarmth: (boost: number) => {
+      halos.setWarmBoost(boost);
+      halos.update();
+    },
     setPeachBlossom,
     update,
     dispose,

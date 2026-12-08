@@ -6,6 +6,10 @@ export function createLightHalos() {
   const texture = createSoftGlowTexture();
   const materials = new Map<THREE.MeshStandardMaterial, THREE.SpriteMaterial>();
   const sprites: THREE.Sprite[] = [];
+  let warmBoost = 0;
+  const baseHaloColor = new THREE.Color('#ffc27a');
+  const festiveHaloColor = new THREE.Color('#ff9d52');
+  const activeHaloColor = new THREE.Color('#ffc27a');
   const attach = (root: THREE.Object3D, sources: THREE.MeshStandardMaterial[]): void => {
     const emitters: THREE.Mesh[] = [];
     root.traverse(obj => {
@@ -39,8 +43,20 @@ export function createLightHalos() {
         if (removed.has(sprites[i]!)) { sprites[i]!.removeFromParent(); sprites.splice(i, 1); }
       }
     },
+    setWarmBoost: (boost: number): void => {
+      warmBoost = Math.max(0, Math.min(1, boost));
+      activeHaloColor.copy(baseHaloColor).lerp(festiveHaloColor, warmBoost);
+      for (const material of materials.values()) {
+        material.color.copy(activeHaloColor);
+      }
+    },
     update: (): void => {
-      for (const [source, material] of materials) material.opacity = source.emissiveIntensity < 0.1 ? 0 : Math.min(0.30, source.emissiveIntensity * 0.18);
+      const opacityMul = 0.18 + warmBoost * 0.08;
+      const opacityCap = 0.30 + warmBoost * 0.14;
+      for (const [source, material] of materials) {
+        material.color.copy(activeHaloColor);
+        material.opacity = source.emissiveIntensity < 0.1 ? 0 : Math.min(opacityCap, source.emissiveIntensity * opacityMul);
+      }
       for (const sprite of sprites) sprite.visible = (sprite.material as THREE.SpriteMaterial).opacity > 0.01;
     },
     count: (): number => sprites.filter(s => {

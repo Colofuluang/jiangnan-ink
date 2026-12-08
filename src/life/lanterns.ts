@@ -11,6 +11,7 @@ export interface RiverLanternsController {
   clearLanterns: () => void;
   getCount: () => number;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  setFestivalBoost: (active: boolean) => void;
   update: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -188,23 +189,42 @@ export function createRiverLanternSystem(
     lanterns.length = 0;
   };
 
-  const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    if (timeOfDay === 'day') {
-      outerPetalMat.emissiveIntensity = 0.22;
-      innerPetalMat.emissiveIntensity = 0.38;
-      glowMat.opacity = 0.14;
+  let currentTime: TimeOfDay = initialTime;
+  let festivalBoost = false;
+
+  const applyGlowState = (): void => {
+    const boost = festivalBoost ? 1 : 0;
+    outerPetalMat.color.set(festivalBoost ? '#f4b5a6' : '#f2d3cf');
+    innerPetalMat.color.set(festivalBoost ? '#ffe0a8' : '#faebd4');
+    glowMat.color.set(festivalBoost ? '#ffa654' : '#f8be6a');
+    candleHaloMat.color.set(festivalBoost ? '#ffaa58' : '#ffc27a');
+
+    if (currentTime === 'day') {
+      outerPetalMat.emissiveIntensity = 0.22 + boost * 0.16;
+      innerPetalMat.emissiveIntensity = 0.38 + boost * 0.2;
+      glowMat.opacity = 0.14 + boost * 0.08;
       candleHaloMat.opacity = 0;
-    } else if (timeOfDay === 'dusk') {
-      outerPetalMat.emissiveIntensity = 0.58;
-      innerPetalMat.emissiveIntensity = 0.82;
-      glowMat.opacity = 0.36;
-      candleHaloMat.opacity = 0.22;
+    } else if (currentTime === 'dusk') {
+      outerPetalMat.emissiveIntensity = 0.58 + boost * 0.22;
+      innerPetalMat.emissiveIntensity = 0.82 + boost * 0.24;
+      glowMat.opacity = 0.36 + boost * 0.12;
+      candleHaloMat.opacity = 0.22 + boost * 0.1;
     } else {
-      outerPetalMat.emissiveIntensity = 0.92;
-      innerPetalMat.emissiveIntensity = 1.25;
-      glowMat.opacity = 0.58;
-      candleHaloMat.opacity = 0.36;
+      outerPetalMat.emissiveIntensity = 0.92 + boost * 0.32;
+      innerPetalMat.emissiveIntensity = 1.25 + boost * 0.34;
+      glowMat.opacity = 0.58 + boost * 0.16;
+      candleHaloMat.opacity = 0.36 + boost * 0.14;
     }
+  };
+
+  const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
+    currentTime = timeOfDay;
+    applyGlowState();
+  };
+
+  const setFestivalBoost = (active: boolean): void => {
+    festivalBoost = active;
+    applyGlowState();
   };
 
   const update = (dt: number, elapsed: number): void => {
@@ -249,6 +269,7 @@ export function createRiverLanternSystem(
     clearLanterns,
     getCount: () => lanterns.length,
     setTimeOfDay,
+    setFestivalBoost,
     update,
     dispose,
   };

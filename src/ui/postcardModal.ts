@@ -1,5 +1,6 @@
 import type { PostcardSceneOption } from '../scenery';
-import type { TimeOfDay, WeatherType } from '../style/palette';
+import { type FestivalId, formatPostcardMoodTag } from '../style/festival';
+import type { Season, TimeOfDay, WeatherType } from '../style/palette';
 import type { InscriptionData } from './poemInscription';
 
 export interface PostcardSnapshotData {
@@ -7,6 +8,8 @@ export interface PostcardSnapshotData {
   inscription: InscriptionData;
   timeOfDay: TimeOfDay;
   weather: WeatherType;
+  season?: Season;
+  festival?: FestivalId;
 }
 
 export interface PostcardModalCallbacks {
@@ -49,11 +52,13 @@ function formatFileTimestamp(date: Date): string {
   return `${year}${month}${day}-${hour}${minute}${second}`;
 }
 
-function formatMoodTag(timeOfDay: TimeOfDay, weather: WeatherType): string {
-  const timeLabel =
-    timeOfDay === 'day' ? '白日' : timeOfDay === 'dusk' ? '暮色' : '夜色';
-  const weatherLabel = weather === 'rain' ? '烟雨' : '晴和';
-  return `${timeLabel}${weatherLabel}`;
+function formatMoodTag(
+  timeOfDay: TimeOfDay,
+  weather: WeatherType,
+  season: Season = 'spring',
+  festival: FestivalId = 'none',
+): string {
+  return formatPostcardMoodTag(timeOfDay, weather, season, festival);
 }
 
 /**
@@ -364,7 +369,12 @@ export function renderPostcardCanvas(
   ctx.font = `400 17px ${SERIF_FONT_STACK}`;
   ctx.textAlign = 'right';
   ctx.fillText(
-    formatMoodTag(snapshot.timeOfDay, snapshot.weather),
+    formatMoodTag(
+      snapshot.timeOfDay,
+      snapshot.weather,
+      snapshot.season ?? 'spring',
+      snapshot.festival ?? 'none',
+    ),
     panelRight - 12,
     brandY + 1,
   );

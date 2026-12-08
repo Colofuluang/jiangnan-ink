@@ -34,20 +34,22 @@ export interface PostcardSceneOption {
 }
 
 /**
- * Only normal sessions (no ?scenery=reset|all, no ?town=... debug override, no ?people=..., no ?season=...)
- * are allowed to persist to localStorage key `jiangnan-ink:scenery`.
+ * Only normal sessions (no ?scenery=reset|all, no ?town=... debug override, no ?people=...,
+ * no ?season=..., no ?festival=...) are allowed to persist to localStorage key `jiangnan-ink:scenery`.
  */
 export function isSceneryPersistAllowed(
   sessionPersistAllowed: boolean,
   townParam: string | null,
   peopleParam: string | null = null,
   seasonParam: string | null = null,
+  festivalParam: string | null = null,
 ): boolean {
   return (
     sessionPersistAllowed &&
     townParam === null &&
     peopleParam === null &&
-    (seasonParam === null || seasonParam.trim().length === 0)
+    (seasonParam === null || seasonParam.trim().length === 0) &&
+    (festivalParam === null || festivalParam.trim().length === 0)
   );
 }
 
