@@ -1,11 +1,20 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CAMERA_PRESETS, CameraPresetName } from './cameras';
+import {
+  computeOrthoFraming,
+  ContentBounds3D,
+  OrthoFramingResult,
+} from './cameraFraming';
 import { CELL_SIZE } from '../world/grid';
 import { WORLD_FOOTPRINT } from './layout';
 
 /** Both projections share the same target and input surface; only the active one renders. */
-export function createCameraRig(element: HTMLElement, initial: CameraPresetName) {
+export function createCameraRig(
+  element: HTMLElement,
+  initial: CameraPresetName,
+  initialBounds?: ContentBounds3D,
+) {
   const bounds = WORLD_FOOTPRINT;
   const span = Math.max(bounds.width, bounds.depth);
   const perspective = new THREE.PerspectiveCamera(40, 1, 0.2, span * 6);
@@ -18,40 +27,62 @@ export function createCameraRig(element: HTMLElement, initial: CameraPresetName)
   controls.zoomSpeed = 0.8;
   controls.panSpeed = 0.55;
   controls.screenSpacePanning = false;
+  controls.minZoom = 0.55;
+  controls.maxZoom = 6;
+
   let transition: {
-    startPos: THREE.Vector3; endPos: THREE.Vector3;
-    startTarget: THREE.Vector3; endTarget: THREE.Vector3;
-    startFov: number; endFov: number; elapsed: number; duration: number;
+    startPos: THREE.Vector3;
+    endPos: THREE.Vector3;
+    startTarget: THREE.Vector3;
+    endTarget: THREE.Vector3;
+    startFov: number;
+    endFov: number;
+    startLogZoom: number;
+    endLogZoom: number;
+    elapsed: number;
+    duration: number;
   } | null = null;
+
   let logZoom = 0;
   let shownZoom = 1;
+  let currentAspect = 1;
+  let activeOrthoMode: 'overview' | 'build' = initial === 'build' ? 'build' : 'overview';
+  let userAdjustedOrtho = false;
+  let framingBounds: ContentBounds3D = initialBounds ?? {
+    minX: bounds.minX,
+    maxX: bounds.maxX,
+    minY: 0,
+    maxY: 2.0,
+    minZ: bounds.minZ,
+    maxZ: bounds.maxZ,
+    isEmpty: true,
+    structureCount: 0,
+    landCellCount: 0,
+  };
+  let lastFraming: OrthoFramingResult | null = null;
 
-  const resize = (width: number, height: number): void => {
-    const aspect = width / height;
-    perspective.aspect = aspect;
-    perspective.updateProjectionMatrix();
-    // Fit the grid diagonal plus headroom, independently of camera distance.
-    const halfHeight = Math.hypot(bounds.width, bounds.depth) * 0.62 / Math.min(1, aspect);
-    orthographic.left = -halfHeight * aspect;
-    orthographic.right = halfHeight * aspect;
-    orthographic.top = halfHeight;
-    orthographic.bottom = -halfHeight;
+  const solveOrthoFraming = (mode: 'overview' | 'build'): OrthoFramingResult =>
+    computeOrthoFraming(framingBounds, {
+      aspect: currentAspect,
+      worldSpan: span,
+      minZoom: controls.minZoom,
+      maxZoom: controls.maxZoom,
+      paddingCells: 1.0,
+      mode,
+    });
+
+  const applyOrthoImmediate = (framing: OrthoFramingResult): void => {
+    lastFraming = framing;
+    transition = null;
+    camera.position.set(...framing.position);
+    controls.target.set(...framing.target);
+    shownZoom = THREE.MathUtils.clamp(framing.zoom, controls.minZoom, controls.maxZoom);
+    logZoom = Math.log(shownZoom);
+    orthographic.zoom = shownZoom;
     orthographic.updateProjectionMatrix();
+    controls.update();
+    clamp();
   };
-  resize(element.clientWidth || window.innerWidth, element.clientHeight || window.innerHeight);
-
-  const cancel = (): void => { transition = null; };
-  controls.addEventListener('start', cancel);
-  element.addEventListener('pointerdown', cancel);
-  const onWheel = (event: WheelEvent): void => {
-    cancel();
-    if (camera !== orthographic) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1);
-    logZoom = THREE.MathUtils.clamp(logZoom - pixels * 0.0015, Math.log(controls.minZoom), Math.log(controls.maxZoom));
-  };
-  element.addEventListener('wheel', onWheel, { capture: true, passive: false });
 
   const clamp = (): void => {
     const previous = controls.target.clone();
@@ -66,21 +97,85 @@ export function createCameraRig(element: HTMLElement, initial: CameraPresetName)
     camera.updateMatrixWorld();
   };
 
-  const setPreset = (name: CameraPresetName, duration = 1): void => {
+  const resize = (width: number, height: number): void => {
+    const safeW = Math.max(1, width);
+    const safeH = Math.max(1, height);
+    const aspect = safeW / safeH;
+    currentAspect = aspect;
+    perspective.aspect = aspect;
+    perspective.updateProjectionMatrix();
+    // Fit the grid diagonal plus headroom, independently of camera distance.
+    const halfHeight = (Math.hypot(bounds.width, bounds.depth) * 0.62) / Math.min(1, aspect);
+    orthographic.left = -halfHeight * aspect;
+    orthographic.right = halfHeight * aspect;
+    orthographic.top = halfHeight;
+    orthographic.bottom = -halfHeight;
+    orthographic.updateProjectionMatrix();
+    if (camera === orthographic && !userAdjustedOrtho) {
+      applyOrthoImmediate(solveOrthoFraming(activeOrthoMode));
+    }
+  };
+  resize(element.clientWidth || window.innerWidth, element.clientHeight || window.innerHeight);
+
+  const cancel = (): void => {
+    if (transition) {
+      transition = null;
+    }
+    if (camera === orthographic) {
+      userAdjustedOrtho = true;
+      logZoom = Math.log(THREE.MathUtils.clamp(shownZoom, controls.minZoom, controls.maxZoom));
+    }
+  };
+  controls.addEventListener('start', cancel);
+  element.addEventListener('pointerdown', cancel);
+  const onWheel = (event: WheelEvent): void => {
+    cancel();
+    if (camera !== orthographic) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1);
+    logZoom = THREE.MathUtils.clamp(logZoom - pixels * 0.0015, Math.log(controls.minZoom), Math.log(controls.maxZoom));
+  };
+  element.addEventListener('wheel', onWheel, { capture: true, passive: false });
+
+  const setPreset = (
+    name: CameraPresetName,
+    duration = 1,
+    nextBounds?: ContentBounds3D,
+  ): void => {
+    if (nextBounds) {
+      framingBounds = nextBounds;
+    }
     const isOrtho = name === 'overview' || name === 'build';
+    if (isOrtho) {
+      activeOrthoMode = name;
+      userAdjustedOrtho = false;
+    }
     const nextCamera = isOrtho ? orthographic : perspective;
     const preset = CAMERA_PRESETS[name];
-    const endTarget = isOrtho
-      ? new THREE.Vector3(bounds.centerX, CELL_SIZE * 0.6, bounds.centerZ)
+    const orthoFraming = isOrtho ? solveOrthoFraming(activeOrthoMode) : null;
+    if (orthoFraming) {
+      lastFraming = orthoFraming;
+    }
+    const endTarget = orthoFraming
+      ? new THREE.Vector3(...orthoFraming.target)
       : new THREE.Vector3(...preset.target);
-    const pitch = THREE.MathUtils.degToRad(35);
-    const distance = span * 1.35;
-    const endPos = isOrtho
-      ? endTarget.clone().add(new THREE.Vector3(Math.cos(pitch) / Math.SQRT2, Math.sin(pitch), Math.cos(pitch) / Math.SQRT2).multiplyScalar(distance))
+    const endPos = orthoFraming
+      ? new THREE.Vector3(...orthoFraming.position)
       : new THREE.Vector3(...preset.position);
+    const targetZoom = orthoFraming
+      ? THREE.MathUtils.clamp(orthoFraming.zoom, controls.minZoom, controls.maxZoom)
+      : 1;
+    const endLogZoom = Math.log(targetZoom);
+
+    const wasOrtho = camera === orthographic;
     const startPos = camera.position.clone();
     const startTarget = controls.target.clone();
     const startFov = perspective.fov;
+    const startLogZoom = wasOrtho
+      ? Math.log(THREE.MathUtils.clamp(shownZoom, controls.minZoom, controls.maxZoom))
+      : endLogZoom;
+
     // Drain previous input inertia before changing the controls object.
     controls.enableDamping = false;
     controls.update();
@@ -93,16 +188,82 @@ export function createCameraRig(element: HTMLElement, initial: CameraPresetName)
     controls.maxDistance = isOrtho ? span * 2 : span * 0.76;
     controls.minZoom = 0.55;
     controls.maxZoom = 6;
-    orthographic.zoom = shownZoom = 1;
-    logZoom = 0;
-    orthographic.updateProjectionMatrix();
-    camera.position.copy(duration > 0 ? startPos : endPos);
-    controls.target.copy(duration > 0 ? startTarget : endTarget);
-    perspective.fov = duration > 0 ? startFov : preset.fov;
-    perspective.updateProjectionMatrix();
-    transition = duration > 0 ? { startPos, endPos, startTarget, endTarget, startFov, endFov: preset.fov, elapsed: 0, duration } : null;
+
+    if (duration > 0) {
+      logZoom = startLogZoom;
+      shownZoom = Math.exp(startLogZoom);
+      orthographic.zoom = shownZoom;
+      orthographic.updateProjectionMatrix();
+      camera.position.copy(startPos);
+      controls.target.copy(startTarget);
+      perspective.fov = startFov;
+      perspective.updateProjectionMatrix();
+      transition = {
+        startPos,
+        endPos,
+        startTarget,
+        endTarget,
+        startFov,
+        endFov: preset.fov,
+        startLogZoom,
+        endLogZoom,
+        elapsed: 0,
+        duration,
+      };
+    } else {
+      logZoom = endLogZoom;
+      shownZoom = targetZoom;
+      orthographic.zoom = shownZoom;
+      orthographic.updateProjectionMatrix();
+      camera.position.copy(endPos);
+      controls.target.copy(endTarget);
+      perspective.fov = preset.fov;
+      perspective.updateProjectionMatrix();
+      transition = null;
+    }
     controls.update();
     clamp();
+  };
+
+  /**
+   * Updates stored built-content bounds and, when requested while in orthographic mode,
+   * smoothly eases camera target/position/logZoom to frame the new town.
+   * Never disturbs perspective bridge mode or interrupts user drag/wheel once started.
+   */
+  const reframeOrtho = (
+    nextBounds: ContentBounds3D,
+    duration = 0.75,
+  ): void => {
+    framingBounds = nextBounds;
+    if (camera !== orthographic) {
+      return;
+    }
+    userAdjustedOrtho = false;
+    const framing = solveOrthoFraming(activeOrthoMode);
+    lastFraming = framing;
+    const endTarget = new THREE.Vector3(...framing.target);
+    const endPos = new THREE.Vector3(...framing.position);
+    const targetZoom = THREE.MathUtils.clamp(framing.zoom, controls.minZoom, controls.maxZoom);
+    const endLogZoom = Math.log(targetZoom);
+    if (duration <= 0) {
+      applyOrthoImmediate(framing);
+      return;
+    }
+    const startPos = camera.position.clone();
+    const startTarget = controls.target.clone();
+    const startLogZoom = Math.log(THREE.MathUtils.clamp(shownZoom, controls.minZoom, controls.maxZoom));
+    transition = {
+      startPos,
+      endPos,
+      startTarget,
+      endTarget,
+      startFov: perspective.fov,
+      endFov: perspective.fov,
+      startLogZoom,
+      endLogZoom,
+      elapsed: 0,
+      duration,
+    };
   };
 
   const update = (dt: number): void => {
@@ -114,12 +275,21 @@ export function createCameraRig(element: HTMLElement, initial: CameraPresetName)
       controls.target.lerpVectors(transition.startTarget, transition.endTarget, ease);
       perspective.fov = THREE.MathUtils.lerp(transition.startFov, transition.endFov, ease);
       perspective.updateProjectionMatrix();
+      if (camera === orthographic) {
+        logZoom = THREE.MathUtils.lerp(transition.startLogZoom, transition.endLogZoom, ease);
+        shownZoom = Math.exp(logZoom);
+        orthographic.zoom = shownZoom;
+        orthographic.updateProjectionMatrix();
+      }
       if (t === 1) transition = null;
     }
     controls.update();
-    if (camera === orthographic) {
+    if (camera === orthographic && !transition) {
       // Touch pinch may update zoom through OrbitControls; ease that input as well.
-      if (orthographic.zoom !== shownZoom) logZoom = Math.log(THREE.MathUtils.clamp(orthographic.zoom, controls.minZoom, controls.maxZoom));
+      if (orthographic.zoom !== shownZoom) {
+        userAdjustedOrtho = true;
+        logZoom = Math.log(THREE.MathUtils.clamp(orthographic.zoom, controls.minZoom, controls.maxZoom));
+      }
       shownZoom = Math.exp(THREE.MathUtils.lerp(Math.log(shownZoom), logZoom, 1 - Math.exp(-dt * 12)));
       orthographic.zoom = shownZoom;
       orthographic.updateProjectionMatrix();
@@ -136,11 +306,26 @@ export function createCameraRig(element: HTMLElement, initial: CameraPresetName)
     controls.update();
     clamp();
   };
+
   setPreset(initial, 0);
   return {
     get camera() { return camera; },
     get isOrthographic() { return camera === orthographic; },
-    controls, resize, update, setPreset, setView, clamp,
+    getOrthoFramingState: () => ({
+      zoom: shownZoom,
+      minZoom: controls.minZoom,
+      maxZoom: controls.maxZoom,
+      target: [controls.target.x, controls.target.y, controls.target.z] as const,
+      isTransitioning: transition !== null,
+      framing: lastFraming,
+    }),
+    controls,
+    resize,
+    update,
+    setPreset,
+    reframeOrtho,
+    setView,
+    clamp,
     dispose: () => {
       controls.removeEventListener('start', cancel);
       element.removeEventListener('pointerdown', cancel);

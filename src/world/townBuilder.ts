@@ -838,8 +838,10 @@ export function createTownBuilder(
 
     // 5b. Step 15 bridges, paifang, dock & garden features
     for (const item of resolved.bridgeGarden) {
-      const anchor = pickCanonicalAnchorCell([item]);
-      const object = reuse(`bg:${item.col},${item.row}`, item, () => {
+      const coveredCells = item.cells ?? [item];
+      const anchor = pickCanonicalAnchorCell(coveredCells);
+      const reuseKey = `bg:${item.col},${item.row}:${item.spanCells ?? 1}`;
+      const object = reuse(reuseKey, item, () => {
         const group = buildBridgeGardenItem(
           item,
           bridgeMats,
@@ -853,7 +855,7 @@ export function createTownBuilder(
         }
         return group;
       });
-      registerPopForCells([item], object);
+      registerPopForCells(coveredCells, object);
       if (item.kind === 'zigzagBridge' || item.kind === 'flatBridge') {
         bridgeCount++;
         growthBridgeDocks.push(object);

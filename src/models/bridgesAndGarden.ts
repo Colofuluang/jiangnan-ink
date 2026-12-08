@@ -292,14 +292,18 @@ function addCurvedRoofPatch(
 
 /**
  * 1. 江南九曲平桥 (zigzagBridge)
- * Exact 6m unit span along local X [-3, +3], deck top flush with bankTopY,
- * all stone piers reaching down to riverBedY.
+ * Unit span (spanCells = 1): 6m along local X [-3, +3], unchanged from Step 15/16.
+ * Multi-segment span (spanCells >= 2): continuous spanCells * 6m zigzag bridge with
+ * >= 3 alternating bends (2 -> 3 bends, 3 -> 5 bends, 4 -> 7 bends, 5+ -> 9 bends),
+ * aligned submerged stone piers reaching riverBedY, and flush bank-docking aprons at both ends.
  */
 function buildZigzagBridge(
   root: THREE.Group,
   bridgeMats: ArchBridgeMaterials,
   abutNegX = false,
   abutPosX = false,
+  spanCells = 1,
+  explicitBendCount?: number,
 ): void {
   const { bankTopY, riverBedY } = STAGE_LAYOUT;
   const deckThick = 0.22;
@@ -308,9 +312,10 @@ function buildZigzagBridge(
   const pierHeight = deckBottomY - riverBedY;
   const pierCenterY = riverBedY + pierHeight * 0.5;
   const deckWidth = 1.66;
-  const halfSpan = CELL_SIZE * 0.5;
+  const effectiveSpan = Math.max(1, spanCells);
+  const halfSpan = CELL_SIZE * effectiveSpan * 0.5;
 
-  // Flush end landing slabs at x = ±3.0 so Step 16 bank docking aligns cleanly
+  // Flush end landing slabs at x = ±halfSpan so bank docking aligns cleanly
   const landingLen = 0.96;
   for (const sign of [-1, 1] as const) {
     const abutsBank = sign < 0 ? abutNegX : abutPosX;
@@ -365,20 +370,35 @@ function buildZigzagBridge(
     }
   }
 
-  // Two square stone turning platforms at (-0.98, +0.96) and (+0.98, -0.96)
-  const bends: ReadonlyArray<readonly [number, number]> = [
-    [-0.98, 0.96],
-    [0.98, -0.96],
-  ];
+  const xStart = -(halfSpan - landingLen + 0.08);
+  const xEnd = halfSpan - landingLen + 0.08;
+  const bends: Array<readonly [number, number]> = [];
+  if (effectiveSpan === 1) {
+    bends.push([-0.98, 0.96], [0.98, -0.96]);
+  } else {
+    const bendCount = Math.max(
+      3,
+      explicitBendCount ?? Math.min(9, effectiveSpan * 2 - 1),
+    );
+    const zigZ = 1.44;
+    for (let i = 0; i < bendCount; i += 1) {
+      const frac = (i + 1) / (bendCount + 1);
+      const bx = xStart + (xEnd - xStart) * frac;
+      const bz = (i % 2 === 0 ? 1 : -1) * zigZ;
+      bends.push([bx, bz]);
+    }
+  }
+
+  const platSize = effectiveSpan > 1 ? 1.72 : 1.68;
   for (const [bx, bz] of bends) {
     addBox(
       root,
-      [1.68, deckThick + 0.01, 1.68],
+      [platSize, deckThick + 0.01, platSize],
       [bx, deckCenterY + 0.005, bz],
       bridgeMats.lightStoneMat,
       'zigzag-bend-platform',
     );
-    // Pier cap + twin stone piers straight down to riverBedY
+    // Pier cap + four stone piers straight down to riverBedY aligned with each bend
     addBox(
       root,
       [1.36, 0.22, 1.36],
@@ -396,14 +416,25 @@ function buildZigzagBridge(
         );
       }
     }
+    // Outer corner stone posts on multi-segment turning platforms
+    if (effectiveSpan > 1) {
+      const outerSign = bz >= 0 ? 1 : -1;
+      for (const ox of [-0.72, 0.72] as const) {
+        addBox(
+          root,
+          [0.15, 0.58, 0.15],
+          [bx + ox, bankTopY + 0.29, bz + outerSign * 0.72],
+          bridgeMats.lightStoneMat,
+        );
+      }
+    }
   }
 
-  // Three angled zigzag bridge deck segments + low folded stone railings
-  const waypoints: ReadonlyArray<readonly [number, number]> = [
-    [-(halfSpan - landingLen + 0.08), 0],
-    [-0.98, 0.96],
-    [0.98, -0.96],
-    [halfSpan - landingLen + 0.08, 0],
+  // Angled zigzag bridge deck segments + low folded stone railings
+  const waypoints: Array<readonly [number, number]> = [
+    [xStart, 0],
+    ...bends,
+    [xEnd, 0],
   ];
   for (let i = 0; i < waypoints.length - 1; i += 1) {
     const [x0, z0] = waypoints[i]!;
@@ -1229,7 +1260,14 @@ export function buildBridgeGardenItem(
 
   switch (spec.kind) {
     case 'zigzagBridge':
-      buildZigzagBridge(root, bridgeMats, Boolean(spec.abutNegX), Boolean(spec.abutPosX));
+      buildZigzagBridge(
+        root,
+        bridgeMats,
+        Boolean(spec.abutNegX),
+        Boolean(spec.abutPosX),
+        spec.spanCells ?? 1,
+        spec.bendCount,
+      );
       break;
     case 'flatBridge':
       buildFlatBridge(root, bridgeMats, Boolean(spec.abutNegX), Boolean(spec.abutPosX));

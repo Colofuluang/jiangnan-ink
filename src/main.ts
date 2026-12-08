@@ -18,6 +18,7 @@ import {
   CameraPresetName,
   parseCameraPreset,
 } from './scene/cameras';
+import { computeBuiltContentBounds } from './scene/cameraFraming';
 import { createCameraRig } from './scene/cameraRig';
 import { createDiorama } from './scene/diorama';
 import { createGrounding } from './scene/grounding';
@@ -99,6 +100,7 @@ declare global {
         recoveredFromError: boolean;
       };
       getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
+      getOrthoFramingState: () => ReturnType<ReturnType<typeof createCameraRig>['getOrthoFramingState']>;
       getBuildState: () => {
         buildMode: boolean;
         brush: BuildBrush;
@@ -272,15 +274,19 @@ function bootstrap(): void {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
-  const cameraRig = createCameraRig(renderer.domElement, initialBuildMode ? 'build' : camName);
+  // Step 7: Data-driven JiangnanWorld + immutable History stack + TownBuilder
+  const initialLoad = resolveInitialWorld(townParam, seedParam);
+  let worldHistory: WorldHistory = createHistory(initialLoad.world);
+
+  const cameraRig = createCameraRig(
+    renderer.domElement,
+    initialBuildMode ? 'build' : camName,
+    computeBuiltContentBounds(worldHistory.present),
+  );
   if (townParam === 'showcase' && rawCamParam === null && !initialBuildMode) {
     cameraRig.setView([65, 58, 76], [-2, 1, -10], 42);
   }
   const { controls } = cameraRig;
-
-  // Step 7: Data-driven JiangnanWorld + immutable History stack + TownBuilder
-  const initialLoad = resolveInitialWorld(townParam, seedParam);
-  let worldHistory: WorldHistory = createHistory(initialLoad.world);
 
   const atmosphere = createAtmosphere(scene, timeOfDay, weather);
   const lighting = createLighting(scene, timeOfDay, weather);
@@ -373,7 +379,11 @@ function bootstrap(): void {
   );
 
   const transitionToPreset = (presetName: CameraPresetName, duration = 1): void => {
-    cameraRig.setPreset(presetName, duration);
+    cameraRig.setPreset(
+      presetName,
+      duration,
+      computeBuiltContentBounds(worldHistory.present),
+    );
     atmosphere.setOrthographic(cameraRig.isOrthographic);
   };
 
@@ -585,6 +595,7 @@ function bootstrap(): void {
   const replaceWholeTown = (nextWorld: JiangnanWorld, notice?: string): void => {
     const nextHist = pushHistory(worldHistory, nextWorld);
     applyHistoryState(nextHist, true);
+    cameraRig.reframeOrtho(computeBuiltContentBounds(nextWorld), 0.75);
     buildAudio.playPlace('stone');
     syncBuildToolbar();
     builderInput.refreshPreview();
@@ -782,6 +793,7 @@ function bootstrap(): void {
         recoveredFromError: initialLoad.recoveredFromError,
       };
     },
+    getOrthoFramingState: () => cameraRig.getOrthoFramingState(),
     getBuildState: () => ({
       buildMode,
       brush: buildSelection.brush,

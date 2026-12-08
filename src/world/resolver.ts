@@ -179,6 +179,12 @@ export interface ResolvedBridgeGardenItem {
   readonly isletFoundation: boolean;
   readonly abutNegX?: boolean;
   readonly abutPosX?: boolean;
+  /** Number of contiguous grid cells merged into a continuous multi-segment zigzag bridge (default 1). */
+  readonly spanCells?: number;
+  /** Number of alternating bends on a multi-segment zigzag bridge (>= 3 when spanCells >= 2). */
+  readonly bendCount?: number;
+  /** Covered grid cells when merged across multiple cells. */
+  readonly cells?: readonly GridCoord[];
 }
 
 export interface ResolvedJiangnanTown {
@@ -2050,65 +2056,207 @@ export function resolveJiangnanTown(
     };
   });
   const dockBerths: ResolvedDockBerth[] = [];
-  const bridgeGarden: ResolvedBridgeGardenItem[] = world.cells
-    .filter((c) => isBridgeGardenType(c.structure.type))
-    .map((cell) => {
-      const kind = cell.structure.type as BridgeGardenType;
-      const p = gridToWorld(world, cell.col, cell.row);
-      const isWaterUnit =
-        kind === 'zigzagBridge' || kind === 'flatBridge' || kind === 'dock';
-      const y = isWaterUnit
-        ? 0
-        : cell.terrain === 'islet'
-          ? STAGE_LAYOUT.pagodaIslet.topY
-          : isWatersideBankCell(world, cell)
-            ? STAGE_LAYOUT.bankTopY
-            : STAGE_LAYOUT.houseTerraceY;
-      const seed =
-        (((cell.col - LEGACY_GRID_OFFSET) * 73856093) ^
-          ((cell.row - LEGACY_GRID_OFFSET) * 19349663) ^
-          0x51a7b3) >>>
-        0;
-      const fallbackFacing = cell.structure.facing ?? 'S';
-      let rotY = facingToRadians(fallbackFacing);
-      let abutNegX: boolean | undefined;
-      let abutPosX: boolean | undefined;
+  const bridgeGarden: ResolvedBridgeGardenItem[] = [];
 
-      if (kind === 'zigzagBridge' || kind === 'flatBridge') {
-        const ctx = resolveFootBridgeContext(world, cell.col, cell.row, fallbackFacing);
-        rotY = ctx.rotY;
-        abutNegX = ctx.abutNegX;
-        abutPosX = ctx.abutPosX;
-      } else if (kind === 'paifang') {
-        rotY = resolvePaifangContext(world, cell.col, cell.row, fallbackFacing).rotY;
-      } else if (kind === 'dock') {
-        const dockCtx = resolveDockContext(world, cell.col, cell.row, fallbackFacing);
-        rotY = dockCtx.rotY;
-        dockBerths.push({
-          dockCol: cell.col,
-          dockRow: cell.row,
-          berthCol: dockCtx.berthCol,
-          berthRow: dockCtx.berthRow,
-          berthX: dockCtx.berthX,
-          berthZ: dockCtx.berthZ,
-          heading: dockCtx.heading,
-        });
-      }
+  // Merge contiguous same-axis (>= 2 cells) zigzagBridge runs deterministically:
+  // pure EW runs first, then pure NS runs on remaining cells so L/T shapes split cleanly with zero overlap.
+  const zigzagCells = world.cells
+    .filter((c) => c.structure.type === 'zigzagBridge')
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+  const zigzagByKey = new Map<string, JiangnanCell>();
+  for (const c of zigzagCells) {
+    zigzagByKey.set(cellKey(c.col, c.row), c);
+  }
+  const zigzagAxisByKey = new Map<string, 'EW' | 'NS'>();
+  for (const c of zigzagCells) {
+    const ctx = resolveFootBridgeContext(
+      world,
+      c.col,
+      c.row,
+      c.structure.facing ?? 'S',
+    );
+    zigzagAxisByKey.set(cellKey(c.col, c.row), ctx.orientation);
+  }
+  const claimedZigzag = new Set<string>();
 
-      return {
-        kind,
-        col: cell.col,
-        row: cell.row,
-        x: p.x + (cell.structure.offsetX ?? 0),
-        y,
-        z: p.z + (cell.structure.offsetZ ?? 0),
-        rotY,
-        seed,
-        isletFoundation: cell.terrain === 'islet',
-        ...(abutNegX !== undefined ? { abutNegX } : {}),
-        ...(abutPosX !== undefined ? { abutPosX } : {}),
-      };
+  const emitMergedZigzag = (
+    run: readonly JiangnanCell[],
+    orientation: 'EW' | 'NS',
+  ): void => {
+    const first = run[0]!;
+    const last = run[run.length - 1]!;
+    const spanCells = run.length;
+    const bendCount = spanCells >= 2 ? Math.min(9, spanCells * 2 - 1) : 2;
+    let sumX = 0;
+    let sumZ = 0;
+    for (const c of run) {
+      const p = gridToWorld(world, c.col, c.row);
+      sumX += p.x + (c.structure.offsetX ?? 0);
+      sumZ += p.z + (c.structure.offsetZ ?? 0);
+    }
+    const avgX = sumX / spanCells;
+    const avgZ = sumZ / spanCells;
+    const seed =
+      (((first.col - LEGACY_GRID_OFFSET) * 73856093) ^
+        ((first.row - LEGACY_GRID_OFFSET) * 19349663) ^
+        0x51a7b3) >>>
+      0;
+
+    let rotY = 0;
+    let abutNegX = false;
+    let abutPosX = false;
+    if (orientation === 'EW') {
+      rotY = 0;
+      const wNb = getCell(world, first.col - 1, first.row);
+      const eNb = getCell(world, last.col + 1, last.row);
+      abutNegX = Boolean(wNb && isLandTerrain(wNb.terrain));
+      abutPosX = Boolean(eNb && isLandTerrain(eNb.terrain));
+    } else {
+      // rotY = +PI/2 maps local -X to world +Z (South, last.row + 1) and local +X to world -Z (North, first.row - 1)
+      rotY = Math.PI / 2;
+      const sNb = getCell(world, last.col, last.row + 1);
+      const nNb = getCell(world, first.col, first.row - 1);
+      abutNegX = Boolean(sNb && isLandTerrain(sNb.terrain));
+      abutPosX = Boolean(nNb && isLandTerrain(nNb.terrain));
+    }
+
+    bridgeGarden.push({
+      kind: 'zigzagBridge',
+      col: first.col,
+      row: first.row,
+      x: avgX,
+      y: 0,
+      z: avgZ,
+      rotY,
+      seed,
+      isletFoundation: false,
+      abutNegX,
+      abutPosX,
+      spanCells,
+      bendCount,
+      cells: run.map((c) => ({ col: c.col, row: c.row })),
     });
+  };
+
+  // Pass 1: maximal contiguous EW zigzag runs (>= 2 cells)
+  for (const cell of zigzagCells) {
+    const k = cellKey(cell.col, cell.row);
+    if (claimedZigzag.has(k)) continue;
+    const eastCell = zigzagByKey.get(cellKey(cell.col + 1, cell.row));
+    if (!eastCell || claimedZigzag.has(cellKey(eastCell.col, eastCell.row))) continue;
+    if (zigzagAxisByKey.get(k) !== 'EW') continue;
+    const run: JiangnanCell[] = [cell];
+    let nextCol = cell.col + 1;
+    while (true) {
+      const nk = cellKey(nextCol, cell.row);
+      const next = zigzagByKey.get(nk);
+      if (!next || claimedZigzag.has(nk)) break;
+      // Allow tying L-corner cells to join the EW run deterministically if they don't strictly prefer NS
+      const wNb = getCell(world, next.col - 1, next.row);
+      const eNb = getCell(world, next.col + 1, next.row);
+      const nNb = getCell(world, next.col, next.row - 1);
+      const sNb = getCell(world, next.col, next.row + 1);
+      const isFB = (c: JiangnanCell | null): boolean =>
+        c !== null && (c.structure.type === 'zigzagBridge' || c.structure.type === 'flatBridge');
+      const wt = (c: JiangnanCell | null): number =>
+        c && isLandTerrain(c.terrain) ? 2 : isFB(c) ? 1.5 : 0;
+      const ewScore = wt(wNb) + wt(eNb);
+      const nsScore = wt(nNb) + wt(sNb);
+      if (nsScore > ewScore) break;
+      run.push(next);
+      nextCol += 1;
+    }
+    if (run.length >= 2) {
+      for (const c of run) claimedZigzag.add(cellKey(c.col, c.row));
+      emitMergedZigzag(run, 'EW');
+    }
+  }
+
+  // Pass 2: maximal contiguous NS zigzag runs (>= 2 cells) among unclaimed cells
+  for (const cell of zigzagCells) {
+    const k = cellKey(cell.col, cell.row);
+    if (claimedZigzag.has(k)) continue;
+    const southCell = zigzagByKey.get(cellKey(cell.col, cell.row + 1));
+    if (!southCell || claimedZigzag.has(cellKey(southCell.col, southCell.row))) continue;
+    const run: JiangnanCell[] = [cell];
+    let nextRow = cell.row + 1;
+    while (true) {
+      const nk = cellKey(cell.col, nextRow);
+      const next = zigzagByKey.get(nk);
+      if (!next || claimedZigzag.has(nk)) break;
+      run.push(next);
+      nextRow += 1;
+    }
+    if (run.length >= 2) {
+      for (const c of run) claimedZigzag.add(cellKey(c.col, c.row));
+      emitMergedZigzag(run, 'NS');
+    }
+  }
+
+  // Pass 3: all remaining bridgeGarden cells (including single-cell zigzagBridges)
+  for (const cell of world.cells) {
+    if (!isBridgeGardenType(cell.structure.type)) {
+      continue;
+    }
+    const kind = cell.structure.type as BridgeGardenType;
+    if (kind === 'zigzagBridge' && claimedZigzag.has(cellKey(cell.col, cell.row))) {
+      continue;
+    }
+    const p = gridToWorld(world, cell.col, cell.row);
+    const isWaterUnit =
+      kind === 'zigzagBridge' || kind === 'flatBridge' || kind === 'dock';
+    const y = isWaterUnit
+      ? 0
+      : cell.terrain === 'islet'
+        ? STAGE_LAYOUT.pagodaIslet.topY
+        : isWatersideBankCell(world, cell)
+          ? STAGE_LAYOUT.bankTopY
+          : STAGE_LAYOUT.houseTerraceY;
+    const seed =
+      (((cell.col - LEGACY_GRID_OFFSET) * 73856093) ^
+        ((cell.row - LEGACY_GRID_OFFSET) * 19349663) ^
+        0x51a7b3) >>>
+      0;
+    const fallbackFacing = cell.structure.facing ?? 'S';
+    let rotY = facingToRadians(fallbackFacing);
+    let abutNegX: boolean | undefined;
+    let abutPosX: boolean | undefined;
+
+    if (kind === 'zigzagBridge' || kind === 'flatBridge') {
+      const ctx = resolveFootBridgeContext(world, cell.col, cell.row, fallbackFacing);
+      rotY = ctx.rotY;
+      abutNegX = ctx.abutNegX;
+      abutPosX = ctx.abutPosX;
+    } else if (kind === 'paifang') {
+      rotY = resolvePaifangContext(world, cell.col, cell.row, fallbackFacing).rotY;
+    } else if (kind === 'dock') {
+      const dockCtx = resolveDockContext(world, cell.col, cell.row, fallbackFacing);
+      rotY = dockCtx.rotY;
+      dockBerths.push({
+        dockCol: cell.col,
+        dockRow: cell.row,
+        berthCol: dockCtx.berthCol,
+        berthRow: dockCtx.berthRow,
+        berthX: dockCtx.berthX,
+        berthZ: dockCtx.berthZ,
+        heading: dockCtx.heading,
+      });
+    }
+
+    bridgeGarden.push({
+      kind,
+      col: cell.col,
+      row: cell.row,
+      x: p.x + (cell.structure.offsetX ?? 0),
+      y,
+      z: p.z + (cell.structure.offsetZ ?? 0),
+      rotY,
+      seed,
+      isletFoundation: cell.terrain === 'islet',
+      ...(abutNegX !== undefined ? { abutNegX } : {}),
+      ...(abutPosX !== undefined ? { abutPosX } : {}),
+    });
+  }
   const foliage = resolveFoliage(world, isletByCellKey);
   const waterRoutes = resolveWaterRoutes(world, bridgeCellKeys, dockBerths);
 

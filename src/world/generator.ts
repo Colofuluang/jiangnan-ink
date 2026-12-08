@@ -161,12 +161,22 @@ function tryPlaceSpanningBridge(
   if (!canBridgeSpanCleanly(world, col, row, axis, spanCells)) {
     return world;
   }
-  const facing: Facing = axis === 'EW' ? 'E' : 'S';
-  return tryPlace(world, col, row, {
-    type,
-    facing,
-    spanCells: type === 'archBridge' ? spanCells : 1,
-  });
+  if (type === 'archBridge') {
+    const facing: Facing = axis === 'EW' ? 'E' : 'S';
+    return tryPlace(world, col, row, {
+      type,
+      facing,
+      spanCells,
+    });
+  }
+  const facing: Facing = axis === 'EW' ? 'S' : 'E';
+  let next = tryPlace(world, col, row, { type, facing });
+  if (spanCells === 2) {
+    const col2 = axis === 'EW' ? col + 1 : col;
+    const row2 = axis === 'NS' ? row + 1 : row;
+    next = tryPlace(next, col2, row2, { type, facing });
+  }
+  return next;
 }
 
 function placeLonghouseRun(
@@ -261,11 +271,11 @@ function scatterGardenAndFoliage(
 
   for (const cand of bankCandidates) {
     if (
-      willowCount >= 7 &&
-      peachCount >= 6 &&
-      bambooCount >= 5 &&
-      rockCount >= 4 &&
-      lanternCount >= 6
+      willowCount >= 10 &&
+      peachCount >= 8 &&
+      bambooCount >= 8 &&
+      rockCount >= 5 &&
+      lanternCount >= 8
     ) {
       break;
     }
@@ -293,7 +303,7 @@ function scatterGardenAndFoliage(
       continue;
     }
 
-    if (nearWater && willowCount < 7 && rng() < 0.45) {
+    if (nearWater && willowCount < 10 && rng() < 0.45) {
       const facing: Facing = isWater(next, col + 1, row)
         ? 'E'
         : isWater(next, col - 1, row)
@@ -303,16 +313,16 @@ function scatterGardenAndFoliage(
             : 'N';
       next = tryPlace(next, col, row, { type: 'willow', facing });
       willowCount += 1;
-    } else if (nearWater && lanternCount < 6 && rng() < 0.35) {
+    } else if (nearWater && lanternCount < 8 && rng() < 0.35) {
       next = tryPlace(next, col, row, { type: 'stoneLantern' });
       lanternCount += 1;
-    } else if (!nearWater && bambooCount < 5 && rng() < 0.35) {
+    } else if (!nearWater && bambooCount < 8 && rng() < 0.38) {
       next = tryPlace(next, col, row, { type: 'bamboo' });
       bambooCount += 1;
-    } else if (peachCount < 6 && rng() < 0.32) {
+    } else if (peachCount < 8 && rng() < 0.34) {
       next = tryPlace(next, col, row, { type: 'peach' });
       peachCount += 1;
-    } else if (!nearWater && rockCount < 4 && rng() < 0.25) {
+    } else if (!nearWater && rockCount < 5 && rng() < 0.28) {
       next = tryPlace(next, col, row, { type: 'taihuRock' });
       rockCount += 1;
     }
@@ -355,9 +365,74 @@ function scatterGardenAndFoliage(
 }
 
 /**
+ * Deterministically infills compact Jiangnan residential rows (2-3 cell merged longhouses)
+ * on remaining open stoneBank lanes while preserving 1-cell alleys and passing `canApply`.
+ */
+function infillCompactResidentialRows(
+  world: JiangnanWorld,
+  rng: () => number,
+  targetBuiltRatio = 0.56,
+): JiangnanWorld {
+  const variants: readonly HouseVariant[] = [
+    'cottage1F',
+    'balcony2F',
+    'shopResidence',
+  ];
+  let next = world;
+
+  const countRatio = (w: JiangnanWorld): number => {
+    let land = 0;
+    let built = 0;
+    for (const c of w.cells) {
+      if (c.terrain === 'stoneBank') {
+        land += 1;
+        if (c.structure.type !== 'none') built += 1;
+      }
+    }
+    return land > 0 ? built / land : 1;
+  };
+
+  if (countRatio(next) >= targetBuiltRatio) {
+    return next;
+  }
+
+  // Scan alternate rows (preserving narrow 1-cell Jiangnan alleys between rows)
+  for (let row = 5; row < GRID_SIZE - 5; row += 2) {
+    if (countRatio(next) >= targetBuiltRatio) break;
+    let col = 5;
+    while (col < GRID_SIZE - 5) {
+      const cell = getCell(next, col, row);
+      if (!cell || cell.terrain !== 'stoneBank' || cell.structure.type !== 'none') {
+        col += 1;
+        continue;
+      }
+      // Check how many contiguous empty stoneBank cells exist on this row (cap at 3)
+      const run: Array<readonly [number, number]> = [];
+      let c = col;
+      while (c < GRID_SIZE - 5 && run.length < 3) {
+        const cur = getCell(next, c, row);
+        if (!cur || cur.terrain !== 'stoneBank' || cur.structure.type !== 'none') break;
+        run.push([c, row]);
+        c += 1;
+      }
+      if (run.length >= 2) {
+        const facing: Facing =
+          isWater(next, col, row + 1) ? 'S' : isWater(next, col, row - 1) ? 'N' : row < 16 ? 'S' : 'N';
+        next = placeLonghouseRun(next, run, facing, pick(rng, variants));
+        col = c + 1; // leave 1-cell side alley
+      } else {
+        col += 1;
+      }
+    }
+  }
+
+  return next;
+}
+
+/**
  * Layout 1: 双河十字水镇 (Cross-Canal Water Town)
  * - 2-cell N-S main canal (cols 15..16) + 2-cell E-W cross canal (rows 15..16)
- * - Four well-proportioned town quadrants + isolated northern pagoda islet
+ * - Four densely built Jiangnan town quadrants + isolated northern pagoda islet
  * - Connected outer lake + bridge-free south main canal for Yangzhou painted boat
  */
 function buildCrossCanalTown(rng: () => number): JiangnanWorld {
@@ -376,10 +451,10 @@ function buildCrossCanalTown(rng: () => number): JiangnanWorld {
       return 'islet';
     }
     // Four quadrants separated by N-S canal (cols 15..16) and E-W canal (rows 15..16)
-    const inNW = col >= 7 && col <= 14 && row >= 8 && row <= 14;
-    const inNE = col >= 17 && col <= 24 && row >= 8 && row <= 14;
-    const inSW = col >= 7 && col <= 14 && row >= 17 && row <= 23;
-    const inSE = col >= 17 && col <= 24 && row >= 17 && row <= 23;
+    const inNW = col >= 6 && col <= 14 && row >= 7 && row <= 14;
+    const inNE = col >= 17 && col <= 25 && row >= 7 && row <= 14;
+    const inSW = col >= 6 && col <= 14 && row >= 17 && row <= 24;
+    const inSE = col >= 17 && col <= 25 && row >= 17 && row <= 24;
     if (inNW || inNE || inSW || inSE) {
       return 'stoneBank';
     }
@@ -392,11 +467,12 @@ function buildCrossCanalTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, isletColMin, 5, { type: 'willow', facing: 'S' });
   world = tryPlace(world, isletColMax, 5, { type: 'stoneLantern' });
 
-  // 2. Bridges across the cross canals (keep south N-S canal rows >= 21 open for painted boat!)
+  // 2. Bridges across the cross canals (2-cell zigzagBridge merges into 3-bend continuous zigzag bridge;
+  //    south N-S canal rows >= 21 stay open for Yangzhou painted boat)
   world = tryPlaceSpanningBridge(world, 15, 11, 'archBridge', 'EW', 2);
   world = tryPlaceSpanningBridge(world, 15, 19, 'archBridge', 'EW', 2);
-  world = tryPlaceSpanningBridge(world, 11, 15, 'zigzagBridge', 'NS', 2);
-  world = tryPlaceSpanningBridge(world, 20, 15, 'flatBridge', 'NS', 2);
+  world = tryPlaceSpanningBridge(world, 10, 15, 'zigzagBridge', 'NS', 2);
+  world = tryPlaceSpanningBridge(world, 21, 15, 'flatBridge', 'NS', 2);
 
   // 3. Docks & paifang archways
   world = tryPlace(world, 15, 13, { type: 'dock', facing: 'W' });
@@ -404,7 +480,7 @@ function buildCrossCanalTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, 14, 11, { type: 'paifang', facing: 'E' });
   world = tryPlace(world, 17, 19, { type: 'paifang', facing: 'W' });
 
-  // 4. Merged waterfront longhouses & 3 house variants
+  // 4. Dense merged waterfront longhouses along both N-S and E-W canals
   const houseVariants: readonly HouseVariant[] = [
     'cottage1F',
     'balcony2F',
@@ -415,18 +491,31 @@ function buildCrossCanalTown(rng: () => number): JiangnanWorld {
   const vSW = pick(rng, houseVariants);
   const vSE = pick(rng, houseVariants);
 
-  world = placeLonghouseRun(world, [[14, 8], [14, 9], [14, 10]], 'E', vNW);
-  world = placeLonghouseRun(world, [[17, 9], [17, 10], [17, 11]], 'W', vNE);
-  world = placeLonghouseRun(world, [[14, 17], [14, 18], [14, 19]], 'E', vSW);
-  world = placeLonghouseRun(world, [[17, 20], [17, 21], [17, 22]], 'W', vSE);
+  world = placeLonghouseRun(world, [[14, 7], [14, 8], [14, 9], [14, 10]], 'E', vNW);
+  world = placeLonghouseRun(world, [[17, 8], [17, 9], [17, 10], [17, 11]], 'W', vNE);
+  world = placeLonghouseRun(world, [[14, 17], [14, 18], [14, 19], [14, 20]], 'E', vSW);
+  world = placeLonghouseRun(world, [[17, 20], [17, 21], [17, 22], [17, 23]], 'W', vSE);
 
-  // Back-row & cross-canal houses
-  world = placeLonghouseRun(world, [[10, 14], [11, 14]], 'S', pick(rng, houseVariants));
-  world = placeLonghouseRun(world, [[21, 14], [22, 14]], 'S', pick(rng, houseVariants));
-  world = placeLonghouseRun(world, [[9, 17], [10, 17]], 'N', pick(rng, houseVariants));
-  world = placeLonghouseRun(world, [[21, 17], [22, 17]], 'N', pick(rng, houseVariants));
+  // E-W canal waterfront rows & dense back-lane rows
+  world = placeLonghouseRun(world, [[7, 14], [8, 14], [9, 14]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[11, 14], [12, 14], [13, 14]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[18, 14], [19, 14], [20, 14]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[22, 14], [23, 14], [24, 14]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[7, 17], [8, 17], [9, 17]], 'N', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[11, 17], [12, 17], [13, 17]], 'N', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[21, 17], [22, 17], [23, 17], [24, 17]], 'N', pick(rng, houseVariants));
 
-  // 5. Landmark Jiangnan buildings: teahouse (2-cell footprint), opera stage, waterside corridor, pavilions
+  // Outer-perimeter compact residential rows
+  world = placeLonghouseRun(world, [[7, 8], [8, 8], [9, 8], [10, 8]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[20, 8], [21, 8], [22, 8], [23, 8]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[7, 23], [8, 23], [9, 23], [10, 23]], 'N', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[20, 23], [21, 23], [22, 23], [23, 23]], 'N', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[7, 10], [7, 11], [7, 12]], 'E', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[24, 10], [24, 11], [24, 12]], 'W', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[7, 19], [7, 20], [7, 21]], 'E', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[24, 19], [24, 20], [24, 21]], 'W', pick(rng, houseVariants));
+
+  // 5. Landmark Jiangnan buildings: teahouses, opera stage, waterside corridors, pavilions
   world = tryPlace(world, 11, 10, { type: 'teahouse', facing: 'E' });
   world = tryPlace(world, 19, 11, { type: 'teahouse', facing: 'S' });
   world = tryPlace(world, 19, 18, { type: 'operaStage', facing: 'W' });
@@ -441,18 +530,19 @@ function buildCrossCanalTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, 8, 21, { type: 'bamboo' });
   world = tryPlace(world, 9, 21, { type: 'taihuRock' });
   world = tryPlace(world, 10, 21, { type: 'stoneLantern' });
-  world = tryPlace(world, 22, 9, { type: 'bamboo' });
+  world = tryPlace(world, 22, 10, { type: 'bamboo' });
   world = tryPlace(world, 23, 10, { type: 'taihuRock' });
 
-  // 7. Seeded ecological accents
-  world = scatterGardenAndFoliage(world, rng, 6);
+  // 7. Compact infill + seeded ecological accents
+  world = infillCompactResidentialRows(world, rng, 0.56);
+  world = scatterGardenAndFoliage(world, rng, 8);
   return world;
 }
 
 /**
  * Layout 2: 环湖孤洲古塔 (Ring-Lake & Solitary Pagoda Islet)
- * - Central open lake (cols 11..20, rows 10..20) with solitary central pagoda islet (cols 14..17, rows 13..16)
- * - Four surrounding peninsulas linked by bridges over 2-cell radial canals opening to the outer lake
+ * - Central open lake (cols 11..20, rows 10..19) with solitary central pagoda islet
+ * - Four densely built surrounding ring banks linked by arch/zigzag/flat bridges over 2-cell radial canals
  */
 function buildRingLakePagodaTown(rng: () => number): JiangnanWorld {
   const shiftX = rng() > 0.5 ? 0 : -1;
@@ -470,10 +560,10 @@ function buildRingLakePagodaTown(rng: () => number): JiangnanWorld {
       return 'islet';
     }
     // Four surrounding ring banks with 2-cell radial channels on N/S/E/W
-    const inNorthBank = col >= 8 && col <= 23 && row >= 6 && row <= 9 && (col < 15 || col > 16);
-    const inSouthBank = col >= 8 && col <= 23 && row >= 20 && row <= 23 && (col < 15 || col > 16);
-    const inWestBank = col >= 6 && col <= 10 && row >= 10 && row <= 19 && (row < 14 || row > 15);
-    const inEastBank = col >= 21 && col <= 25 && row >= 10 && row <= 19 && (row < 14 || row > 15);
+    const inNorthBank = col >= 7 && col <= 24 && row >= 5 && row <= 9 && (col < 15 || col > 16);
+    const inSouthBank = col >= 7 && col <= 24 && row >= 20 && row <= 24 && (col < 15 || col > 16);
+    const inWestBank = col >= 5 && col <= 10 && row >= 10 && row <= 19 && (row < 14 || row > 15);
+    const inEastBank = col >= 21 && col <= 26 && row >= 10 && row <= 19 && (row < 14 || row > 15);
     // Slight organic corner trim for circular lake feel
     const dist = Math.hypot(col - cx, row - cy);
     if (dist > 4.2 && (inNorthBank || inSouthBank || inWestBank || inEastBank)) {
@@ -489,7 +579,8 @@ function buildRingLakePagodaTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, 14 + shiftX, 13, { type: 'taihuRock' });
   world = tryPlace(world, 16 + shiftX, 13, { type: 'stoneLantern' });
 
-  // 2. Bridges spanning radial channels (keep south channel row 22..23 open for painted boat)
+  // 2. Bridges spanning radial channels (2-cell zigzagBridge merges into 3-bend continuous zigzag bridge;
+  //    keep south channel row 22..24 open for painted boat)
   world = tryPlaceSpanningBridge(world, 15, 7, 'archBridge', 'EW', 2);
   world = tryPlaceSpanningBridge(world, 15, 20, 'archBridge', 'EW', 2);
   world = tryPlaceSpanningBridge(world, 8, 14, 'zigzagBridge', 'NS', 2);
@@ -510,18 +601,26 @@ function buildRingLakePagodaTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, 22, 17, { type: 'pavilion', pavilionVariant: 'hexagon' });
   world = tryPlace(world, 8, 17, { type: 'pavilion', pavilionVariant: 'square' });
 
-  // 5. Ring-shore houses (3 variants, merged longhouses)
+  // 5. Dense ring-shore houses (double rows of merged longhouses around all 4 shores)
   const houseVariants: readonly HouseVariant[] = [
     'cottage1F',
     'balcony2F',
     'shopResidence',
   ];
-  world = placeLonghouseRun(world, [[18, 9], [19, 9], [20, 9]], 'S', pick(rng, houseVariants));
-  world = placeLonghouseRun(world, [[9, 7], [10, 7], [11, 7]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[18, 9], [19, 9], [20, 9], [21, 9]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[9, 7], [10, 7], [11, 7], [12, 7]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[18, 6], [19, 6], [20, 6], [21, 6]], 'S', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[9, 5], [10, 5], [11, 5], [12, 5]], 'S', pick(rng, houseVariants));
   world = placeLonghouseRun(world, [[11, 22], [12, 22], [13, 22]], 'N', pick(rng, houseVariants));
-  world = placeLonghouseRun(world, [[21, 22], [22, 22]], 'N', pick(rng, houseVariants));
-  world = placeLonghouseRun(world, [[7, 11], [7, 12]], 'E', pick(rng, houseVariants));
-  world = placeLonghouseRun(world, [[24, 11], [24, 12]], 'W', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[19, 22], [20, 22], [21, 22], [22, 22]], 'N', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[10, 24], [11, 24], [12, 24], [13, 24]], 'N', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[18, 24], [19, 24], [20, 24], [21, 24]], 'N', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[7, 10], [7, 11], [7, 12], [7, 13]], 'E', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[5, 11], [5, 12], [5, 13]], 'E', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[6, 16], [6, 17], [6, 18], [6, 19]], 'E', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[24, 10], [24, 11], [24, 12], [24, 13]], 'W', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[26, 11], [26, 12], [26, 13]], 'W', pick(rng, houseVariants));
+  world = placeLonghouseRun(world, [[25, 16], [25, 17], [25, 18], [25, 19]], 'W', pick(rng, houseVariants));
 
   // 6. Garden walls, bamboo, Taihu rockeries & stone lanterns
   world = tryPlace(world, 23, 18, { type: 'courtyardWall', facing: 'W', wallWindow: 'circle' });
@@ -531,15 +630,16 @@ function buildRingLakePagodaTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, 8, 22, { type: 'bamboo' });
   world = tryPlace(world, 9, 22, { type: 'stoneLantern' });
 
-  world = scatterGardenAndFoliage(world, rng, 8);
+  world = infillCompactResidentialRows(world, rng, 0.55);
+  world = scatterGardenAndFoliage(world, rng, 10);
   return world;
 }
 
 /**
  * Layout 3: 曲水茶街园林 (Winding-Canal Tea Street & Classical Garden)
- * - S-curved 2-cell main canal winding N -> center -> SE + calm eastern garden branch canal
- * - Bustling tea-street quarter along west/central bend + classical bamboo/rock/stage garden on east
- * - Serene NW river islet with 7-story pagoda
+ * - S-curved 2-cell main canal winding N -> center -> SE + calm garden lotus branch bay
+ * - Densely packed tea-street quarter along west/central bend + classical bamboo/rock/stage garden
+ * - 2-cell multi-segment zigzag bridge across the garden lotus pond (keeping main canal open)
  */
 function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
   const mirror = rng() > 0.5 ? 1 : -1;
@@ -553,20 +653,22 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
 
   const isletColMin = mirror === 1 ? 6 : 23;
   const isletColMax = isletColMin + 2;
+  const branchCol = mirror === 1 ? 21 : 10;
+  const branchBayCol = mirror === 1 ? 22 : 9;
 
   let world = createBaseWorld((col, row): TerrainType => {
     // Distant pagoda islet in northern outer lake
     if (col >= isletColMin && col <= isletColMax && row >= 4 && row <= 6) {
       return 'islet';
     }
-    // Main town footprint (cols 6..25, rows 8..23) carved by S-curved 2-cell main canal
-    if (col >= 6 && col <= 25 && row >= 8 && row <= 23) {
+    // Main town footprint (cols 6..25, rows 8..24) carved by S-curved 2-cell main canal
+    if (col >= 6 && col <= 25 && row >= 8 && row <= 24) {
       const c = canalCenterAtRow(row);
       const inMainCanal = col === c || col === c + 1;
-      // Eastern/Western garden branch pond (1 cell wide) connecting to main canal at row 16
-      const branchCol = mirror === 1 ? 21 : 10;
+      // Garden branch canal (widened to 2 cells at rows 12..14 for a multi-segment zigzag bridge + lotus)
       const inBranchCanal =
-        (col === branchCol && row >= 11 && row <= 20) ||
+        (col === branchCol && row >= 11 && row <= 21) ||
+        (col === branchBayCol && row >= 12 && row <= 14) ||
         (row === 16 &&
           col >= Math.min(c + 1, branchCol) &&
           col <= Math.max(c, branchCol));
@@ -582,14 +684,14 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, isletColMin, 6, { type: 'willow', facing: 'S' });
   world = tryPlace(world, isletColMax, 6, { type: 'stoneLantern' });
 
-  // 2. Bridges along the winding canal & garden branch
+  // 2. Bridges along the winding canal & garden branch (2-cell zigzagBridge merges into 3-bend continuous zigzag!)
   const cTop = canalCenterAtRow(9);
   const cMid = canalCenterAtRow(15);
-  const branchCol = mirror === 1 ? 21 : 10;
 
   world = tryPlaceSpanningBridge(world, cTop, 9, 'archBridge', 'EW', 2);
   world = tryPlaceSpanningBridge(world, cMid, 15, 'archBridge', 'EW', 2);
-  world = tryPlaceSpanningBridge(world, branchCol, 13, 'zigzagBridge', 'EW', 1);
+  const zigStartCol = Math.min(branchCol, branchBayCol);
+  world = tryPlaceSpanningBridge(world, zigStartCol, 13, 'zigzagBridge', 'EW', 2);
   world = tryPlaceSpanningBridge(world, branchCol, 18, 'flatBridge', 'EW', 1);
 
   // 3. Docks & paifang marking tea street entrance
@@ -598,7 +700,7 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
   world = tryPlace(world, cMid - 1, 15, { type: 'paifang', facing: 'E' });
   world = tryPlace(world, cMid + 2, 15, { type: 'paifang', facing: 'W' });
 
-  // 4. Tea-street commercial quarter (teahouses, shop-residences, balcony2F, waterside corridors)
+  // 4. Dense tea-street commercial quarter (teahouses, shop-residences, balcony2F, waterside corridors)
   const teaSideOffset = mirror === 1 ? -1 : 2;
   const teaFacing: Facing = mirror === 1 ? 'E' : 'W';
   const gardenSideCol = mirror === 1 ? 23 : 8;
@@ -644,8 +746,9 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
     facing: 'S',
   });
 
-  // Back-lane cottages
+  // Dense back-lane & northern/southern waterfront longhouses
   const laneCol = mirror === 1 ? 8 : 23;
+  const outerLaneCol = mirror === 1 ? 6 : 25;
   world = placeLonghouseRun(
     world,
     [
@@ -654,6 +757,73 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
       [laneCol, 16],
     ],
     teaFacing,
+    'cottage1F',
+  );
+  world = placeLonghouseRun(
+    world,
+    [
+      [outerLaneCol, 10],
+      [outerLaneCol, 11],
+      [outerLaneCol, 12],
+      [outerLaneCol, 13],
+    ],
+    teaFacing,
+    'balcony2F',
+  );
+  world = placeLonghouseRun(
+    world,
+    [
+      [outerLaneCol, 17],
+      [outerLaneCol, 18],
+      [outerLaneCol, 19],
+      [outerLaneCol, 20],
+    ],
+    teaFacing,
+    'shopResidence',
+  );
+  // North & south waterfront stretches
+  world = placeLonghouseRun(
+    world,
+    [
+      [7, 9],
+      [8, 9],
+      [9, 9],
+      [10, 9],
+    ],
+    'S',
+    'balcony2F',
+  );
+  world = placeLonghouseRun(
+    world,
+    [
+      [19, 9],
+      [20, 9],
+      [21, 9],
+      [22, 9],
+    ],
+    'S',
+    'shopResidence',
+  );
+  world = placeLonghouseRun(
+    world,
+    [
+      [8, 22],
+      [9, 22],
+      [10, 22],
+      [11, 22],
+    ],
+    'N',
+    'balcony2F',
+  );
+  world = placeLonghouseRun(
+    world,
+    [
+      [21, 23],
+      [22, 23],
+      [23, 23],
+      [24, 23],
+    ],
+    'N',
     'cottage1F',
   );
 
@@ -688,7 +858,9 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
     wallWindow: 'octagon',
   });
 
-  world = scatterGardenAndFoliage(world, rng, 7);
+  // Compact residential infill + ecological accents
+  world = infillCompactResidentialRows(world, rng, 0.56);
+  world = scatterGardenAndFoliage(world, rng, 9);
   return world;
 }
 
