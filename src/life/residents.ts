@@ -38,6 +38,8 @@ export interface ResidentSimulationStats {
   readonly walkNodeCount: number;
   readonly walkEdgeCount: number;
   readonly lanternHaloCount: number;
+  readonly externalHotspotCount: number;
+  readonly gatheringResidentCount: number;
   readonly isDisposed: boolean;
   readonly batchStats: PeopleBatchStats;
 }
@@ -112,6 +114,10 @@ interface ResidentAgent {
   nightLanternBearer: boolean;
   /** Whether this umbrellaWalker carries a sunshade even in clear daytime. */
   dayUmbrellaBearer: boolean;
+  /** Optional active scenery hotspot ID this walker is heading to or admiring (Step 24). */
+  gatheringHotspotId?: string;
+  /** Optional target viewing yaw when arriving at a scenery hotspot. */
+  gatheringFaceYaw?: number;
 }
 
 function hashUint(n: number): number {
@@ -282,11 +288,25 @@ export function createResidentSystem(
   const pickPoint = new THREE.Vector3();
   const pickClosest = new THREE.Vector3();
 
+  const MAX_GATHERERS_PER_HOTSPOT = 6;
+
+  interface ResolvedHotspotViewTarget {
+    readonly hotspotId: string;
+    readonly viewNodeIdx: number;
+    readonly faceYaw: number;
+    readonly compId: number;
+  }
+
+  let hotspotViewTargets: ResolvedHotspotViewTarget[] = [];
+  let componentHotspotTargets = new Map<number, ResolvedHotspotViewTarget[]>();
+
   const rebuildComponentIndex = (graph: WalkGraph): void => {
     const n = graph.nodes.length;
     const comp = new Int32Array(n).fill(-1);
     const destMap = new Map<number, number[]>();
     const hsMap = new Map<number, number[]>();
+    const hsTargetMap = new Map<number, ResolvedHotspotViewTarget[]>();
+    const resolvedTargets: ResolvedHotspotViewTarget[] = [];
     let nextComp = 0;
 
     for (let i = 0; i < n; i += 1) {
@@ -309,6 +329,9 @@ export function createResidentSystem(
     }
 
     for (const d of graph.destinations) {
+      const node = graph.nodes[d];
+      // Never route walkers directly onto a sceneryHotspot center (may sit inside building/water)
+      if (!node || node.kind === 'sceneryHotspot') continue;
       const cid = comp[d] ?? -1;
       if (cid < 0) continue;
       let list = destMap.get(cid);
@@ -319,31 +342,141 @@ export function createResidentSystem(
       list.push(d);
     }
     for (const h of graph.hotspotNodeIndices) {
-      const cid = comp[h] ?? -1;
+      const hsNode = graph.nodes[h];
+      const edges = graph.adjacency[h];
+      // Require an actual connected walkable street/bridge neighbor so isolated islets never cross water
+      if (!hsNode || !edges || edges.length === 0) continue;
+      const viewNodeIdx = edges[0]!.to;
+      const viewNode = graph.nodes[viewNodeIdx];
+      if (!viewNode || viewNode.kind === 'sceneryHotspot') continue;
+      const cid = comp[viewNodeIdx] ?? -1;
       if (cid < 0) continue;
+      const hotspotId = hsNode.id.startsWith('hotspot:')
+        ? hsNode.id.slice('hotspot:'.length)
+        : hsNode.id;
+      const faceYaw = Math.atan2(hsNode.x - viewNode.x, hsNode.z - viewNode.z);
+      const target: ResolvedHotspotViewTarget = {
+        hotspotId,
+        viewNodeIdx,
+        faceYaw,
+        compId: cid,
+      };
+      resolvedTargets.push(target);
       let list = hsMap.get(cid);
       if (!list) {
         list = [];
         hsMap.set(cid, list);
       }
-      list.push(h);
+      list.push(viewNodeIdx);
+      let tList = hsTargetMap.get(cid);
+      if (!tList) {
+        tList = [];
+        hsTargetMap.set(cid, tList);
+      }
+      tList.push(target);
     }
     nodeComponent = comp;
     componentDestinations = destMap;
     componentHotspots = hsMap;
+    hotspotViewTargets = resolvedTargets;
+    componentHotspotTargets = hsTargetMap;
   };
   rebuildComponentIndex(walkGraph);
 
-  const pickDestinationForAgent = (agent: ResidentAgent, salt: number): number => {
-    const cid = nodeComponent[agent.currentNode] ?? -1;
-    const compHs = cid >= 0 ? componentHotspots.get(cid) : undefined;
-    // Prefer external hotspots in same connected component if mounted (for Step 24 scenery gathering)
-    if (compHs && compHs.length > 0 && seededUnit(agent.seed, salt + 17) < 0.42) {
-      const target = compHs[hashUint(agent.seed + salt * 31) % compHs.length]!;
-      if (target !== agent.currentNode) {
-        return target;
+  const countGatherersForHotspot = (hotspotId: string): number => {
+    let total = 0;
+    for (const a of agents) {
+      if (a.kind === 'walker' && !a.fadingOut && a.gatheringHotspotId === hotspotId) {
+        total += 1;
       }
     }
+    return total;
+  };
+
+  const assignNearbyWalkersToHotspots = (newlyAddedIds: ReadonlySet<string>): void => {
+    if (newlyAddedIds.size === 0 || hotspotViewTargets.length === 0) {
+      return;
+    }
+    for (const target of hotspotViewTargets) {
+      if (!newlyAddedIds.has(target.hotspotId)) {
+        continue;
+      }
+      const viewNode = walkGraph.nodes[target.viewNodeIdx];
+      if (!viewNode) continue;
+
+      const existingCount = countGatherersForHotspot(target.hotspotId);
+      const slots = Math.max(0, MAX_GATHERERS_PER_HOTSPOT - existingCount);
+      if (slots === 0) continue;
+
+      // Only pick nearby walkers in the EXACT same connected component (zero water crossing)
+      const candidates: Array<{ agent: ResidentAgent; dist: number }> = [];
+      for (const a of agents) {
+        if (
+          a.kind !== 'walker' ||
+          a.fadingOut ||
+          a.fadeScale <= 0.1 ||
+          a.gatheringHotspotId !== undefined
+        ) {
+          continue;
+        }
+        if (a.currentNode < 0 || a.currentNode >= walkGraph.nodes.length) {
+          continue;
+        }
+        if ((nodeComponent[a.currentNode] ?? -1) !== target.compId) {
+          continue;
+        }
+        const dist = Math.hypot(viewNode.x - a.logicX, viewNode.z - a.logicZ);
+        if (dist <= 66.0) {
+          candidates.push({ agent: a, dist });
+        }
+      }
+
+      candidates.sort((a, b) => a.dist - b.dist);
+      let assigned = 0;
+      for (const { agent } of candidates) {
+        if (assigned >= slots) break;
+        if (agent.currentNode === target.viewNodeIdx) {
+          agent.gatheringHotspotId = target.hotspotId;
+          agent.gatheringFaceYaw = target.faceYaw;
+          agent.logicYaw = target.faceYaw;
+          agent.path = [target.viewNodeIdx];
+          agent.pathCursor = 0;
+          agent.isMoving = false;
+          agent.dwellRemaining = 5.5;
+          assigned += 1;
+          continue;
+        }
+        const path = findWalkPath(walkGraph, agent.currentNode, target.viewNodeIdx);
+        if (path.length >= 2) {
+          agent.gatheringHotspotId = target.hotspotId;
+          agent.gatheringFaceYaw = target.faceYaw;
+          agent.path = path;
+          agent.pathCursor = 0;
+          agent.dwellRemaining = 0;
+          agent.isMoving = true;
+          assigned += 1;
+        }
+      }
+    }
+  };
+
+  const pickDestinationForAgent = (agent: ResidentAgent, salt: number): number => {
+    const cid = nodeComponent[agent.currentNode] ?? -1;
+    const compTargets = cid >= 0 ? componentHotspotTargets.get(cid) : undefined;
+    // Prefer external scenery hotspots in same connected component (capped per hotspot to avoid town pileup)
+    if (compTargets && compTargets.length > 0 && seededUnit(agent.seed, salt + 17) < 0.45) {
+      const target = compTargets[hashUint(agent.seed + salt * 31) % compTargets.length]!;
+      if (
+        target.viewNodeIdx !== agent.currentNode &&
+        countGatherersForHotspot(target.hotspotId) < MAX_GATHERERS_PER_HOTSPOT
+      ) {
+        agent.gatheringHotspotId = target.hotspotId;
+        agent.gatheringFaceYaw = target.faceYaw;
+        return target.viewNodeIdx;
+      }
+    }
+    agent.gatheringHotspotId = undefined;
+    agent.gatheringFaceYaw = undefined;
     const dests = (cid >= 0 ? componentDestinations.get(cid) : undefined) ?? walkGraph.destinations;
     if (dests.length === 0) {
       return agent.currentNode;
@@ -829,12 +962,20 @@ export function createResidentSystem(
 
         if (a.pathCursor >= a.path.length - 1) {
           a.isMoving = false;
-          a.dwellRemaining =
-            nextNode.isBridge
-              ? 0
-              : 1.8 + seededUnit(a.seed, logicTicks + a.pathCursor) * 3.4;
-          if (nextNode.faceYaw !== undefined) {
-            a.logicYaw = nextNode.faceYaw;
+          if (a.gatheringHotspotId !== undefined) {
+            a.dwellRemaining =
+              4.8 + seededUnit(a.seed, logicTicks + a.pathCursor) * 3.2;
+            if (a.gatheringFaceYaw !== undefined) {
+              a.logicYaw = a.gatheringFaceYaw;
+            }
+          } else {
+            a.dwellRemaining =
+              nextNode.isBridge
+                ? 0
+                : 1.8 + seededUnit(a.seed, logicTicks + a.pathCursor) * 3.4;
+            if (nextNode.faceYaw !== undefined) {
+              a.logicYaw = nextNode.faceYaw;
+            }
           }
         }
       } else {
@@ -1205,9 +1346,40 @@ export function createResidentSystem(
     },
     setExternalHotspots: (hotspots) => {
       if (disposed) return;
+      const prevIds = new Set(externalHotspots.map((h) => h.id));
+      const nextIds = new Set(hotspots.map((h) => h.id));
+      const newlyAddedIds = new Set<string>();
+      for (const hs of hotspots) {
+        if (!prevIds.has(hs.id)) {
+          newlyAddedIds.add(hs.id);
+        }
+      }
       externalHotspots = hotspots;
       walkGraph = buildWalkGraph(currentWorld, currentResolved, externalHotspots);
       rebuildComponentIndex(walkGraph);
+      // Sanitize walkers whose hotspot expired or whose node/path went out of bounds
+      for (const a of agents) {
+        if (a.kind !== 'walker' || a.fadingOut) continue;
+        if (a.gatheringHotspotId && !nextIds.has(a.gatheringHotspotId)) {
+          a.gatheringHotspotId = undefined;
+          a.gatheringFaceYaw = undefined;
+          a.dwellRemaining = Math.min(a.dwellRemaining, 0.4);
+        }
+        const nodeOutOfBounds = a.currentNode >= walkGraph.nodes.length;
+        const pathOutOfBounds = a.path.some((idx) => idx >= walkGraph.nodes.length);
+        if (nodeOutOfBounds || pathOutOfBounds) {
+          const nearest = findNearestWalkNode(walkGraph, a.logicX, a.logicZ, 6.0);
+          if (nearest >= 0) {
+            a.currentNode = nearest;
+            a.path = [];
+            a.pathCursor = 0;
+            a.isMoving = false;
+          }
+        }
+      }
+      if (newlyAddedIds.size > 0) {
+        assignNearbyWalkersToHotspots(newlyAddedIds);
+      }
     },
     setEnvironment: (nextTime, nextWeather) => {
       if (disposed) return;
@@ -1245,11 +1417,16 @@ export function createResidentSystem(
     getWalkGraph: () => walkGraph,
     getStats: () => {
       let activeVisibleCount = 0;
+      let gatheringResidentCount = 0;
       for (const a of agents) {
         if (a.fadeScale > 0.02) {
           activeVisibleCount += 1;
+          if (a.kind === 'walker' && !a.fadingOut && a.gatheringHotspotId !== undefined) {
+            gatheringResidentCount += 1;
+          }
         }
       }
+      void componentHotspots;
       return {
         residentCount: agents.length,
         activeVisibleCount,
@@ -1257,6 +1434,8 @@ export function createResidentSystem(
         walkNodeCount: walkGraph.nodes.length,
         walkEdgeCount: walkGraph.edges.length,
         lanternHaloCount: batch.getLanternHaloCount(),
+        externalHotspotCount: externalHotspots.length,
+        gatheringResidentCount,
         isDisposed: disposed,
         batchStats: batch.getStats(),
       };
@@ -1264,6 +1443,9 @@ export function createResidentSystem(
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      externalHotspots = [];
+      hotspotViewTargets = [];
+      componentHotspotTargets.clear();
       agents = [];
       boatGroup = null;
       batch.dispose();

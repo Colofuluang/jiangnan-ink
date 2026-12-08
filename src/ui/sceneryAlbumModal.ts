@@ -1,11 +1,13 @@
 import {
   formatSceneryFoundTime,
+  getSceneHintVisibility,
   GridCoord,
   SCENERY_CATALOG,
   SceneDefinition,
   SceneHit,
   SceneId,
   ScenerySaveData,
+  UNREVEALED_HINT_PLACEHOLDER,
 } from '../scenery';
 import type { TimeOfDay } from '../style/palette';
 
@@ -190,11 +192,16 @@ export function createSceneryAlbumModal(
       ? data.save.found[def.id]
       : undefined;
     const isFound = Boolean(foundRecord);
+    const hintState = getSceneHintVisibility(data.save, def.id);
+    const hasHint = hintState === 'hinted';
     const activeAnchor = activeAnchorById.get(def.id);
 
     const card = document.createElement('article');
-    card.className = `ink-album-card ${isFound ? 'is-found' : 'is-unfound'}`;
+    card.className = isFound
+      ? 'ink-album-card is-found'
+      : `ink-album-card is-unfound ${hasHint ? 'is-hinted' : 'is-unhinted'}`;
     card.dataset.sceneId = def.id;
+    card.dataset.hintState = hintState;
 
     const topRow = document.createElement('div');
     topRow.className = 'ink-album-card-top';
@@ -211,6 +218,8 @@ export function createSceneryAlbumModal(
     statusBadge.className = 'ink-album-card-badge';
     if (isFound) {
       statusBadge.textContent = activeAnchor ? '现景 · 已录' : '已收录';
+    } else if (hasHint) {
+      statusBadge.textContent = '已得线索';
     } else {
       statusBadge.textContent = '待寻';
     }
@@ -262,8 +271,10 @@ export function createSceneryAlbumModal(
       emblemWrap.appendChild(createSilhouetteEmblem(def.id));
 
       const hintEl = document.createElement('p');
-      hintEl.className = 'ink-album-card-hint';
-      hintEl.textContent = def.hint;
+      hintEl.className = hasHint
+        ? 'ink-album-card-hint is-revealed'
+        : 'ink-album-card-hint is-placeholder';
+      hintEl.textContent = hasHint ? def.hint : UNREVEALED_HINT_PLACEHOLDER;
 
       silhouetteRow.appendChild(emblemWrap);
       silhouetteRow.appendChild(hintEl);
@@ -277,8 +288,14 @@ export function createSceneryAlbumModal(
     const data = callbacks.getAlbumData();
     const total = SCENERY_CATALOG.length;
     const foundCount = Object.keys(data.save.found).length;
+    const revealedUnfoundCount = SCENERY_CATALOG.filter(
+      (def) => getSceneHintVisibility(data.save, def.id) === 'hinted',
+    ).length;
     const activeUnique = new Set(data.activeHits.map((h) => h.sceneId)).size;
-    progressEl.textContent = `已收录 ${foundCount} / ${total} 景 · 当前画卷现景 ${activeUnique} 处`;
+    progressEl.textContent =
+      revealedUnfoundCount > 0
+        ? `已收录 ${foundCount} / ${total} 景 · 已得线索 ${revealedUnfoundCount} 条 · 现景 ${activeUnique} 处`
+        : `已收录 ${foundCount} / ${total} 景 · 当前画卷现景 ${activeUnique} 处`;
 
     const activeAnchorById = new Map<SceneId, GridCoord>();
     for (const hit of data.activeHits) {

@@ -70,17 +70,27 @@ import {
   SceneryDebugOverlayController,
 } from './ui/sceneryDebugOverlay';
 import {
+  appendDeferredCeremonies,
   buildPostcardSceneOptions,
+  CeremonyQueueItem,
   detectScenes,
   diffSceneryTransitions,
+  FocusHintBanner,
+  formatFocusHintBanner,
   isSceneryPersistAllowed,
   loadSessionScenery,
   parseSceneryDebugParam,
+  pruneExpiredSceneryHotspots,
+  registerSceneryHotspots,
+  revealNextSceneryHint,
   saveScenerySave,
   SCENERY_CATALOG,
   SceneHit,
   SceneId,
+  SceneryHotspotEntry,
   ScenerySaveData,
+  shouldDeferSceneryCeremony,
+  toWalkHotspotTargets,
 } from './scenery';
 import { createDefaultTown, createEmptyTown, createShowcaseTown } from './world/blueprints';
 import { BuilderHoverSnapshot, createBuilderInput } from './world/builderInput';
@@ -147,13 +157,21 @@ declare global {
         uniqueSceneIds: readonly string[];
         foundCount: number;
         foundIds: readonly string[];
+        hints: readonly string[];
         source: 'storage' | 'empty' | 'url-reset' | 'url-all';
         recoveredFromError: boolean;
         persistAllowed: boolean;
         debugOverlayActive: boolean;
         detectMs: number;
         ceremony: SceneryCeremonyStateSnapshot;
+        deferredCeremonyCount: number;
+        activeHotspotCount: number;
+        lastFocusHint: FocusHintBanner | null;
         albumOpen: boolean;
+      };
+      getFocusState: () => {
+        active: boolean;
+        overlayOpen: boolean;
       };
       openSceneryAlbum: () => void;
       closeSceneryAlbum: () => void;
@@ -336,6 +354,14 @@ function bootstrap(): void {
   let sceneryBaselineInitialized = false;
   let currentSceneHits: SceneHit[] = [];
   let lastSceneryDetectMs = 0;
+  let elapsed = 0;
+  let lastHotspotPruneSec = 0;
+  let focusModeActive = initialFocusProgress !== null;
+  let focusOverlayOpen = initialFocusProgress !== null && initialFocusProgress >= 1;
+  let deferredCeremonies: readonly CeremonyQueueItem[] = [];
+  let activeSceneryHotspots: readonly SceneryHotspotEntry[] = [];
+  let focusRevealCount = 0;
+  let lastFocusHintBanner: FocusHintBanner | null = null;
   const sceneryDebugOverlay: SceneryDebugOverlayController | null =
     sceneryDebugEnabled ? createSceneryDebugOverlay(container) : null;
   const sceneryAudio = createSceneryAudio();
@@ -533,6 +559,30 @@ function bootstrap(): void {
   };
   const buildAudio = createBuildAudio();
 
+  const syncHotspotsToResidents = (
+    nextHotspots: readonly SceneryHotspotEntry[],
+  ): void => {
+    activeSceneryHotspots = nextHotspots;
+    residentSystem?.setExternalHotspots(toWalkHotspotTargets(activeSceneryHotspots));
+  };
+
+  const flushDeferredCeremoniesIfReady = (): void => {
+    if (shouldDeferSceneryCeremony(focusModeActive, focusOverlayOpen)) {
+      return;
+    }
+    if (deferredCeremonies.length === 0) {
+      return;
+    }
+    const pending = deferredCeremonies;
+    deferredCeremonies = [];
+    sceneryCeremony.enqueue(pending, worldHistory.present);
+    sceneryCeremony.updateProjection(
+      cameraRig.camera,
+      window.innerWidth,
+      window.innerHeight,
+    );
+  };
+
   const refreshSceneryState = (): void => {
     const t0 = performance.now();
     currentSceneHits = detectScenes(worldHistory.present, { timeOfDay, weather });
@@ -562,13 +612,35 @@ function bootstrap(): void {
       }
     }
 
+    // Prune hotspots whose scene was demolished/lost or expired, then register newly formed scenes
+    const keptHotspots = activeSceneryHotspots.filter(
+      (entry) =>
+        entry.expiresAtSec > elapsed && activeSceneIds.has(entry.sceneId),
+    );
+    const hotspotsChangedByPrune = keptHotspots.length !== activeSceneryHotspots.length;
     if (diff.ceremonyEvents.length > 0) {
-      sceneryCeremony.enqueue(diff.ceremonyEvents, worldHistory.present);
-      sceneryCeremony.updateProjection(
-        cameraRig.camera,
-        window.innerWidth,
-        window.innerHeight,
+      const nextHotspots = registerSceneryHotspots(
+        keptHotspots,
+        diff.ceremonyEvents,
+        elapsed,
       );
+      syncHotspotsToResidents(nextHotspots);
+
+      if (shouldDeferSceneryCeremony(focusModeActive, focusOverlayOpen)) {
+        deferredCeremonies = appendDeferredCeremonies(
+          deferredCeremonies,
+          diff.ceremonyEvents,
+        );
+      } else {
+        sceneryCeremony.enqueue(diff.ceremonyEvents, worldHistory.present);
+        sceneryCeremony.updateProjection(
+          cameraRig.camera,
+          window.innerWidth,
+          window.innerHeight,
+        );
+      }
+    } else if (hotspotsChangedByPrune) {
+      syncHotspotsToResidents(keptHotspots);
     }
 
     sceneryDebugOverlay?.setHits(
@@ -883,6 +955,8 @@ function bootstrap(): void {
   let generatedTownCounter = 0;
 
   const replaceWholeTown = (nextWorld: JiangnanWorld, notice?: string): void => {
+    deferredCeremonies = [];
+    syncHotspotsToResidents([]);
     sceneryCeremony.clearQueue();
     const nextHist = pushHistory(worldHistory, nextWorld);
     applyHistoryState(nextHist, true);
@@ -1127,13 +1201,21 @@ function bootstrap(): void {
       uniqueSceneIds: Array.from(new Set(currentSceneHits.map((h) => h.sceneId))),
       foundCount: Object.keys(scenerySave.found).length,
       foundIds: Object.keys(scenerySave.found),
+      hints: scenerySave.hints,
       source: scenerySession.source,
       recoveredFromError: scenerySession.recoveredFromError,
       persistAllowed: sceneryPersistAllowed,
       debugOverlayActive: sceneryDebugOverlay !== null,
       detectMs: lastSceneryDetectMs,
       ceremony: sceneryCeremony.getState(),
+      deferredCeremonyCount: deferredCeremonies.length,
+      activeHotspotCount: activeSceneryHotspots.length,
+      lastFocusHint: lastFocusHintBanner,
       albumOpen: sceneryAlbumModal?.isOpen() ?? false,
+    }),
+    getFocusState: () => ({
+      active: focusModeActive,
+      overlayOpen: focusOverlayOpen,
     }),
     openSceneryAlbum: () => {
       residentBubble.close();
@@ -1156,6 +1238,10 @@ function bootstrap(): void {
       const stepDt = seconds / steps;
       for (let i = 0; i < steps; i += 1) {
         elapsed += stepDt;
+        const pruned = pruneExpiredSceneryHotspots(activeSceneryHotspots, elapsed);
+        if (pruned.changed) {
+          syncHotspotsToResidents(pruned.next);
+        }
         watercraft.update(elapsed);
         residentSystem.update(stepDt, elapsed, cameraRig.camera.quaternion);
       }
@@ -1378,14 +1464,29 @@ function bootstrap(): void {
   );
   controlBarRef = controlBar;
 
+  let focusBarRef: ReturnType<typeof createFocusBar> | null = null;
+
   const handleFocusComplete = (focusMinutes: number): void => {
+    const reveal = revealNextSceneryHint(scenerySave, focusRevealCount);
+    focusRevealCount += 1;
+    if (reveal.nextSave !== scenerySave) {
+      scenerySave = reveal.nextSave;
+      if (sceneryPersistAllowed) {
+        saveScenerySave(scenerySave);
+      }
+    }
+    lastFocusHintBanner = formatFocusHintBanner(reveal);
+    focusBarRef?.setSceneryHint(lastFocusHintBanner);
+    sceneryAlbumModal?.refresh();
+    syncControlBar();
+
     void requestChronicle({
       timeOfDay,
       weather,
       lanternCount: lanterns.getCount(),
       focusMinutes,
     }).then(({ result }) => {
-      focusBar.setChronicle(result);
+      focusBarRef?.setChronicle(result);
       poemInscription.setContent({
         title: '江南风物志',
         poemLines: result.poemLines,
@@ -1403,8 +1504,13 @@ function bootstrap(): void {
     },
     {
       onFocusModeChange: (active, progress, immediate) => {
+        focusModeActive = active;
+        if (active) {
+          sceneryCeremony.clearQueue();
+        }
         focusGrowth?.setFocusMode(active, progress, immediate);
         syncControlBar();
+        flushDeferredCeremoniesIfReady();
       },
       onFocusProgress: (progress, immediate) => {
         focusGrowth?.setProgress(progress, immediate);
@@ -1417,6 +1523,10 @@ function bootstrap(): void {
         }
       },
       onFocusComplete: handleFocusComplete,
+      onOverlayVisibilityChange: (visible) => {
+        focusOverlayOpen = visible;
+        flushDeferredCeremoniesIfReady();
+      },
       onToggleRainAudio: (enabled) => {
         ambientAudio.setRainEnabled(enabled);
       },
@@ -1428,6 +1538,10 @@ function bootstrap(): void {
       isGlobalShortcutBlocked: isAnyModalOpen,
     },
   );
+  focusBarRef = focusBar;
+  if (lastFocusHintBanner) {
+    focusBar.setSceneryHint(lastFocusHintBanner);
+  }
 
   const handleResize = (): void => {
     cameraRig.resize(window.innerWidth, window.innerHeight);
@@ -1466,13 +1580,20 @@ function bootstrap(): void {
 
   let rafId = 0;
   let lastTimestamp = performance.now();
-  let elapsed = 0;
 
   const renderLoop = (now: number): void => {
     rafId = window.requestAnimationFrame(renderLoop);
     const dt = Math.min(0.05, Math.max(0, (now - lastTimestamp) / 1000));
     lastTimestamp = now;
     elapsed += dt;
+
+    if (activeSceneryHotspots.length > 0 && elapsed - lastHotspotPruneSec >= 1.0) {
+      lastHotspotPruneSec = elapsed;
+      const pruned = pruneExpiredSceneryHotspots(activeSceneryHotspots, elapsed);
+      if (pruned.changed) {
+        syncHotspotsToResidents(pruned.next);
+      }
+    }
 
     atmosphere.update(dt);
     focusGrowth?.update(dt);
@@ -1511,6 +1632,8 @@ function bootstrap(): void {
 
   const handleUnload = (): void => {
     window.cancelAnimationFrame(rafId);
+    deferredCeremonies = [];
+    activeSceneryHotspots = [];
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('beforeunload', handleUnload);
     renderer.domElement.removeEventListener('pointerdown', handleCanvasPointerDown);

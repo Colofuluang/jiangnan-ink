@@ -1,4 +1,5 @@
 import type { ChronicleResult } from '../ai/localPoemEngine';
+import type { FocusHintBanner } from '../scenery';
 import { TimeOfDay } from '../style/palette';
 
 export type FocusStatus = 'idle' | 'running' | 'paused' | 'completed';
@@ -18,6 +19,7 @@ export interface FocusBarCallbacks {
   onFocusProgress: (progress: number, immediate: boolean) => void;
   onRunningStateChange: (running: boolean) => void;
   onFocusComplete?: (focusMinutes: number) => void;
+  onOverlayVisibilityChange?: (visible: boolean) => void;
   onToggleRainAudio: (enabled: boolean) => void;
   onToggleWaterAudio: (enabled: boolean) => void;
   getStageLabel: (progress: number) => string;
@@ -28,6 +30,8 @@ export interface FocusBarController {
   setTheme: (timeOfDay: TimeOfDay) => void;
   syncAudioState: (rainEnabled: boolean, waterEnabled: boolean) => void;
   setChronicle: (chronicle: ChronicleResult) => void;
+  setSceneryHint: (banner: FocusHintBanner | null) => void;
+  isOverlayOpen: () => boolean;
   dispose: () => void;
 }
 
@@ -271,6 +275,19 @@ export function createFocusBar(
   const cardMeta = document.createElement('p');
   cardMeta.className = 'ink-focus-card-meta';
 
+  const cardHintBox = document.createElement('div');
+  cardHintBox.className = 'ink-focus-card-hint';
+  cardHintBox.hidden = true;
+
+  const cardHintBadge = document.createElement('span');
+  cardHintBadge.className = 'ink-focus-card-hint-badge';
+
+  const cardHintText = document.createElement('p');
+  cardHintText.className = 'ink-focus-card-hint-text';
+
+  cardHintBox.appendChild(cardHintBadge);
+  cardHintBox.appendChild(cardHintText);
+
   const cardActions = document.createElement('div');
   cardActions.className = 'ink-focus-card-actions';
 
@@ -291,6 +308,7 @@ export function createFocusBar(
   cardInner.appendChild(cardTitle);
   cardInner.appendChild(cardQuote);
   cardInner.appendChild(cardMeta);
+  cardInner.appendChild(cardHintBox);
   cardInner.appendChild(cardActions);
   card.appendChild(cardInner);
   overlay.appendChild(card);
@@ -380,12 +398,34 @@ export function createFocusBar(
     cardMeta.textContent = chronicle.chatter;
   };
 
+  const setSceneryHint = (banner: FocusHintBanner | null): void => {
+    if (!banner) {
+      cardHintBox.hidden = true;
+      cardHintBox.removeAttribute('data-hint-status');
+      cardHintBadge.textContent = '';
+      cardHintText.textContent = '';
+      return;
+    }
+    cardHintBox.hidden = false;
+    cardHintBox.dataset.hintStatus = banner.status;
+    cardHintBadge.textContent = banner.badge;
+    cardHintText.textContent = banner.text;
+  };
+
+  const setOverlayVisible = (nextVisible: boolean): void => {
+    if (overlayVisible === nextVisible) {
+      return;
+    }
+    overlayVisible = nextVisible;
+    callbacks.onOverlayVisibilityChange?.(overlayVisible);
+  };
+
   const finishSession = (): void => {
     stopTick();
     status = 'completed';
     progress = 1;
     chronicleLoaded = false;
-    overlayVisible = true;
+    setOverlayVisible(true);
     callbacks.onFocusProgress(1, false);
     callbacks.onRunningStateChange(false);
     renderUI();
@@ -412,11 +452,12 @@ export function createFocusBar(
 
   const startOrResume = (): void => {
     if (status === 'idle' || status === 'completed') {
-      overlayVisible = false;
       customEditorOpen = false;
       progress = 0;
       status = 'running';
+      setSceneryHint(null);
       callbacks.onFocusModeChange(true, 0, false);
+      setOverlayVisible(false);
       callbacks.onRunningStateChange(true);
       startTick();
       renderUI();
@@ -443,8 +484,9 @@ export function createFocusBar(
     stopTick();
     status = 'idle';
     progress = 0;
-    overlayVisible = false;
+    setSceneryHint(null);
     callbacks.onFocusModeChange(false, 1, false);
+    setOverlayVisible(false);
     callbacks.onRunningStateChange(false);
     renderUI();
   };
@@ -536,16 +578,15 @@ export function createFocusBar(
   });
 
   bind(restartBtn, 'click', () => {
-    overlayVisible = false;
     status = 'idle';
     startOrResume();
   });
 
   bind(dismissBtn, 'click', () => {
-    overlayVisible = false;
     status = 'idle';
     progress = 0;
     callbacks.onFocusModeChange(false, 1, false);
+    setOverlayVisible(false);
     callbacks.onRunningStateChange(false);
     renderUI();
   });
@@ -576,10 +617,10 @@ export function createFocusBar(
       startOrResume();
     } else if (event.code === 'Escape' && overlayVisible) {
       event.preventDefault();
-      overlayVisible = false;
       status = 'idle';
       progress = 0;
       callbacks.onFocusModeChange(false, 1, false);
+      setOverlayVisible(false);
       callbacks.onRunningStateChange(false);
       renderUI();
     }
@@ -635,6 +676,8 @@ export function createFocusBar(
     setTheme,
     syncAudioState,
     setChronicle,
+    setSceneryHint,
+    isOverlayOpen: () => overlayVisible,
     dispose,
   };
 }

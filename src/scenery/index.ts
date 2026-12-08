@@ -7,15 +7,30 @@ export {
 } from './catalog';
 export { detectScenes } from './detect';
 export {
+  appendDeferredCeremonies,
   buildPostcardSceneOptions,
   diffSceneryTransitions,
+  formatFocusHintBanner,
   formatSceneryFoundTime,
+  getSceneHintVisibility,
   isSceneryPersistAllowed,
+  MAX_ACTIVE_SCENERY_HOTSPOTS,
+  pruneExpiredSceneryHotspots,
+  registerSceneryHotspots,
+  revealNextSceneryHint,
+  SCENERY_HOTSPOT_TTL_SECONDS,
+  shouldDeferSceneryCeremony,
+  toWalkHotspotTargets,
+  UNREVEALED_HINT_PLACEHOLDER,
 } from './progression';
 export type {
   CeremonyKind,
   CeremonyQueueItem,
+  FocusHintBanner,
   PostcardSceneOption,
+  SceneryHintRevealResult,
+  SceneryHotspotEntry,
+  SceneryHotspotWalkTarget,
   SceneryTransitionResult,
 } from './progression';
 export {

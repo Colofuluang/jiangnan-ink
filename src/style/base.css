@@ -415,6 +415,55 @@ canvas {
   margin-bottom: 6px;
 }
 
+.ink-focus-card-hint {
+  width: 100%;
+  margin: 4px 0 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px dashed rgba(184, 68, 56, 0.34);
+  background: rgba(184, 68, 56, 0.055);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  text-align: center;
+}
+
+.ink-focus-card-hint[hidden] {
+  display: none;
+}
+
+.ink-focus-card-hint-badge {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(184, 68, 56, 0.14);
+  color: #a63a30;
+  font-weight: 600;
+}
+
+.ink-focus-card-hint-text {
+  font-size: 13px;
+  line-height: 1.65;
+  letter-spacing: 0.08em;
+  color: #2b2725;
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-card-hint {
+  border-color: rgba(226, 180, 107, 0.34);
+  background: rgba(226, 180, 107, 0.08);
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-card-hint-badge {
+  background: rgba(226, 180, 107, 0.2);
+  color: #ebcb8c;
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-card-hint-text {
+  color: #ece6d9;
+}
+
 .ink-focus-card-actions {
   display: flex;
   align-items: center;
@@ -1420,6 +1469,32 @@ canvas {
   opacity: 0.62;
 }
 
+.ink-album-card.is-unfound.is-hinted {
+  border-color: rgba(184, 68, 56, 0.32);
+  background: rgba(184, 68, 56, 0.038);
+}
+
+.ink-album-card.is-unfound.is-hinted .ink-album-card-name {
+  opacity: 0.84;
+}
+
+.ink-album-card.is-unfound.is-hinted .ink-album-card-badge {
+  background: rgba(184, 68, 56, 0.14);
+  color: #a63a30;
+  opacity: 1;
+  font-weight: 600;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-card.is-unfound.is-hinted {
+  border-color: rgba(226, 180, 107, 0.34);
+  background: rgba(226, 180, 107, 0.065);
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-card.is-unfound.is-hinted .ink-album-card-badge {
+  background: rgba(226, 180, 107, 0.2);
+  color: #ebcb8c;
+}
+
 .ink-album-overlay[data-theme="night"] .ink-album-card.is-found .ink-album-card-badge {
   background: rgba(226, 180, 107, 0.18);
   color: #e6c17d;
@@ -1502,6 +1577,21 @@ canvas {
   line-height: 1.55;
   letter-spacing: 0.05em;
   opacity: 0.72;
+}
+
+.ink-album-card-hint.is-revealed {
+  opacity: 0.92;
+  font-weight: 500;
+  color: #362e2a;
+}
+
+.ink-album-card-hint.is-placeholder {
+  opacity: 0.56;
+  font-style: italic;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-card-hint.is-revealed {
+  color: #ebe4d5;
 }
 
 @media (max-width: 760px) {
