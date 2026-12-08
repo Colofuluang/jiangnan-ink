@@ -307,6 +307,99 @@ export function createCameraRig(
     clamp();
   };
 
+  /**
+   * Smoothly transitions into an unobstructed orthographic oblique focus view centered
+   * on a world anchor (framing ~focusCells cells around it). Position, target, and
+   * logZoom ease together; any pointer drag or wheel input immediately interrupts.
+   */
+  const flyToWorldPoint = (
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    focusCells = 6,
+    duration = 0.95,
+  ): void => {
+    const targetY = THREE.MathUtils.clamp(worldY, 1.4, CELL_SIZE * 2.0);
+    const endTarget = new THREE.Vector3(worldX, targetY, worldZ);
+
+    // Oblique Jiangnan miniature angle: yaw ~45°, pitch ~35°
+    const yaw = THREE.MathUtils.degToRad(45);
+    const pitch = THREE.MathUtils.degToRad(35);
+    const dist = span * 0.95;
+    const horiz = Math.cos(pitch) * dist;
+    const endPos = new THREE.Vector3(
+      endTarget.x + Math.sin(yaw) * horiz,
+      endTarget.y + Math.sin(pitch) * dist,
+      endTarget.z + Math.cos(yaw) * horiz,
+    );
+
+    // Compute orthographic zoom so ~focusCells (5~7 cells) comfortably fill the short viewport edge
+    const halfHeight = (Math.hypot(bounds.width, bounds.depth) * 0.62) / Math.min(1, currentAspect);
+    const desiredHalfExtent = Math.max(CELL_SIZE * 2.2, focusCells * CELL_SIZE * 0.56);
+    const shortHalfView = currentAspect >= 1 ? halfHeight : halfHeight * currentAspect;
+    const targetZoom = THREE.MathUtils.clamp(
+      shortHalfView / desiredHalfExtent,
+      controls.minZoom,
+      controls.maxZoom,
+    );
+    const endLogZoom = Math.log(targetZoom);
+
+    const wasOrtho = camera === orthographic;
+    const startPos = wasOrtho
+      ? camera.position.clone()
+      : endPos.clone().add(new THREE.Vector3(0, span * 0.14, span * 0.14));
+    const startTarget = controls.target.clone();
+    const startLogZoom = wasOrtho
+      ? Math.log(THREE.MathUtils.clamp(shownZoom, controls.minZoom, controls.maxZoom))
+      : Math.log(THREE.MathUtils.clamp(targetZoom * 0.68, controls.minZoom, controls.maxZoom));
+
+    activeOrthoMode = 'overview';
+    userAdjustedOrtho = true;
+
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = true;
+    camera = orthographic;
+    controls.object = camera;
+    controls.minPolarAngle = THREE.MathUtils.degToRad(5);
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(80);
+    controls.minDistance = span * 0.5;
+    controls.maxDistance = span * 2;
+    controls.minZoom = 0.55;
+    controls.maxZoom = 6;
+
+    if (duration > 0) {
+      logZoom = startLogZoom;
+      shownZoom = Math.exp(startLogZoom);
+      orthographic.zoom = shownZoom;
+      orthographic.updateProjectionMatrix();
+      camera.position.copy(startPos);
+      controls.target.copy(startTarget);
+      transition = {
+        startPos,
+        endPos,
+        startTarget,
+        endTarget,
+        startFov: perspective.fov,
+        endFov: perspective.fov,
+        startLogZoom,
+        endLogZoom,
+        elapsed: 0,
+        duration,
+      };
+    } else {
+      logZoom = endLogZoom;
+      shownZoom = targetZoom;
+      orthographic.zoom = shownZoom;
+      orthographic.updateProjectionMatrix();
+      camera.position.copy(endPos);
+      controls.target.copy(endTarget);
+      transition = null;
+    }
+    controls.update();
+    clamp();
+  };
+
   setPreset(initial, 0);
   return {
     get camera() { return camera; },
@@ -324,6 +417,7 @@ export function createCameraRig(
     update,
     setPreset,
     reframeOrtho,
+    flyToWorldPoint,
     setView,
     clamp,
     dispose: () => {

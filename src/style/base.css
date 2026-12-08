@@ -950,6 +950,596 @@ canvas {
   border-color: rgba(233, 227, 215, 0.3);
 }
 
+/* ================= Step 23: Postcard Scene Title Picker (Zero backdrop-filter) ================= */
+.ink-postcard-scene-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: rgba(38, 35, 33, 0.04);
+  border: 1px solid rgba(52, 49, 47, 0.14);
+}
+
+.ink-postcard-scene-picker[hidden] {
+  display: none;
+}
+
+.ink-postcard-overlay[data-theme="night"] .ink-postcard-scene-picker {
+  background: rgba(233, 227, 215, 0.06);
+  border-color: rgba(202, 216, 224, 0.18);
+}
+
+.ink-postcard-scene-label {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  opacity: 0.78;
+  white-space: nowrap;
+}
+
+.ink-postcard-scene-select {
+  flex: 1;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: inherit;
+  background: #f4efe6;
+  border: 1px solid rgba(52, 49, 47, 0.24);
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.ink-postcard-overlay[data-theme="night"] .ink-postcard-scene-select {
+  background: #18232c;
+  border-color: rgba(202, 216, 224, 0.28);
+  color: #ede6da;
+}
+
+/* ================= Step 23: Bottom Bar Scenery Album Button ================= */
+.ink-btn-scenery {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  opacity: 0.94;
+  color: #7c422c;
+  font-weight: 500;
+}
+
+.ink-control-bar[data-theme="night"] .ink-btn-scenery {
+  color: #e6c68f;
+}
+
+.ink-scenery-count {
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(124, 66, 44, 0.12);
+}
+
+.ink-control-bar[data-theme="night"] .ink-scenery-count {
+  background: rgba(230, 198, 143, 0.18);
+}
+
+/* ================= Step 23: Scenery Naming Ceremony Plaque ================= */
+.ink-scenery-ceremony-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ink-scenery-plaque {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 13px 11px;
+  border-radius: 6px;
+  background: rgba(244, 239, 230, 0.95);
+  border: 1px solid rgba(52, 49, 47, 0.34);
+  box-shadow: 0 10px 28px rgba(38, 35, 33, 0.22), inset 0 0 0 3px rgba(244, 239, 230, 0.92), inset 0 0 0 4px rgba(52, 49, 47, 0.14);
+  color: #262321;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 0.34s ease;
+}
+
+.ink-scenery-plaque[hidden] {
+  display: none;
+}
+
+.ink-scenery-plaque.is-visible {
+  opacity: 1;
+}
+
+.ink-scenery-plaque.is-revisit {
+  padding: 9px 11px 8px;
+  background: rgba(244, 239, 230, 0.84);
+  border-color: rgba(52, 49, 47, 0.22);
+  box-shadow: 0 6px 18px rgba(38, 35, 33, 0.12);
+}
+
+.ink-scenery-plaque.is-revisit.is-visible {
+  opacity: 0.88;
+}
+
+.ink-scenery-plaque.is-exiting {
+  opacity: 0;
+}
+
+.ink-scenery-ceremony-layer[data-theme="night"] .ink-scenery-plaque {
+  background: rgba(27, 39, 49, 0.94);
+  border-color: rgba(214, 204, 184, 0.32);
+  box-shadow: 0 12px 32px rgba(6, 10, 14, 0.56), inset 0 0 0 3px rgba(27, 39, 49, 0.92), inset 0 0 0 4px rgba(214, 204, 184, 0.14);
+  color: #ede6da;
+}
+
+.ink-scenery-ceremony-layer[data-theme="night"] .ink-scenery-plaque.is-revisit {
+  background: rgba(27, 39, 49, 0.82);
+}
+
+.ink-scenery-plaque-tag {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: #8f362d;
+  opacity: 0.9;
+  white-space: nowrap;
+}
+
+.ink-scenery-ceremony-layer[data-theme="night"] .ink-scenery-plaque-tag {
+  color: #e6c17d;
+}
+
+.ink-scenery-plaque.is-revisit .ink-scenery-plaque-tag {
+  color: inherit;
+  opacity: 0.62;
+}
+
+.ink-scenery-plaque-body {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ink-scenery-plaque-name {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  line-height: 1.15;
+  padding-left: 4px;
+  border-left: 1px solid rgba(52, 49, 47, 0.16);
+}
+
+.ink-scenery-ceremony-layer[data-theme="night"] .ink-scenery-plaque-name {
+  border-left-color: rgba(233, 227, 215, 0.18);
+}
+
+.ink-scenery-plaque.is-revisit .ink-scenery-plaque-name {
+  font-size: 16px;
+  font-weight: 500;
+  border-left: none;
+  padding-left: 0;
+}
+
+.ink-scenery-plaque-poem {
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.ink-scenery-plaque.is-revisit .ink-scenery-plaque-poem {
+  display: none;
+}
+
+.ink-scenery-plaque-line {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  line-height: 1.25;
+  opacity: 0.78;
+}
+
+.ink-scenery-plaque-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  width: 24px;
+  padding: 4px 2px;
+  border-radius: 3px;
+  border: 1.6px solid #b84438;
+  background: rgba(184, 68, 56, 0.1);
+  color: #b84438;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1;
+}
+
+.ink-scenery-plaque-seal[hidden] {
+  display: none;
+}
+
+.ink-scenery-plaque.is-unlock.is-visible .ink-scenery-plaque-seal {
+  animation: ink-cinnabar-stamp 0.56s cubic-bezier(0.22, 1.28, 0.36, 1) 0.16s both;
+}
+
+@keyframes ink-cinnabar-stamp {
+  0% {
+    opacity: 0;
+    transform: translateY(-16px) scale(1.65) rotate(-8deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(1px) scale(0.95) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(-3deg);
+  }
+}
+
+.ink-scenery-plaque-stem {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1.5px;
+  height: 14px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, rgba(184, 68, 56, 0.75), rgba(184, 68, 56, 0));
+}
+
+.ink-scenery-plaque.is-revisit .ink-scenery-plaque-stem {
+  background: linear-gradient(180deg, rgba(52, 49, 47, 0.35), rgba(52, 49, 47, 0));
+}
+
+/* ================= Step 23: 《景谱》 Scenery Album Modal ================= */
+.ink-album-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 46;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(34, 32, 30, 0.42);
+  padding: 18px;
+}
+
+.ink-album-overlay[hidden] {
+  display: none;
+}
+
+.ink-album-book {
+  width: min(920px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border-radius: 14px;
+  background: #f4efe6;
+  border: 1px solid rgba(52, 49, 47, 0.3);
+  box-shadow: 0 24px 64px rgba(26, 24, 22, 0.34);
+  color: #262321;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-book {
+  background: #1f2c36;
+  border-color: rgba(202, 216, 224, 0.28);
+  box-shadow: 0 24px 64px rgba(6, 10, 14, 0.64);
+  color: #ede6da;
+}
+
+.ink-album-book-inner {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(88vh - 22px);
+  padding: 16px 18px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(52, 49, 47, 0.16);
+  gap: 14px;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-book-inner {
+  border-color: rgba(233, 227, 215, 0.16);
+}
+
+.ink-album-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(52, 49, 47, 0.14);
+  flex-shrink: 0;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-header {
+  border-bottom-color: rgba(233, 227, 215, 0.16);
+}
+
+.ink-album-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ink-album-header-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  border: 1.8px solid #b84438;
+  background: rgba(184, 68, 56, 0.09);
+  color: #b84438;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-header-seal {
+  border-color: #e2b46b;
+  background: rgba(226, 180, 107, 0.12);
+  color: #e2b46b;
+}
+
+.ink-album-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+}
+
+.ink-album-progress {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  opacity: 0.72;
+  margin-top: 3px;
+}
+
+.ink-album-spread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+  gap: 18px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
+}
+
+.ink-album-spine {
+  background: linear-gradient(
+    180deg,
+    rgba(52, 49, 47, 0.04),
+    rgba(52, 49, 47, 0.22) 20%,
+    rgba(52, 49, 47, 0.22) 80%,
+    rgba(52, 49, 47, 0.04)
+  );
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-spine {
+  background: linear-gradient(
+    180deg,
+    rgba(233, 227, 215, 0.04),
+    rgba(233, 227, 215, 0.2) 20%,
+    rgba(233, 227, 215, 0.2) 80%,
+    rgba(233, 227, 215, 0.04)
+  );
+}
+
+.ink-album-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ink-album-card {
+  padding: 11px 13px;
+  border-radius: 8px;
+  border: 1px solid rgba(52, 49, 47, 0.16);
+  background: rgba(255, 252, 246, 0.62);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ink-album-card.is-unfound {
+  background: rgba(38, 35, 33, 0.03);
+  border-style: dashed;
+  border-color: rgba(52, 49, 47, 0.2);
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-card {
+  background: rgba(255, 250, 240, 0.05);
+  border-color: rgba(202, 216, 224, 0.18);
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-card.is-unfound {
+  background: rgba(12, 18, 24, 0.24);
+  border-color: rgba(202, 216, 224, 0.16);
+}
+
+.ink-album-card-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ink-album-card-index {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  opacity: 0.56;
+  flex-shrink: 0;
+}
+
+.ink-album-card-name {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  flex: 1;
+  min-width: 0;
+}
+
+.ink-album-card.is-unfound .ink-album-card-name {
+  opacity: 0.62;
+  font-weight: 500;
+}
+
+.ink-album-card-badge {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(184, 68, 56, 0.12);
+  color: #a63a30;
+  white-space: nowrap;
+}
+
+.ink-album-card.is-unfound .ink-album-card-badge {
+  background: rgba(52, 49, 47, 0.08);
+  color: inherit;
+  opacity: 0.62;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-card.is-found .ink-album-card-badge {
+  background: rgba(226, 180, 107, 0.18);
+  color: #e6c17d;
+}
+
+.ink-album-card-poem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  opacity: 0.88;
+}
+
+.ink-album-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dotted rgba(52, 49, 47, 0.14);
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-card-foot {
+  border-top-color: rgba(233, 227, 215, 0.14);
+}
+
+.ink-album-card-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  opacity: 0.62;
+}
+
+.ink-album-goto {
+  opacity: 1;
+  color: #f4efe6;
+  background: #34312f;
+  padding: 4px 11px;
+}
+
+.ink-album-goto:hover:not(:disabled) {
+  background: #b84438;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-goto {
+  color: #1f2c36;
+  background: #e2b46b;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-goto:hover:not(:disabled) {
+  background: #efc580;
+}
+
+.ink-album-unfound-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ink-album-silhouette-wrap {
+  width: 68px;
+  height: 44px;
+  border-radius: 6px;
+  background: rgba(52, 49, 47, 0.05);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #4e5961;
+}
+
+.ink-album-overlay[data-theme="night"] .ink-album-silhouette-wrap {
+  background: rgba(233, 227, 215, 0.06);
+  color: #b7c8d1;
+}
+
+.ink-album-card-hint {
+  font-size: 12px;
+  line-height: 1.55;
+  letter-spacing: 0.05em;
+  opacity: 0.72;
+}
+
+@media (max-width: 760px) {
+  .ink-album-overlay {
+    padding: 12px;
+  }
+
+  .ink-album-book {
+    width: 100%;
+    max-height: 90vh;
+    padding: 8px;
+  }
+
+  .ink-album-book-inner {
+    max-height: calc(90vh - 18px);
+    padding: 12px 12px 10px;
+    gap: 10px;
+  }
+
+  .ink-album-spread {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding-right: 0;
+  }
+
+  .ink-album-spine {
+    display: none;
+  }
+
+  .ink-album-title {
+    font-size: 16px;
+  }
+
+  .ink-album-progress {
+    font-size: 11px;
+  }
+}
+
 /* ================= Step 8: Minimalist 5-Brush Builder Toolbar & Hint ================= */
 .ink-btn-build {
   opacity: 0.94;

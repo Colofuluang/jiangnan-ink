@@ -8,6 +8,8 @@ export interface ControlBarState {
   viewMode: ViewMode;
   buildMode: boolean;
   lanternCount: number;
+  sceneryFoundCount: number;
+  sceneryTotalCount: number;
 }
 
 export interface ControlBarCallbacks {
@@ -16,6 +18,7 @@ export interface ControlBarCallbacks {
   onReleaseLantern: () => void;
   onViewChange: (viewMode: ViewMode) => void;
   onToggleBuildMode: () => void;
+  onOpenSceneryAlbum: () => void;
   onOpenPoemModal: () => void;
   onOpenPostcardModal: () => void;
   isGlobalShortcutBlocked?: () => boolean;
@@ -158,7 +161,24 @@ export function createControlBar(
   nav.appendChild(buildGroup);
   nav.appendChild(createDivider());
 
-  // 6. 以诗造景
+  // 6. 景谱册页
+  const sceneryGroup = createGroup();
+  const sceneryBtn = document.createElement('button');
+  sceneryBtn.type = 'button';
+  sceneryBtn.className = 'ink-btn ink-btn-scenery';
+  sceneryBtn.dataset.action = 'open-scenery-album';
+  const sceneryLabel = document.createElement('span');
+  sceneryLabel.textContent = '景谱';
+  const sceneryBadge = document.createElement('span');
+  sceneryBadge.className = 'ink-scenery-count';
+  sceneryBtn.appendChild(sceneryLabel);
+  sceneryBtn.appendChild(sceneryBadge);
+  bindClick(sceneryBtn, () => callbacks.onOpenSceneryAlbum());
+  sceneryGroup.appendChild(sceneryBtn);
+  nav.appendChild(sceneryGroup);
+  nav.appendChild(createDivider());
+
+  // 7. 以诗造景
   const poemGroup = createGroup();
   const poemBtn = document.createElement('button');
   poemBtn.type = 'button';
@@ -255,6 +275,8 @@ export function createControlBar(
     lanternBadge.textContent =
       state.lanternCount > 0 ? String(state.lanternCount) : '';
     lanternBadge.style.display = state.lanternCount > 0 ? 'inline-block' : 'none';
+
+    sceneryBadge.textContent = `${state.sceneryFoundCount}/${state.sceneryTotalCount}`;
   };
 
   syncState(initialState);

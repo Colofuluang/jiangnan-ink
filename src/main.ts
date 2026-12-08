@@ -9,6 +9,7 @@ import {
 import { requestChronicle, requestPoemToScene } from './ai/poemClient';
 import { createAmbientAudio } from './audio/ambientAudio';
 import { createBuildAudio } from './audio/buildAudio';
+import { createSceneryAudio } from './audio/sceneryAudio';
 import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
 import { createRainSystem } from './life/rain';
@@ -59,15 +60,26 @@ import { createPoemInscription } from './ui/poemInscription';
 import { createPoemModal } from './ui/poemModal';
 import { createPostcardModal } from './ui/postcardModal';
 import { createResidentBubble } from './ui/residentBubble';
+import { createSceneryAlbumModal } from './ui/sceneryAlbumModal';
+import {
+  createSceneryCeremony,
+  SceneryCeremonyStateSnapshot,
+} from './ui/sceneryCeremony';
 import {
   createSceneryDebugOverlay,
   SceneryDebugOverlayController,
 } from './ui/sceneryDebugOverlay';
 import {
+  buildPostcardSceneOptions,
   detectScenes,
+  diffSceneryTransitions,
+  isSceneryPersistAllowed,
   loadSessionScenery,
   parseSceneryDebugParam,
+  saveScenerySave,
+  SCENERY_CATALOG,
   SceneHit,
+  SceneId,
   ScenerySaveData,
 } from './scenery';
 import { createDefaultTown, createEmptyTown, createShowcaseTown } from './world/blueprints';
@@ -81,6 +93,7 @@ import {
 import {
   applyEdit,
   Facing,
+  gridToWorld,
   JiangnanWorld,
   TerrainType,
   WorldEditAction,
@@ -139,7 +152,12 @@ declare global {
         persistAllowed: boolean;
         debugOverlayActive: boolean;
         detectMs: number;
+        ceremony: SceneryCeremonyStateSnapshot;
+        albumOpen: boolean;
       };
+      openSceneryAlbum: () => void;
+      closeSceneryAlbum: () => void;
+      openPostcardWithScene: (optionId?: string) => void;
       getResidentSimStats: () => ResidentSimulationStats | null;
       stepResidents: (seconds: number) => ResidentSimulationStats | null;
       openResidentBubbleByRole: (role?: string) => { id: string; role: string; text: string } | null;
@@ -308,11 +326,24 @@ function bootstrap(): void {
   const openPostcardInitially = params.get('postcard') === '1';
   const sceneryDebugEnabled = parseSceneryDebugParam(window.location.search);
   const scenerySession = loadSessionScenery(window.location.search);
-  const scenerySave: ScenerySaveData = scenerySession.data;
+  const sceneryPersistAllowed = isSceneryPersistAllowed(
+    scenerySession.persistAllowed,
+    townParam,
+    peopleParam,
+  );
+  let scenerySave: ScenerySaveData = scenerySession.data;
+  let activeSceneIds: ReadonlySet<SceneId> = new Set<SceneId>();
+  let sceneryBaselineInitialized = false;
   let currentSceneHits: SceneHit[] = [];
   let lastSceneryDetectMs = 0;
   const sceneryDebugOverlay: SceneryDebugOverlayController | null =
     sceneryDebugEnabled ? createSceneryDebugOverlay(container) : null;
+  const sceneryAudio = createSceneryAudio();
+  const sceneryCeremony = createSceneryCeremony(container, timeOfDay, {
+    onUnlockPresented: () => {
+      sceneryAudio.playChime();
+    },
+  });
 
   const scene = new THREE.Scene();
 
@@ -506,12 +537,50 @@ function bootstrap(): void {
     const t0 = performance.now();
     currentSceneHits = detectScenes(worldHistory.present, { timeOfDay, weather });
     lastSceneryDetectMs = performance.now() - t0;
+
+    const isInitialBaseline = !sceneryBaselineInitialized;
+    const diff = diffSceneryTransitions(
+      activeSceneIds,
+      currentSceneHits,
+      scenerySave,
+      new Date().toISOString(),
+      {
+        isInitialBaseline,
+        seedFoundOnBaseline:
+          isInitialBaseline &&
+          scenerySession.source !== 'url-reset' &&
+          townParam === null,
+      },
+    );
+    activeSceneIds = diff.nextActiveIds;
+    sceneryBaselineInitialized = true;
+
+    if (diff.nextSave !== scenerySave) {
+      scenerySave = diff.nextSave;
+      if (sceneryPersistAllowed) {
+        saveScenerySave(scenerySave);
+      }
+    }
+
+    if (diff.ceremonyEvents.length > 0) {
+      sceneryCeremony.enqueue(diff.ceremonyEvents, worldHistory.present);
+      sceneryCeremony.updateProjection(
+        cameraRig.camera,
+        window.innerWidth,
+        window.innerHeight,
+      );
+    }
+
     sceneryDebugOverlay?.setHits(
       worldHistory.present,
       currentSceneHits,
       scenerySave,
       lastSceneryDetectMs,
     );
+    sceneryAlbumModal?.refresh();
+    if (controlBarRef) {
+      syncControlBar();
+    }
   };
 
   const applyHistoryState = (
@@ -567,13 +636,18 @@ function bootstrap(): void {
     atmosphere.setOrthographic(cameraRig.isOrthographic);
   };
 
+  let controlBarRef: ReturnType<typeof createControlBar> | null = null;
+  let sceneryAlbumModal: ReturnType<typeof createSceneryAlbumModal> | null = null;
+
   const syncControlBar = (): void => {
-    controlBar.syncState({
+    controlBarRef?.syncState({
       timeOfDay,
       weather,
       viewMode,
       buildMode,
       lanternCount: lanterns.getCount(),
+      sceneryFoundCount: Object.keys(scenerySave.found).length,
+      sceneryTotalCount: SCENERY_CATALOG.length,
     });
   };
 
@@ -604,6 +678,8 @@ function bootstrap(): void {
     poemInscription.setTheme(timeOfDay);
     poemModal.setTheme(timeOfDay);
     postcardModal.setTheme(timeOfDay);
+    sceneryCeremony.setTheme(timeOfDay);
+    sceneryAlbumModal?.setTheme(timeOfDay);
     builderInput.setTheme(timeOfDay);
     refreshSceneryState();
     syncBuildToolbar();
@@ -687,10 +763,39 @@ function bootstrap(): void {
         weather,
       };
     },
+    getSceneOptions: () =>
+      buildPostcardSceneOptions(
+        poemInscription.getContent(),
+        currentSceneHits,
+        scenerySave,
+      ),
+  });
+
+  sceneryAlbumModal = createSceneryAlbumModal(container, timeOfDay, {
+    getAlbumData: () => ({
+      save: scenerySave,
+      activeHits: currentSceneHits,
+    }),
+    onGoToAnchor: (_sceneId, anchor) => {
+      residentBubble.close();
+      builderInput.hidePreview();
+      if (buildMode) {
+        buildMode = false;
+        builderInput.setEnabled(false);
+        syncBuildToolbar();
+      }
+      viewMode = 'overview';
+      const wp = gridToWorld(worldHistory.present, anchor[0], anchor[1]);
+      cameraRig.flyToWorldPoint(wp.x, 1.8, wp.z, 6, 0.95);
+      atmosphere.setOrthographic(true);
+      syncControlBar();
+    },
   });
 
   const isAnyModalOpen = (): boolean =>
-    poemModal.isOpen() || postcardModal.isOpen();
+    poemModal.isOpen() ||
+    postcardModal.isOpen() ||
+    (sceneryAlbumModal?.isOpen() ?? false);
 
   const playSoundForAction = (action: WorldEditAction): void => {
     if (action.kind === 'clearStructure') {
@@ -778,6 +883,7 @@ function bootstrap(): void {
   let generatedTownCounter = 0;
 
   const replaceWholeTown = (nextWorld: JiangnanWorld, notice?: string): void => {
+    sceneryCeremony.clearQueue();
     const nextHist = pushHistory(worldHistory, nextWorld);
     applyHistoryState(nextHist, true);
     cameraRig.reframeOrtho(computeBuiltContentBounds(nextWorld), 0.75);
@@ -1023,10 +1129,25 @@ function bootstrap(): void {
       foundIds: Object.keys(scenerySave.found),
       source: scenerySession.source,
       recoveredFromError: scenerySession.recoveredFromError,
-      persistAllowed: scenerySession.persistAllowed,
+      persistAllowed: sceneryPersistAllowed,
       debugOverlayActive: sceneryDebugOverlay !== null,
       detectMs: lastSceneryDetectMs,
+      ceremony: sceneryCeremony.getState(),
+      albumOpen: sceneryAlbumModal?.isOpen() ?? false,
     }),
+    openSceneryAlbum: () => {
+      residentBubble.close();
+      builderInput.hidePreview();
+      sceneryAlbumModal?.open();
+    },
+    closeSceneryAlbum: () => {
+      sceneryAlbumModal?.close();
+    },
+    openPostcardWithScene: (optionId?: string) => {
+      residentBubble.close();
+      builderInput.hidePreview();
+      postcardModal.open(optionId);
+    },
     getResidentSimStats: () =>
       residentSystem ? residentSystem.getStats() : null,
     stepResidents: (seconds: number) => {
@@ -1200,6 +1321,8 @@ function bootstrap(): void {
       viewMode,
       buildMode,
       lanternCount: lanterns.getCount(),
+      sceneryFoundCount: Object.keys(scenerySave.found).length,
+      sceneryTotalCount: SCENERY_CATALOG.length,
     },
     {
       onTimeChange: (nextTime) => {
@@ -1235,6 +1358,11 @@ function bootstrap(): void {
       onToggleBuildMode: () => {
         setBuildMode(!buildMode, true);
       },
+      onOpenSceneryAlbum: () => {
+        residentBubble.close();
+        builderInput.hidePreview();
+        sceneryAlbumModal?.open();
+      },
       onOpenPoemModal: () => {
         residentBubble.close();
         builderInput.hidePreview();
@@ -1248,6 +1376,7 @@ function bootstrap(): void {
       isGlobalShortcutBlocked: isAnyModalOpen,
     },
   );
+  controlBarRef = controlBar;
 
   const handleFocusComplete = (focusMinutes: number): void => {
     void requestChronicle({
@@ -1366,6 +1495,11 @@ function bootstrap(): void {
 
     grounding?.update(elapsed, !townBuilder.isAnimating());
     cameraRig.update(dt);
+    sceneryCeremony.updateProjection(
+      cameraRig.camera,
+      window.innerWidth,
+      window.innerHeight,
+    );
     sceneryDebugOverlay?.updateProjection(
       cameraRig.camera,
       window.innerWidth,
@@ -1382,6 +1516,9 @@ function bootstrap(): void {
     renderer.domElement.removeEventListener('pointerdown', handleCanvasPointerDown);
     renderer.domElement.removeEventListener('pointerup', handleCanvasPointerUp);
     residentBubble.dispose();
+    sceneryCeremony.dispose();
+    sceneryAlbumModal?.dispose();
+    sceneryAudio.dispose();
     sceneryDebugOverlay?.dispose();
     builderInput.dispose();
     buildToolbar.dispose();

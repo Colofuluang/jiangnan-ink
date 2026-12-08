@@ -7,6 +7,18 @@ export {
 } from './catalog';
 export { detectScenes } from './detect';
 export {
+  buildPostcardSceneOptions,
+  diffSceneryTransitions,
+  formatSceneryFoundTime,
+  isSceneryPersistAllowed,
+} from './progression';
+export type {
+  CeremonyKind,
+  CeremonyQueueItem,
+  PostcardSceneOption,
+  SceneryTransitionResult,
+} from './progression';
+export {
   createAllFoundScenerySave,
   createEmptyScenerySave,
   loadScenerySave,

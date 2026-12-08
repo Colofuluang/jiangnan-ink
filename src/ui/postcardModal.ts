@@ -1,3 +1,4 @@
+import type { PostcardSceneOption } from '../scenery';
 import type { TimeOfDay, WeatherType } from '../style/palette';
 import type { InscriptionData } from './poemInscription';
 
@@ -10,13 +11,15 @@ export interface PostcardSnapshotData {
 
 export interface PostcardModalCallbacks {
   onCaptureSnapshot: () => PostcardSnapshotData;
+  getSceneOptions?: () => readonly PostcardSceneOption[];
 }
 
 export interface PostcardModalController {
-  open: () => void;
+  open: (initialOptionId?: string) => void;
   close: () => void;
   isOpen: () => boolean;
   setTheme: (timeOfDay: TimeOfDay) => void;
+  selectSceneOption: (optionId: string) => boolean;
   dispose: () => void;
 }
 
@@ -406,6 +409,8 @@ export function createPostcardModal(
   let currentObjectUrl: string | null = null;
   let currentFilename = 'jiangnan-postcard.png';
   let renderSeq = 0;
+  let sceneOptions: readonly PostcardSceneOption[] = [];
+  let selectedOptionId = 'current';
 
   const overlay = document.createElement('div');
   overlay.className = 'ink-postcard-overlay';
@@ -447,6 +452,24 @@ export function createPostcardModal(
   header.appendChild(headingWrap);
   header.appendChild(closeIconBtn);
 
+  // Scenery title selector strip (outside the pure Canvas 2D stage, zero backdrop-filter)
+  const scenePickerRow = document.createElement('div');
+  scenePickerRow.className = 'ink-postcard-scene-picker';
+  scenePickerRow.hidden = true;
+
+  const scenePickerLabel = document.createElement('label');
+  scenePickerLabel.className = 'ink-postcard-scene-label';
+  scenePickerLabel.htmlFor = 'ink-postcard-scene-select';
+  scenePickerLabel.textContent = '题名景致';
+
+  const sceneSelect = document.createElement('select');
+  sceneSelect.id = 'ink-postcard-scene-select';
+  sceneSelect.className = 'ink-postcard-scene-select';
+  sceneSelect.setAttribute('aria-label', '选择明信片景名与题诗');
+
+  scenePickerRow.appendChild(scenePickerLabel);
+  scenePickerRow.appendChild(sceneSelect);
+
   // Independent preview stage container (separated from action buttons, zero backdrop-filter)
   const stage = document.createElement('div');
   stage.className = 'ink-postcard-stage';
@@ -487,6 +510,7 @@ export function createPostcardModal(
   footer.appendChild(actions);
 
   inner.appendChild(header);
+  inner.appendChild(scenePickerRow);
   inner.appendChild(stage);
   inner.appendChild(footer);
   card.appendChild(inner);
@@ -502,16 +526,63 @@ export function createPostcardModal(
     downloadBtn.disabled = true;
   };
 
-  const generatePostcard = (): void => {
+  const syncScenePicker = (preferredOptionId?: string): void => {
+    sceneOptions = callbacks.getSceneOptions ? callbacks.getSceneOptions() : [];
+    while (sceneSelect.firstChild) {
+      sceneSelect.removeChild(sceneSelect.firstChild);
+    }
+    if (sceneOptions.length <= 1) {
+      scenePickerRow.hidden = true;
+      selectedOptionId = 'current';
+      return;
+    }
+
+    scenePickerRow.hidden = false;
+    for (const opt of sceneOptions) {
+      const optEl = document.createElement('option');
+      optEl.value = opt.id;
+      optEl.textContent = opt.label;
+      sceneSelect.appendChild(optEl);
+    }
+
+    if (
+      preferredOptionId &&
+      sceneOptions.some((opt) => opt.id === preferredOptionId)
+    ) {
+      selectedOptionId = preferredOptionId;
+    } else if (!sceneOptions.some((opt) => opt.id === selectedOptionId)) {
+      selectedOptionId = sceneOptions[0]?.id ?? 'current';
+    }
+    sceneSelect.value = selectedOptionId;
+  };
+
+  const resolveEffectiveSnapshot = (
+    baseSnapshot: PostcardSnapshotData,
+  ): PostcardSnapshotData => {
+    const chosen = sceneOptions.find((opt) => opt.id === selectedOptionId);
+    if (!chosen || chosen.id === 'current') {
+      return baseSnapshot;
+    }
+    return {
+      ...baseSnapshot,
+      inscription: {
+        title: chosen.title,
+        poemLines: [...chosen.poemLines],
+        seal: chosen.seal,
+      },
+    };
+  };
+
+  const renderFromSnapshot = (baseSnapshot: PostcardSnapshotData): void => {
     const seq = ++renderSeq;
     revokeCurrentUrl();
     statusEl.textContent = '正在研墨装裱宣纸明信片…';
 
     try {
-      const snapshot = callbacks.onCaptureSnapshot();
+      const effectiveSnapshot = resolveEffectiveSnapshot(baseSnapshot);
       const now = new Date();
       currentFilename = `jiangnan-postcard-${formatFileTimestamp(now)}.png`;
-      const composedCanvas = renderPostcardCanvas(snapshot, now);
+      const composedCanvas = renderPostcardCanvas(effectiveSnapshot, now);
 
       composedCanvas.toBlob((blob) => {
         if (seq !== renderSeq || !visible) {
@@ -525,16 +596,26 @@ export function createPostcardModal(
         currentObjectUrl = nextUrl;
         previewImg.src = nextUrl;
         downloadBtn.disabled = false;
-        statusEl.textContent = `已生成「${snapshot.inscription.title}」· ${POSTCARD_WIDTH}×${POSTCARD_HEIGHT} PNG`;
+        statusEl.textContent = `已生成「${effectiveSnapshot.inscription.title}」· ${POSTCARD_WIDTH}×${POSTCARD_HEIGHT} PNG`;
       }, 'image/png');
     } catch {
       statusEl.textContent = '取景失败，请稍后重试';
     }
   };
 
-  const open = (): void => {
+  const generatePostcard = (): void => {
+    try {
+      const snapshot = callbacks.onCaptureSnapshot();
+      renderFromSnapshot(snapshot);
+    } catch {
+      statusEl.textContent = '取景失败，请稍后重试';
+    }
+  };
+
+  const open = (initialOptionId?: string): void => {
     visible = true;
     overlay.hidden = false;
+    syncScenePicker(initialOptionId);
     generatePostcard();
     window.requestAnimationFrame(() => {
       downloadBtn.focus();
@@ -547,6 +628,18 @@ export function createPostcardModal(
     renderSeq += 1;
     revokeCurrentUrl();
     statusEl.textContent = '';
+  };
+
+  const selectSceneOption = (optionId: string): boolean => {
+    if (!sceneOptions.some((opt) => opt.id === optionId)) {
+      return false;
+    }
+    selectedOptionId = optionId;
+    sceneSelect.value = optionId;
+    if (visible) {
+      generatePostcard();
+    }
+    return true;
   };
 
   const triggerDownload = (): void => {
@@ -564,8 +657,12 @@ export function createPostcardModal(
   };
 
   bind(closeIconBtn, 'click', close);
+  bind(sceneSelect, 'change', () => {
+    selectSceneOption(sceneSelect.value);
+  });
   bind(recaptureBtn, 'click', () => {
     if (visible) {
+      syncScenePicker(selectedOptionId);
       generatePostcard();
     }
   });
@@ -605,6 +702,7 @@ export function createPostcardModal(
     setTheme: (timeOfDay: TimeOfDay) => {
       overlay.dataset.theme = timeOfDay;
     },
+    selectSceneOption,
     dispose: () => {
       for (const fn of cleanups) {
         fn();
