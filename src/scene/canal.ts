@@ -6,8 +6,8 @@ import {
   createCanalWaterTexture,
   createStoneMasonryTexture,
 } from '../style/textures';
-import { attachInkEdges, createMatteMaterial } from './inkHelper';
-import { STAGE_LAYOUT } from './layout';
+import { createMatteMaterial } from './inkHelper';
+import { WORLD_FOOTPRINT, STAGE_LAYOUT } from './layout';
 
 export interface CanalController {
   group: THREE.Group;
@@ -44,7 +44,6 @@ function createWatersideStairs(
     );
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    attachInkEdges(mesh, 35, 0.32);
     group.add(mesh);
   }
 
@@ -61,7 +60,6 @@ function createWatersideStairs(
     );
     cheek.castShadow = true;
     cheek.receiveShadow = true;
-    attachInkEdges(cheek, 30, 0.34);
     group.add(cheek);
   }
 
@@ -92,9 +90,9 @@ export function createCanalStage(
     color: INK_PALETTE.canalBed,
     roughness: 0.98,
   });
-  const riverBed = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), bedMat);
+  const riverBed = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_FOOTPRINT.width, WORLD_FOOTPRINT.depth), bedMat);
   riverBed.rotation.x = -Math.PI / 2;
-  riverBed.position.y = riverBedY;
+  riverBed.position.set(WORLD_FOOTPRINT.centerX, riverBedY, WORLD_FOOTPRINT.centerZ);
   group.add(riverBed);
 
   const waterTex = createCanalWaterTexture();
@@ -106,9 +104,9 @@ export function createCanalStage(
     transparent: true,
     opacity: 0.9,
   });
-  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), waterMat);
+  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_FOOTPRINT.width, WORLD_FOOTPRINT.depth), waterMat);
   waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.y = waterY;
+  waterMesh.position.set(WORLD_FOOTPRINT.centerX, waterY, WORLD_FOOTPRINT.centerZ);
   waterMesh.receiveShadow = true;
   group.add(waterMesh);
 
@@ -211,7 +209,6 @@ export function createCanalStage(
     );
     wall.castShadow = true;
     wall.receiveShadow = true;
-    attachInkEdges(wall, 32, 0.34);
     group.add(wall);
 
     const coping = new THREE.Mesh(
@@ -225,7 +222,6 @@ export function createCanalStage(
     );
     coping.castShadow = true;
     coping.receiveShadow = true;
-    attachInkEdges(coping, 30, 0.36);
     group.add(coping);
 
     const endCoping = new THREE.Mesh(
@@ -239,7 +235,6 @@ export function createCanalStage(
     );
     endCoping.castShadow = true;
     endCoping.receiveShadow = true;
-    attachInkEdges(endCoping, 30, 0.34);
     group.add(endCoping);
 
     const promMesh = new THREE.Mesh(
@@ -262,7 +257,6 @@ export function createCanalStage(
     curb.position.set(curbX, houseTerraceY - 0.04, bankCenterZ);
     curb.castShadow = true;
     curb.receiveShadow = true;
-    attachInkEdges(curb, 35, 0.28);
     group.add(curb);
 
     const plotHeight = houseTerraceY - riverBedY;
@@ -276,7 +270,6 @@ export function createCanalStage(
       bankCenterZ,
     );
     plotMesh.receiveShadow = true;
-    attachInkEdges(plotMesh, 35, 0.24);
     group.add(plotMesh);
   }
 
@@ -314,7 +307,6 @@ export function createCanalStage(
   isletBody.position.y = riverBedY + isletHeight * 0.5;
   isletBody.castShadow = true;
   isletBody.receiveShadow = true;
-  attachInkEdges(isletBody, 28, 0.3);
   isletGroup.add(isletBody);
 
   const isletRim = new THREE.Mesh(
@@ -329,7 +321,6 @@ export function createCanalStage(
   isletRim.position.y = pagodaIslet.topY - 0.06;
   isletRim.castShadow = true;
   isletRim.receiveShadow = true;
-  attachInkEdges(isletRim, 28, 0.34);
   isletGroup.add(isletRim);
 
   const padMesh = new THREE.Mesh(
@@ -339,7 +330,6 @@ export function createCanalStage(
   padMesh.position.y = pagodaIslet.topY + 0.11;
   padMesh.castShadow = true;
   padMesh.receiveShadow = true;
-  attachInkEdges(padMesh, 22, 0.34);
   isletGroup.add(padMesh);
 
   group.add(isletGroup);

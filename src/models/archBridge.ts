@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
+import { createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
 import { createStoneMasonryTexture } from '../style/textures';
 
@@ -117,8 +117,6 @@ function createSolidExtrudedGroup(
   shape: THREE.Shape,
   depth: number,
   material: THREE.Material,
-  edgeThreshold = 24,
-  edgeOpacity = 0.36,
 ): THREE.Group {
   const group = new THREE.Group();
 
@@ -131,7 +129,6 @@ function createSolidExtrudedGroup(
   const wallsMesh = new THREE.Mesh(wallsGeo, material);
   wallsMesh.castShadow = true;
   wallsMesh.receiveShadow = true;
-  attachInkEdges(wallsMesh, edgeThreshold, edgeOpacity);
   group.add(wallsMesh);
 
   const frontCapGeo = new THREE.ShapeGeometry(shape, 24);
@@ -139,7 +136,6 @@ function createSolidExtrudedGroup(
   frontCap.position.z = depth * 0.5;
   frontCap.castShadow = true;
   frontCap.receiveShadow = true;
-  attachInkEdges(frontCap, edgeThreshold, edgeOpacity);
   group.add(frontCap);
 
   const backCapGeo = new THREE.ShapeGeometry(shape, 24);
@@ -167,7 +163,6 @@ function createSolidExtrudedGroup(
   backCap.position.z = -depth * 0.5;
   backCap.castShadow = true;
   backCap.receiveShadow = true;
-  attachInkEdges(backCap, edgeThreshold, edgeOpacity);
   group.add(backCap);
 
   return group;
@@ -216,8 +211,6 @@ function createVoussoirRing(
       wedge,
       localDepth,
       isKeystone ? keystoneMat : stoneMat,
-      26,
-      0.42,
     );
     wedgeSolid.position.z = zPos;
     ring.add(wedgeSolid);
@@ -242,7 +235,6 @@ function createBridgeSteps(
   crownSlab.position.set(0, getDeckY(0, dim) + 0.05, 0);
   crownSlab.castShadow = true;
   crownSlab.receiveShadow = true;
-  attachInkEdges(crownSlab, 26, 0.34);
   group.add(crownSlab);
 
   // Gentle stepped treads marching down both slopes
@@ -262,7 +254,6 @@ function createBridgeSteps(
       tread.position.set(cx, topY, 0);
       tread.castShadow = true;
       tread.receiveShadow = true;
-      attachInkEdges(tread, 30, 0.3);
       group.add(tread);
     }
   }
@@ -290,7 +281,6 @@ function createNewelPost(
   shaft.position.set(x, baseY + height * 0.5, z);
   shaft.castShadow = true;
   shaft.receiveShadow = true;
-  attachInkEdges(shaft, 24, 0.4);
   postGroup.add(shaft);
 
   // Carved neck collar
@@ -300,7 +290,6 @@ function createNewelPost(
   );
   collar.position.set(x, baseY + height + 0.045, z);
   collar.castShadow = true;
-  attachInkEdges(collar, 24, 0.4);
   postGroup.add(collar);
 
   // Miniature lotus-bud finial (莲瓣望柱头)
@@ -311,7 +300,6 @@ function createNewelPost(
   finial.scale.set(0.95, 1.35, 0.95);
   finial.position.set(x, baseY + height + 0.19, z);
   finial.castShadow = true;
-  attachInkEdges(finial, 28, 0.35);
   postGroup.add(finial);
 
   return postGroup;
@@ -358,7 +346,6 @@ function createBalustradeSide(
     plinth.rotation.z = slopeAngle;
     plinth.castShadow = true;
     plinth.receiveShadow = true;
-    attachInkEdges(plinth, 24, 0.36);
     sideGroup.add(plinth);
 
     // Recessed stone parapet panel (石栏板)
@@ -370,7 +357,6 @@ function createBalustradeSide(
     panel.rotation.z = slopeAngle;
     panel.castShadow = true;
     panel.receiveShadow = true;
-    attachInkEdges(panel, 24, 0.34);
     sideGroup.add(panel);
 
     // Top sculpted coping rail (寻杖)
@@ -382,7 +368,6 @@ function createBalustradeSide(
     rail.rotation.z = slopeAngle;
     rail.castShadow = true;
     rail.receiveShadow = true;
-    attachInkEdges(rail, 24, 0.4);
     sideGroup.add(rail);
   }
 
@@ -396,7 +381,6 @@ function createBalustradeSide(
     block.position.set(blockX, STAGE_LAYOUT.bankTopY + 0.31, zPos);
     block.castShadow = true;
     block.receiveShadow = true;
-    attachInkEdges(block, 24, 0.38);
     sideGroup.add(block);
   }
 
@@ -449,8 +433,6 @@ export function buildArchBridgeGroup(
     createBridgeShape(dim),
     dim.bodyDepth,
     mats.bodyMat,
-    22,
-    0.36,
   );
   bridge.add(bodyGroup);
 

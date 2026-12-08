@@ -107,6 +107,8 @@ export function createWatercraftSystem(
     { handle: wupengB, route: null, polyline: null },
   ];
 
+  let currentTimeOfDay: TimeOfDay = initialTime;
+  let currentGlowBoost = 0;
   let paintedRoute: ResolvedPaintedBoatRoute | null = null;
   let growthFactor = 1;
   let lastElapsed = 0;
@@ -162,10 +164,21 @@ export function createWatercraftSystem(
       const tx = sample.tx * dirSign;
       const tz = sample.tz * dirSign;
 
+      // Subtle mooring slowdown & calmer oar motion when passing alongside a dock berth
+      let nearDock = false;
+      if (route.dockStops && route.dockStops.length > 0) {
+        for (const stop of route.dockStops) {
+          if (Math.hypot(sample.x - stop.x, sample.z - stop.z) < 2.8) {
+            nearDock = true;
+            break;
+          }
+        }
+      }
+
       // Subtle lateral water drift perpendicular to travel direction (kept small to respect bank margin)
       const perpX = -tz;
       const perpZ = tx;
-      const sway = Math.sin(elapsed * 0.65 + route.phase) * 0.12;
+      const sway = Math.sin(elapsed * 0.65 + route.phase) * (nearDock ? 0.05 : 0.12);
       const bobY = Math.sin(elapsed * 1.85 + route.phase) * 0.025;
       const rollZ = Math.sin(elapsed * 1.4 + route.phase) * 0.025;
       const pitchX = Math.cos(elapsed * 1.15 + route.phase) * 0.014;
@@ -178,14 +191,15 @@ export function createWatercraftSystem(
 
       // Local bow is -Z: heading (tx, tz) maps to rotY = atan2(-tx, -tz)
       const baseHeading = Math.atan2(-tx, -tz);
-      const yawDrift = Math.cos(elapsed * 0.65 + route.phase) * 0.032;
+      const yawDrift = Math.cos(elapsed * 0.65 + route.phase) * (nearDock ? 0.014 : 0.032);
       cruise.handle.group.rotation.set(pitchX, baseHeading + yawDrift, rollZ);
 
-      // Gentle sculling oar motion
+      // Gentle sculling oar motion (calmer while gliding past a dock)
+      const oarAmp = nearDock ? 0.08 : 0.24;
       cruise.handle.oarPivot.rotation.y =
-        Math.sin(elapsed * 2.4 + route.phase) * 0.24;
+        Math.sin(elapsed * 2.4 + route.phase) * oarAmp;
       cruise.handle.oarPivot.rotation.z =
-        Math.cos(elapsed * 2.4 + route.phase) * 0.08;
+        Math.cos(elapsed * 2.4 + route.phase) * (nearDock ? 0.03 : 0.08);
     }
 
     // 2. Update Yangzhou painted pleasure boat strictly on wide bridge-free water
@@ -213,6 +227,13 @@ export function createWatercraftSystem(
   };
 
   const setRoutes = (routes: ResolvedWaterRoutes): void => {
+    const needed = Math.min(4, Math.max(2, routes.awningRoutes.length));
+    while (awningCruises.length < needed) {
+      const extra = createAwningBoat(currentTimeOfDay);
+      extra.setFocusGlowBoost(currentGlowBoost);
+      group.add(extra.group);
+      awningCruises.push({ handle: extra, route: null, polyline: null });
+    }
     for (let i = 0; i < awningCruises.length; i += 1) {
       const slot = awningCruises[i];
       if (!slot) {
@@ -230,8 +251,10 @@ export function createWatercraftSystem(
   };
 
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    wupengA.setTimeOfDay(timeOfDay);
-    wupengB.setTimeOfDay(timeOfDay);
+    currentTimeOfDay = timeOfDay;
+    for (const cruise of awningCruises) {
+      cruise.handle.setTimeOfDay(timeOfDay);
+    }
     paintedBoat.setTimeOfDay(timeOfDay);
   };
 
@@ -241,8 +264,10 @@ export function createWatercraftSystem(
   };
 
   const setFocusGlowBoost = (boost: number): void => {
-    wupengA.setFocusGlowBoost(boost);
-    wupengB.setFocusGlowBoost(boost);
+    currentGlowBoost = boost;
+    for (const cruise of awningCruises) {
+      cruise.handle.setFocusGlowBoost(boost);
+    }
     paintedBoat.setFocusGlowBoost(boost);
   };
 

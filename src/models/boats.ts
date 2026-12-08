@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
+import { createMatteMaterial } from '../scene/inkHelper';
 import { TimeOfDay } from '../style/palette';
 import {
   createSoftGlowTexture,
@@ -115,9 +115,9 @@ export function createAwningBoat(
     side: THREE.DoubleSide,
   });
   const bambooRibMat = createMatteMaterial({ color: '#4d4136', roughness: 0.88 });
-  const lanternMat = new THREE.MeshStandardMaterial({
+  const lanternMat = createMatteMaterial({
     color: '#d87a4a',
-    emissive: new THREE.Color('#f7b55e'),
+    emissive: '#f7b55e',
     emissiveIntensity: 0.1,
     roughness: 0.65,
   });
@@ -290,10 +290,11 @@ export function createYangzhouPaintedBoat(
   const darkWoodMat = createMatteMaterial({ color: '#3b2921', roughness: 0.88 });
   const lacquerRedMat = createMatteMaterial({ color: '#7b3229', roughness: 0.82 });
   const deckWoodMat = createMatteMaterial({ color: '#785e47', roughness: 0.9 });
-  const trimGoldMat = new THREE.MeshStandardMaterial({
-    color: '#b79150',
-    roughness: 0.52,
-    metalness: 0.36,
+  const trimGoldMat = createMatteMaterial({
+    color: '#cfa456',
+    emissive: '#b88e40',
+    emissiveIntensity: 0.06,
+    roughness: 0.56,
   });
   const whitePlasterMat = createMatteMaterial({ color: '#efe9dc', roughness: 0.94 });
   const ridgeWhiteMat = createMatteMaterial({ color: '#e3ded4', roughness: 0.9 });
@@ -306,18 +307,17 @@ export function createYangzhouPaintedBoat(
     side: THREE.DoubleSide,
   });
 
-  const cabinWindowMat = new THREE.MeshStandardMaterial({
+  const cabinWindowMat = createMatteMaterial({
     map: createWoodLatticeWindowTexture(3),
-    emissive: new THREE.Color('#f7c374'),
+    emissive: '#f7c374',
     emissiveMap: createWoodLatticeEmissiveTexture(3),
     emissiveIntensity: 0,
     roughness: 0.84,
-    metalness: 0,
   });
 
-  const lanternMat = new THREE.MeshStandardMaterial({
+  const lanternMat = createMatteMaterial({
     color: '#c84232',
-    emissive: new THREE.Color('#f27a44'),
+    emissive: '#f27a44',
     emissiveIntensity: 0.08,
     roughness: 0.65,
   });
@@ -398,7 +398,6 @@ export function createYangzhouPaintedBoat(
   prowPlate.position.set(0, 0.66, -3.5);
   prowPlate.rotation.x = 0.34;
   prowPlate.castShadow = true;
-  attachInkEdges(prowPlate, 28, 0.34);
   boat.add(prowPlate);
 
   // 2. Front Flying-Eave Pavilion (前部飞檐小亭: z ∈ [-2.85, -1.15])

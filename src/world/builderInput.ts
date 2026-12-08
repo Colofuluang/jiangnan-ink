@@ -18,20 +18,32 @@ import {
   WorldEditAction,
   worldToGrid,
 } from './grid';
-import { resolveBridgePlacement } from './resolver';
+import {
+  resolveBridgePlacement,
+  resolveDockContext,
+  resolveFootBridgeContext,
+  resolvePaifangContext,
+} from './resolver';
 
 export interface BuilderInputOptions {
   scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
+  getCamera: () => THREE.Camera;
   domElement: HTMLElement;
   overlayContainer: HTMLElement;
   getWorld: () => JiangnanWorld;
   getSelection: () => BuildToolSelection;
   isInteractionBlocked: () => boolean;
+  setCameraOrbitEnabled: (enabled: boolean) => void;
   onApplyAction: (
     action: WorldEditAction,
     cell: { col: number; row: number },
   ) => void;
+  onStrokeStart?: () => void;
+  onStrokePaint?: (
+    action: WorldEditAction,
+    cell: { col: number; row: number },
+  ) => void;
+  onStrokeEnd?: () => void;
 }
 
 export interface BuilderHoverSnapshot {
@@ -50,6 +62,8 @@ export interface BuilderInputController {
   previewCellForTest: (col: number, row: number) => BuilderHoverSnapshot | null;
   /** Deterministic helper for automated verification of edit application. */
   applyAtCell: (col: number, row: number, forceDemolish?: boolean) => boolean;
+  /** Deterministic helper for automated verification of drag-paint strokes. */
+  paintStrokeForTest: (cells: ReadonlyArray<{ col: number; row: number }>) => number;
   getHoveredCell: () => BuilderHoverSnapshot | null;
   dispose: () => void;
 }
@@ -59,13 +73,33 @@ const GRID_PLANE_Y = STAGE_LAYOUT.houseTerraceY + 0.06;
 
 type GhostKind =
   | 'house'
+  | 'teahouse'
+  | 'operaStage'
+  | 'watersideCorridor'
+  | 'pavilionSquare'
+  | 'pavilionHexagon'
   | 'pagoda'
-  | 'bridge'
+  | 'archBridge'
+  | 'zigzagBridge'
+  | 'flatBridge'
+  | 'paifang'
+  | 'dock'
   | 'willow'
   | 'peach'
   | 'lotus'
+  | 'bamboo'
+  | 'taihuRock'
+  | 'stoneLantern'
+  | 'courtyardWall'
   | 'terrain'
   | 'demolish';
+
+export function isDragPaintSelection(selection: BuildToolSelection): boolean {
+  return (
+    selection.brush === 'terrain' ||
+    (selection.brush === 'house' && selection.houseVariant === 'watersideCorridor')
+  );
+}
 
 function buildActionForCell(
   selection: BuildToolSelection,
@@ -87,19 +121,42 @@ function buildActionForCell(
   }
 
   if (selection.brush === 'bridge') {
+    if (selection.bridgeVariant === 'archBridge') {
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'archBridge',
+          facing: selection.facing,
+          spanCells: 2,
+        },
+      };
+    }
     return {
       kind: 'placeStructure',
       col,
       row,
       structure: {
-        type: 'archBridge',
+        type: selection.bridgeVariant,
         facing: selection.facing,
-        spanCells: 2,
       },
     };
   }
 
   if (selection.brush === 'foliage') {
+    if (selection.foliageVariant === 'courtyardWall') {
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'courtyardWall',
+          facing: selection.facing,
+          wallWindow: 'octagon',
+        },
+      };
+    }
     return {
       kind: 'placeStructure',
       col,
@@ -111,17 +168,85 @@ function buildActionForCell(
     };
   }
 
-  return {
-    kind: 'placeStructure',
-    col,
-    row,
-    structure: {
-      type: 'house',
-      facing: selection.facing,
-      houseVariant: 'front2F',
-      spanCells: 1,
-    },
-  };
+  // House / Architecture group
+  switch (selection.houseVariant) {
+    case 'cottage1F':
+    case 'balcony2F':
+    case 'shopResidence':
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'house',
+          facing: selection.facing,
+          houseVariant: selection.houseVariant,
+          spanCells: 1,
+        },
+      };
+    case 'teahouse':
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'teahouse',
+          facing: selection.facing,
+        },
+      };
+    case 'operaStage':
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'operaStage',
+          facing: selection.facing,
+        },
+      };
+    case 'watersideCorridor':
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'watersideCorridor',
+          facing: selection.facing,
+        },
+      };
+    case 'pavilionSquare':
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'pavilion',
+          facing: selection.facing,
+          pavilionVariant: 'square',
+        },
+      };
+    case 'pavilionHexagon':
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'pavilion',
+          facing: selection.facing,
+          pavilionVariant: 'hexagon',
+        },
+      };
+    case 'pagoda':
+      return {
+        kind: 'placeStructure',
+        col,
+        row,
+        structure: {
+          type: 'pagoda',
+          facing: selection.facing,
+        },
+      };
+  }
 }
 
 function validatePreviewAction(
@@ -145,19 +270,36 @@ function getGhostKind(
   selection: BuildToolSelection,
   cell: JiangnanCell,
 ): GhostKind {
-  if (selection.brush === 'house') {
-    return cell.terrain === 'islet' ? 'pagoda' : 'house';
-  }
-  if (selection.brush === 'bridge') {
-    return 'bridge';
-  }
   if (selection.brush === 'terrain') {
     return 'terrain';
   }
   if (selection.brush === 'demolish') {
     return 'demolish';
   }
-  return selection.foliageVariant;
+  if (selection.brush === 'bridge') {
+    return selection.bridgeVariant;
+  }
+  if (selection.brush === 'foliage') {
+    return selection.foliageVariant;
+  }
+  switch (selection.houseVariant) {
+    case 'cottage1F':
+    case 'balcony2F':
+    case 'shopResidence':
+      return cell.terrain === 'islet' ? 'pagoda' : 'house';
+    case 'teahouse':
+      return 'teahouse';
+    case 'operaStage':
+      return 'operaStage';
+    case 'watersideCorridor':
+      return 'watersideCorridor';
+    case 'pavilionSquare':
+      return 'pavilionSquare';
+    case 'pavilionHexagon':
+      return 'pavilionHexagon';
+    case 'pagoda':
+      return 'pagoda';
+  }
 }
 
 function createInkGridOverlay(): {
@@ -198,11 +340,12 @@ function createInkGridOverlay(): {
 }
 
 /**
- * Creates a reusable pool of ghost preview silhouettes sharing a single translucent
- * MeshStandardMaterial and border LineBasicMaterial — zero allocation during pointermove.
+ * Reusable pool of ghost preview silhouettes for all 21 Jiangnan styles (plus 2-cell teahouse
+ * footprint & demolish X), sharing one translucent material set — zero allocation during hover.
  */
 function createGhostPool(): {
   root: THREE.Group;
+  footprintGroup: THREE.Group;
   fillMat: THREE.MeshStandardMaterial;
   frameMat: THREE.LineBasicMaterial;
   padMat: THREE.MeshBasicMaterial;
@@ -244,209 +387,291 @@ function createGhostPool(): {
     geometries.push(g);
     return g;
   };
+  const addBox = (
+    parent: THREE.Group,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), fillMat);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  };
+  const addCyl = (
+    parent: THREE.Group,
+    rt: number,
+    rb: number,
+    h: number,
+    segs: number,
+    x: number,
+    y: number,
+    z: number,
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rt, rb, h, segs)), fillMat);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  };
 
-  // Shared cell footprint frame + subtle ground wash
+  // Shared scalable cell footprint frame + ground wash (scales to 2x1 for teahouse!)
+  const footprintGroup = new THREE.Group();
   const half = CELL_SIZE * 0.48;
   const frameGeo = trackGeo(new THREE.BufferGeometry());
   frameGeo.setAttribute(
     'position',
     new THREE.Float32BufferAttribute(
       [
-        -half, 0.06, -half, half, 0.06, -half,
-        half, 0.06, -half, half, 0.06, half,
-        half, 0.06, half, -half, 0.06, half,
-        -half, 0.06, half, -half, 0.06, -half,
+        -half, 0.08, -half,
+        half, 0.08, -half,
+        half, 0.08, half,
+        -half, 0.08, half,
+        -half, 0.08, -half,
       ],
       3,
     ),
   );
-  const frameLines = new THREE.LineSegments(frameGeo, frameMat);
-  frameLines.renderOrder = 4;
-  root.add(frameLines);
+  const frameLine = new THREE.Line(frameGeo, frameMat);
+  footprintGroup.add(frameLine);
 
-  const padMesh = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(CELL_SIZE * 0.94, CELL_SIZE * 0.94)),
-    padMat,
-  );
+  const padGeo = trackGeo(new THREE.PlaneGeometry(CELL_SIZE * 0.94, CELL_SIZE * 0.94));
+  const padMesh = new THREE.Mesh(padGeo, padMat);
   padMesh.rotation.x = -Math.PI / 2;
-  padMesh.position.y = 0.04;
-  padMesh.renderOrder = 3;
-  root.add(padMesh);
+  padMesh.position.y = 0.05;
+  footprintGroup.add(padMesh);
+  root.add(footprintGroup);
 
-  // 1. House silhouette (pitched Jiangnan house + horse-head gable profile)
+  // 1. Standard 1-cell house silhouette
   const houseGroup = new THREE.Group();
-  const houseBody = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(5.2, 4.4, 5.2)),
-    fillMat,
-  );
-  houseBody.position.y = 2.2;
-  houseGroup.add(houseBody);
-
-  const roofPrism = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(3.9, 1.85, 4)),
-    fillMat,
-  );
-  roofPrism.rotation.y = Math.PI / 4;
-  roofPrism.scale.set(1.04, 1, 1.04);
-  roofPrism.position.y = 5.3;
-  houseGroup.add(roofPrism);
-
-  // Small front-facing directional bar so R-rotation is visually unmistakable
-  const frontIndicator = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(2.6, 0.45, 0.65)),
-    fillMat,
-  );
-  frontIndicator.position.set(0, 2.7, 2.85);
-  houseGroup.add(frontIndicator);
+  addBox(houseGroup, 5.2, 4.2, 3.8, 0, 2.1, 0);
+  const hRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.8, 1.5, 4)), fillMat);
+  hRoof.rotation.y = Math.PI / 4;
+  hRoof.scale.set(1.12, 1, 0.85);
+  hRoof.position.y = 4.95;
+  houseGroup.add(hRoof);
   root.add(houseGroup);
 
-  // 2. Single-arch bridge silhouette
-  const bridgeGroup = new THREE.Group();
-  const bridgeArch = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(11.2, 1.5, 3.8)),
-    fillMat,
-  );
-  bridgeArch.position.y = 2.15;
-  bridgeGroup.add(bridgeArch);
+  // 2. 2-cell Teahouse silhouette (matches actual 2-cell ridge span + protruding timber balcony)
+  const teahouseGroup = new THREE.Group();
+  addBox(teahouseGroup, 8.2, 5.0, 4.2, 0, 2.5, 0);
+  addBox(teahouseGroup, 8.0, 0.35, 1.4, 0, 2.75, 2.5);
+  const thRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.8, 1.7, 4)), fillMat);
+  thRoof.rotation.y = Math.PI / 4;
+  thRoof.scale.set(1.36, 1, 0.82);
+  thRoof.position.y = 5.85;
+  teahouseGroup.add(thRoof);
+  root.add(teahouseGroup);
 
-  for (const side of [-1, 1] as const) {
-    const abutment = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(2.8, 2.2, 3.8)),
-      fillMat,
-    );
-    abutment.position.set(side * 5.2, 1.1, 0);
-    bridgeGroup.add(abutment);
+  // 3. Opera stage silhouette (stone base + 4 columns + hip-and-gable roof)
+  const operaStageGroup = new THREE.Group();
+  addBox(operaStageGroup, 5.6, 0.65, 4.7, 0, 0.32, 0);
+  for (const sx of [-2.3, 2.3]) {
+    for (const sz of [-1.6, 1.6]) {
+      addCyl(operaStageGroup, 0.14, 0.16, 3.2, 8, sx, 2.25, sz);
+    }
   }
-  root.add(bridgeGroup);
+  const stRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.4, 1.85, 4)), fillMat);
+  stRoof.rotation.y = Math.PI / 4;
+  stRoof.scale.set(1.06, 1, 0.86);
+  stRoof.position.y = 4.65;
+  operaStageGroup.add(stRoof);
+  root.add(operaStageGroup);
 
-  // 3. Weeping willow silhouette
+  // 4. Waterside corridor silhouette (6m flush barrel-vault roof + stilts + bench)
+  const corridorGroup = new THREE.Group();
+  addBox(corridorGroup, CELL_SIZE, 0.3, 3.0, 0, 0.15, 0);
+  for (const sx of [-2.75, 2.75]) {
+    for (const sz of [-1.2, 1.2]) {
+      addBox(corridorGroup, 0.18, 3.3, 0.18, sx, 1.85, sz);
+    }
+  }
+  const barrel = addCyl(corridorGroup, 1.8, 1.8, CELL_SIZE, 12, 0, 3.45, 0);
+  barrel.rotation.z = Math.PI / 2;
+  barrel.scale.set(0.56, 1, 1);
+  root.add(corridorGroup);
+
+  // 5 & 6. Square & Hexagonal pavilions
+  const buildPavilionGhost = (sides: 4 | 6): THREE.Group => {
+    const g = new THREE.Group();
+    addCyl(g, 2.8, 2.95, 0.32, sides, 0, 0.16, 0);
+    for (let i = 0; i < sides; i += 1) {
+      const a = (i / sides) * Math.PI * 2 + (sides === 4 ? Math.PI / 4 : Math.PI / 6);
+      addCyl(g, 0.11, 0.13, 3.0, 8, Math.cos(a) * 2.05, 1.8, Math.sin(a) * 2.05);
+    }
+    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.35, 1.9, sides)), fillMat);
+    roof.rotation.y = sides === 4 ? Math.PI / 4 : Math.PI / 6;
+    roof.position.y = 4.2;
+    g.add(roof);
+    return g;
+  };
+  const pavSquareGroup = buildPavilionGhost(4);
+  const pavHexGroup = buildPavilionGhost(6);
+  root.add(pavSquareGroup, pavHexGroup);
+
+  // 7. Pagoda silhouette (multi-tier tapered octagonal)
+  const pagodaGroup = new THREE.Group();
+  addCyl(pagodaGroup, 3.0, 3.4, 1.0, 8, 0, 0.5, 0);
+  for (let i = 0; i < 5; i += 1) {
+    const t = i / 4;
+    const r = 2.35 - t * 0.9;
+    addCyl(pagodaGroup, r * 0.92, r, 1.8, 8, 0, 1.85 + i * 2.05, 0);
+    const eave = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(r + 1.05, 0.72, 8)), fillMat);
+    eave.position.y = 2.72 + i * 2.05;
+    pagodaGroup.add(eave);
+  }
+  addCyl(pagodaGroup, 0.06, 0.18, 2.6, 8, 0, 12.6, 0);
+  root.add(pagodaGroup);
+
+  // 8. Arch bridge silhouette
+  const archBridgeGroup = new THREE.Group();
+  const deckGeo = trackGeo(new THREE.BoxGeometry(10.8, 0.55, 3.6));
+  const posAttr = deckGeo.attributes.position;
+  if (posAttr) {
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const px = posAttr.getX(i);
+      const norm = px / 5.4;
+      posAttr.setY(i, posAttr.getY(i) + (1 - norm * norm) * 2.15 + 0.85);
+    }
+    deckGeo.computeVertexNormals();
+  }
+  archBridgeGroup.add(new THREE.Mesh(deckGeo, fillMat));
+  root.add(archBridgeGroup);
+
+  // 9. Zigzag bridge silhouette (6m along local X)
+  const zigzagGroup = new THREE.Group();
+  addBox(zigzagGroup, 1.1, 0.25, 1.66, -2.45, STAGE_LAYOUT.bankTopY, 0);
+  addBox(zigzagGroup, 1.1, 0.25, 1.66, 2.45, STAGE_LAYOUT.bankTopY, 0);
+  addBox(zigzagGroup, 1.7, 0.25, 1.7, -0.98, STAGE_LAYOUT.bankTopY, 0.96);
+  addBox(zigzagGroup, 1.7, 0.25, 1.7, 0.98, STAGE_LAYOUT.bankTopY, -0.96);
+  const zzMid = addBox(zigzagGroup, 2.8, 0.24, 1.5, 0, STAGE_LAYOUT.bankTopY, 0);
+  zzMid.rotation.y = Math.PI / 4;
+  root.add(zigzagGroup);
+
+  // 10. Flat stone bridge silhouette (6m along local X)
+  const flatBridgeGroup = new THREE.Group();
+  addBox(flatBridgeGroup, CELL_SIZE, 0.28, 2.28, 0, STAGE_LAYOUT.bankTopY, 0);
+  addBox(flatBridgeGroup, 0.4, 1.6, 2.2, -2.05, STAGE_LAYOUT.bankTopY - 0.8, 0);
+  addBox(flatBridgeGroup, 0.4, 1.6, 2.2, 2.05, STAGE_LAYOUT.bankTopY - 0.8, 0);
+  root.add(flatBridgeGroup);
+
+  // 11. Paifang silhouette (4 pillars along local X, walk along local Z)
+  const paifangGroup = new THREE.Group();
+  for (const [px, h] of [[-2.44, 3.6], [-1.2, 4.5], [1.2, 4.5], [2.44, 3.6]] as const) {
+    addBox(paifangGroup, 0.28, h, 0.28, px, h * 0.5, 0);
+  }
+  addBox(paifangGroup, 3.1, 0.65, 1.35, 0, 4.65, 0);
+  addBox(paifangGroup, 1.6, 0.55, 1.1, -1.9, 3.7, 0);
+  addBox(paifangGroup, 1.6, 0.55, 1.1, 1.9, 3.7, 0);
+  root.add(paifangGroup);
+
+  // 12. Wooden & stone dock silhouette (bank at -Z, pier extending to +Z)
+  const dockGroup = new THREE.Group();
+  addBox(dockGroup, 3.5, 1.2, 1.35, 0, 0.55, -2.32);
+  addBox(dockGroup, 3.46, 0.22, 4.04, 0, 0.72, 0.34);
+  for (const sx of [-1.48, 1.48]) {
+    addCyl(dockGroup, 0.14, 0.15, 1.8, 8, sx, 0.55, 2.1);
+  }
+  root.add(dockGroup);
+
+  // 13. Willow silhouette
   const willowGroup = new THREE.Group();
-  const willowTrunk = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.22, 0.34, 3.2, 8)),
-    fillMat,
-  );
-  willowTrunk.position.y = 1.6;
-  willowGroup.add(willowTrunk);
-
-  const willowCrown = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(2.1, 12, 10)),
-    fillMat,
-  );
-  willowCrown.scale.set(1.1, 1.15, 1.1);
-  willowCrown.position.y = 4.1;
-  willowGroup.add(willowCrown);
+  addCyl(willowGroup, 0.16, 0.28, 3.1, 7, 0, 1.55, 0);
+  const wCrown = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(2.1, 10, 8)), fillMat);
+  wCrown.scale.set(1.1, 0.9, 1.1);
+  wCrown.position.y = 3.5;
+  willowGroup.add(wCrown);
   root.add(willowGroup);
 
-  // 4. Peach blossom tree silhouette
+  // 14. Peach silhouette
   const peachGroup = new THREE.Group();
-  const peachTrunk = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.18, 0.28, 2.4, 8)),
-    fillMat,
-  );
-  peachTrunk.position.y = 1.2;
-  peachGroup.add(peachTrunk);
-
-  const peachCrown = new THREE.Mesh(
-    trackGeo(new THREE.DodecahedronGeometry(1.75, 0)),
-    fillMat,
-  );
-  peachCrown.position.y = 3.2;
-  peachGroup.add(peachCrown);
+  addCyl(peachGroup, 0.14, 0.24, 2.2, 7, 0, 1.1, 0);
+  const pCrown = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(1.75, 10, 8)), fillMat);
+  pCrown.scale.set(1.15, 0.78, 1.15);
+  pCrown.position.y = 2.85;
+  peachGroup.add(pCrown);
   root.add(peachGroup);
 
-  // 5. Lotus pond silhouette
+  // 15. Lotus silhouette
   const lotusGroup = new THREE.Group();
-  const lotusDisc = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(1.9, 1.9, 0.16, 16)),
-    fillMat,
-  );
-  lotusDisc.position.y = 0.12;
-  lotusGroup.add(lotusDisc);
-
-  const lotusBud = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.42, 0.65, 8)),
-    fillMat,
-  );
-  lotusBud.position.y = 0.48;
-  lotusGroup.add(lotusBud);
+  addCyl(lotusGroup, 1.65, 1.65, 0.1, 14, 0, 0.08, 0);
+  addCyl(lotusGroup, 0.45, 0.18, 0.52, 8, 0, 0.35, 0);
   root.add(lotusGroup);
 
-  // 6. Terrain slab silhouette
+  // 16. Bamboo grove silhouette
+  const bambooGroup = new THREE.Group();
+  for (const [bx, bz, h] of [[-0.9, -0.5, 5.2], [0.2, -0.7, 5.8], [0.95, 0.1, 4.9], [-0.4, 0.75, 5.4], [0.55, 0.8, 4.6]] as const) {
+    addCyl(bambooGroup, 0.07, 0.09, h, 6, bx, h * 0.5, bz);
+  }
+  root.add(bambooGroup);
+
+  // 17. Taihu rockery silhouette
+  const taihuGroup = new THREE.Group();
+  addCyl(taihuGroup, 1.45, 1.6, 0.26, 8, 0, 0.13, 0);
+  const rMain = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(1.15, 0)), fillMat);
+  rMain.scale.set(0.9, 1.65, 0.75);
+  rMain.position.set(-0.15, 1.75, 0);
+  taihuGroup.add(rMain);
+  const rSide = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.75, 0)), fillMat);
+  rSide.position.set(0.95, 0.95, 0.2);
+  taihuGroup.add(rSide);
+  root.add(taihuGroup);
+
+  // 18. Stone lantern silhouette
+  const lanternGroup = new THREE.Group();
+  addCyl(lanternGroup, 0.55, 0.65, 0.36, 6, 0, 0.18, 0);
+  addCyl(lanternGroup, 0.18, 0.21, 1.0, 6, 0, 0.85, 0);
+  addCyl(lanternGroup, 0.38, 0.38, 0.52, 6, 0, 1.68, 0);
+  const lRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.76, 0.46, 6)), fillMat);
+  lRoof.position.y = 2.25;
+  lanternGroup.add(lRoof);
+  root.add(lanternGroup);
+
+  // 19. Courtyard lattice wall silhouette
+  const wallGroup = new THREE.Group();
+  addBox(wallGroup, 5.4, 2.6, 0.42, 0, 1.3, 0);
+  addBox(wallGroup, 5.7, 0.22, 0.78, 0, 2.7, 0);
+  root.add(wallGroup);
+
+  // 20. Terrain tile silhouette
   const terrainGroup = new THREE.Group();
-  const terrainBlock = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(CELL_SIZE * 0.94, 0.9, CELL_SIZE * 0.94)),
-    fillMat,
-  );
-  terrainBlock.position.y = 0.45;
-  terrainGroup.add(terrainBlock);
+  addBox(terrainGroup, CELL_SIZE * 0.92, 0.24, CELL_SIZE * 0.92, 0, 0.12, 0);
   root.add(terrainGroup);
 
-  // 7. Demolish X-frame marker
+  // 21. Demolish X silhouette
   const demolishGroup = new THREE.Group();
-  const crossGeo = trackGeo(new THREE.BufferGeometry());
-  const cHalf = CELL_SIZE * 0.32;
-  crossGeo.setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(
-      [
-        -cHalf, 0.18, -cHalf, cHalf, 0.18, cHalf,
-        -cHalf, 0.18, cHalf, cHalf, 0.18, -cHalf,
-      ],
-      3,
-    ),
-  );
-  const crossLines = new THREE.LineSegments(crossGeo, frameMat);
-  crossLines.renderOrder = 5;
-  demolishGroup.add(crossLines);
+  const xBarGeo = trackGeo(new THREE.BoxGeometry(CELL_SIZE * 0.78, 0.18, 0.36));
+  const xA = new THREE.Mesh(xBarGeo, fillMat);
+  xA.position.y = 0.28;
+  xA.rotation.y = Math.PI / 4;
+  const xB = new THREE.Mesh(xBarGeo, fillMat);
+  xB.position.y = 0.28;
+  xB.rotation.y = -Math.PI / 4;
+  demolishGroup.add(xA, xB);
   root.add(demolishGroup);
-
-  // 8. Seven-story octagonal pagoda silhouette (auto-shown when 'house' hovers an 'islet' cell)
-  const pagodaGroup = new THREE.Group();
-  const basePlinth = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(3.1, 3.4, 1.0, 8)),
-    fillMat,
-  );
-  basePlinth.position.y = 0.5;
-  pagodaGroup.add(basePlinth);
-
-  let tierY = 1.0;
-  for (let tier = 0; tier < 7; tier += 1) {
-    const t = tier / 6;
-    const bodyR = 2.15 * (1 - t * 0.42);
-    const bodyH = 1.75 * (1 - t * 0.24);
-    const body = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(bodyR * 0.94, bodyR, bodyH, 8)),
-      fillMat,
-    );
-    body.position.y = tierY + bodyH * 0.5;
-    pagodaGroup.add(body);
-
-    const eaveR = bodyR * 1.48;
-    const eave = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(eaveR, 0.52, 8)),
-      fillMat,
-    );
-    eave.position.y = tierY + bodyH + 0.16;
-    pagodaGroup.add(eave);
-
-    tierY += bodyH + 0.12;
-  }
-
-  const spire = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.28, 3.2, 8)),
-    fillMat,
-  );
-  spire.position.y = tierY + 1.65;
-  pagodaGroup.add(spire);
-  root.add(pagodaGroup);
 
   const variants: Record<GhostKind, THREE.Group> = {
     house: houseGroup,
+    teahouse: teahouseGroup,
+    operaStage: operaStageGroup,
+    watersideCorridor: corridorGroup,
+    pavilionSquare: pavSquareGroup,
+    pavilionHexagon: pavHexGroup,
     pagoda: pagodaGroup,
-    bridge: bridgeGroup,
+    archBridge: archBridgeGroup,
+    zigzagBridge: zigzagGroup,
+    flatBridge: flatBridgeGroup,
+    paifang: paifangGroup,
+    dock: dockGroup,
     willow: willowGroup,
     peach: peachGroup,
     lotus: lotusGroup,
+    bamboo: bambooGroup,
+    taihuRock: taihuGroup,
+    stoneLantern: lanternGroup,
+    courtyardWall: wallGroup,
     terrain: terrainGroup,
     demolish: demolishGroup,
   };
@@ -464,25 +689,29 @@ function createGhostPool(): {
     padMat.dispose();
   };
 
-  return { root, fillMat, frameMat, padMat, variants, dispose };
+  return { root, footprintGroup, fillMat, frameMat, padMat, variants, dispose };
 }
 
 /**
- * Three.js Raycaster grid picker, ink grid overlay, pooled translucent ghost preview,
- * and OrbitControls-safe left-click place / right-click remove interaction.
+ * Three.js Raycaster grid picker, ink grid overlay, pooled 21-style translucent ghost preview,
+ * and OrbitControls-safe click / drag-paint interaction.
  */
 export function createBuilderInput(
   options: BuilderInputOptions,
 ): BuilderInputController {
   const {
     scene,
-    camera,
+    getCamera,
     domElement,
     overlayContainer,
     getWorld,
     getSelection,
     isInteractionBlocked,
+    setCameraOrbitEnabled,
     onApplyAction,
+    onStrokeStart,
+    onStrokePaint,
+    onStrokeEnd,
   } = options;
 
   const gridOverlay = createInkGridOverlay();
@@ -519,10 +748,24 @@ export function createBuilderInput(
     pointerId: number;
   } | null = null;
 
+  let activeStroke: {
+    pointerId: number;
+    visited: Set<string>;
+  } | null = null;
+
   const hidePreview = (): void => {
     ghost.root.visible = false;
     hintEl.hidden = true;
     hovered = null;
+  };
+
+  const endActiveStroke = (): void => {
+    if (!activeStroke) {
+      return;
+    }
+    activeStroke = null;
+    setCameraOrbitEnabled(true);
+    onStrokeEnd?.();
   };
 
   const positionHintNear = (clientX: number, clientY: number): void => {
@@ -559,7 +802,13 @@ export function createBuilderInput(
     } else if (cell.terrain === 'islet') {
       baseY = STAGE_LAYOUT.pagodaIslet.topY;
     }
-    if (kind === 'bridge' || kind === 'lotus') {
+    if (
+      kind === 'archBridge' ||
+      kind === 'zigzagBridge' ||
+      kind === 'flatBridge' ||
+      kind === 'dock' ||
+      kind === 'lotus'
+    ) {
       baseY = STAGE_LAYOUT.waterY + 0.05;
     }
 
@@ -569,20 +818,45 @@ export function createBuilderInput(
       group.visible = k === kind;
     }
 
+    // Default 1-cell ground footprint pad/frame
+    ghost.footprintGroup.scale.set(1, 1, 1);
+    ghost.footprintGroup.position.set(0, 0, 0);
+
     const activeVariant = ghost.variants[kind];
-    if (kind === 'bridge') {
+    activeVariant.scale.set(1, 1, 1);
+
+    if (kind === 'archBridge') {
       const est = resolveBridgePlacement(world, col, row, selection.facing);
       x = est.x;
       z = est.z;
       activeVariant.rotation.y = est.rotY;
       activeVariant.scale.set(est.spanCells === 1 ? 0.58 : 1, 1, est.spanCells === 1 ? 0.86 : 1);
+    } else if (kind === 'zigzagBridge' || kind === 'flatBridge') {
+      const ctx = resolveFootBridgeContext(world, col, row, selection.facing);
+      activeVariant.rotation.y = ctx.rotY;
+    } else if (kind === 'paifang') {
+      const ctx = resolvePaifangContext(world, col, row, selection.facing);
+      activeVariant.rotation.y = ctx.rotY;
+    } else if (kind === 'dock') {
+      const ctx = resolveDockContext(world, col, row, selection.facing);
+      activeVariant.rotation.y = ctx.rotY;
+    } else if (kind === 'teahouse') {
+      // Teahouse spans 2 cells along its ridge axis (+CELL_SIZE/2 shift in X for N/S, Z for E/W)
+      const ns = selection.facing === 'N' || selection.facing === 'S';
+      x = cellX + (ns ? CELL_SIZE * 0.5 : 0);
+      z = cellZ + (ns ? 0 : CELL_SIZE * 0.5);
+      activeVariant.rotation.y = facingToRadians(selection.facing);
+      ghost.footprintGroup.scale.set(ns ? 2 : 1, 1, ns ? 1 : 2);
+    } else if (
+      kind === 'house' ||
+      kind === 'operaStage' ||
+      kind === 'watersideCorridor' ||
+      kind === 'courtyardWall' ||
+      kind === 'willow'
+    ) {
+      activeVariant.rotation.y = facingToRadians(selection.facing);
     } else {
-      activeVariant.scale.set(1, 1, 1);
-      if (kind === 'house' || kind === 'willow') {
-        activeVariant.rotation.y = facingToRadians(selection.facing);
-      } else {
-        activeVariant.rotation.y = 0;
-      }
+      activeVariant.rotation.y = 0;
     }
 
     ghost.root.position.set(x, baseY, z);
@@ -620,7 +894,7 @@ export function createBuilderInput(
       if (hintScreenPos) {
         positionHintNear(hintScreenPos.x, hintScreenPos.y);
       } else {
-        projectVec.set(x, baseY + 1.4, z).project(camera);
+        projectVec.set(x, baseY + 1.4, z).project(getCamera());
         const sx = (projectVec.x * 0.5 + 0.5) * window.innerWidth;
         const sy = (-projectVec.y * 0.5 + 0.5) * window.innerHeight;
         positionHintNear(sx, sy);
@@ -648,12 +922,36 @@ export function createBuilderInput(
     }
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointerNdc, camera);
+    raycaster.setFromCamera(pointerNdc, getCamera());
     const hit = raycaster.ray.intersectPlane(gridPlane, hitPoint);
     if (!hit) {
       return null;
     }
     return worldToGrid(getWorld(), hit.x, hit.z);
+  };
+
+  const tryPaintStrokeCell = (col: number, row: number): boolean => {
+    if (!activeStroke) {
+      return false;
+    }
+    const key = `${col},${row}`;
+    if (activeStroke.visited.has(key)) {
+      return false;
+    }
+    activeStroke.visited.add(key);
+
+    const world = getWorld();
+    const action = buildActionForCell(getSelection(), col, row, false);
+    const validation = validatePreviewAction(world, action);
+    if (!validation.ok) {
+      return false;
+    }
+    if (onStrokePaint) {
+      onStrokePaint(action, { col, row });
+    } else {
+      onApplyAction(action, { col, row });
+    }
+    return true;
   };
 
   const applyAtCell = (
@@ -676,10 +974,27 @@ export function createBuilderInput(
       return false;
     }
     onApplyAction(action, { col, row });
-    // Hide ghost & warning immediately after a successful placement so the pop-in animation
-    // is unobstructed and never flashes an instant "occupied" tooltip on the cell just built.
     hidePreview();
     return true;
+  };
+
+  const paintStrokeForTest = (
+    cells: ReadonlyArray<{ col: number; row: number }>,
+  ): number => {
+    let painted = 0;
+    activeStroke = { pointerId: -1, visited: new Set() };
+    onStrokeStart?.();
+    try {
+      for (const c of cells) {
+        if (tryPaintStrokeCell(c.col, c.row)) {
+          painted += 1;
+        }
+      }
+    } finally {
+      activeStroke = null;
+      onStrokeEnd?.();
+    }
+    return painted;
   };
 
   const onPointerMove = (event: PointerEvent): void => {
@@ -687,6 +1002,7 @@ export function createBuilderInput(
       return;
     }
     if (isInteractionBlocked()) {
+      endActiveStroke();
       hidePreview();
       return;
     }
@@ -695,6 +1011,17 @@ export function createBuilderInput(
     hasPointerPos = true;
 
     const picked = pickCellFromClientPos(event.clientX, event.clientY);
+    if (activeStroke && event.pointerId === activeStroke.pointerId) {
+      if (picked) {
+        tryPaintStrokeCell(picked.col, picked.row);
+        updateGhostForCell(picked.col, picked.row, {
+          x: event.clientX,
+          y: event.clientY,
+        });
+      }
+      return;
+    }
+
     if (!picked) {
       hidePreview();
       return;
@@ -705,7 +1032,8 @@ export function createBuilderInput(
     });
   };
 
-  const onPointerDown = (event: PointerEvent): void => {
+  // Capture-phase pointerdown intercepts drag-paint strokes on valid grid cells BEFORE OrbitControls starts rotating!
+  const onPointerDownCapture = (event: PointerEvent): void => {
     if (!enabled || isInteractionBlocked()) {
       pointerDownInfo = null;
       return;
@@ -714,6 +1042,30 @@ export function createBuilderInput(
       pointerDownInfo = null;
       return;
     }
+
+    const selection = getSelection();
+    if (event.button === 0 && isDragPaintSelection(selection)) {
+      const picked = pickCellFromClientPos(event.clientX, event.clientY);
+      if (picked) {
+        // Started on a valid grid cell with a drag-paint brush: pause OrbitControls & start single-undo stroke
+        event.stopPropagation();
+        pointerDownInfo = null;
+        setCameraOrbitEnabled(false);
+        activeStroke = {
+          pointerId: event.pointerId,
+          visited: new Set(),
+        };
+        onStrokeStart?.();
+        tryPaintStrokeCell(picked.col, picked.row);
+        updateGhostForCell(picked.col, picked.row, {
+          x: event.clientX,
+          y: event.clientY,
+        });
+        return;
+      }
+      // Started on blank Xuan paper outside diorama: let OrbitControls rotate freely!
+    }
+
     pointerDownInfo = {
       x: event.clientX,
       y: event.clientY,
@@ -723,6 +1075,11 @@ export function createBuilderInput(
   };
 
   const onPointerUp = (event: PointerEvent): void => {
+    if (activeStroke && event.pointerId === activeStroke.pointerId) {
+      endActiveStroke();
+      return;
+    }
+
     if (!enabled || isInteractionBlocked() || !pointerDownInfo) {
       pointerDownInfo = null;
       return;
@@ -753,9 +1110,21 @@ export function createBuilderInput(
     applyAtCell(picked.col, picked.row, forceDemolish);
   };
 
+  const onPointerCancel = (): void => {
+    pointerDownInfo = null;
+    endActiveStroke();
+  };
+
+  const onWindowBlur = (): void => {
+    pointerDownInfo = null;
+    endActiveStroke();
+  };
+
   const onPointerLeave = (): void => {
     pointerDownInfo = null;
-    hidePreview();
+    if (!activeStroke) {
+      hidePreview();
+    }
   };
 
   const onContextMenu = (event: MouseEvent): void => {
@@ -765,8 +1134,10 @@ export function createBuilderInput(
   };
 
   domElement.addEventListener('pointermove', onPointerMove);
-  domElement.addEventListener('pointerdown', onPointerDown);
-  domElement.addEventListener('pointerup', onPointerUp);
+  domElement.addEventListener('pointerdown', onPointerDownCapture, true);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
+  window.addEventListener('blur', onWindowBlur);
   domElement.addEventListener('pointerleave', onPointerLeave);
   domElement.addEventListener('contextmenu', onContextMenu);
 
@@ -797,6 +1168,7 @@ export function createBuilderInput(
     gridOverlay.lines.visible = nextEnabled;
     if (!nextEnabled) {
       pointerDownInfo = null;
+      endActiveStroke();
       hidePreview();
     }
   };
@@ -827,9 +1199,12 @@ export function createBuilderInput(
   };
 
   const dispose = (): void => {
+    endActiveStroke();
     domElement.removeEventListener('pointermove', onPointerMove);
-    domElement.removeEventListener('pointerdown', onPointerDown);
-    domElement.removeEventListener('pointerup', onPointerUp);
+    domElement.removeEventListener('pointerdown', onPointerDownCapture, true);
+    window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerCancel);
+    window.removeEventListener('blur', onWindowBlur);
     domElement.removeEventListener('pointerleave', onPointerLeave);
     domElement.removeEventListener('contextmenu', onContextMenu);
 
@@ -850,6 +1225,7 @@ export function createBuilderInput(
     hidePreview,
     previewCellForTest,
     applyAtCell,
+    paintStrokeForTest,
     getHoveredCell: () => hovered,
     dispose,
   };

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import './style/base.css';
 import {
   createMulberry32,
@@ -16,11 +15,12 @@ import { createRainSystem } from './life/rain';
 import { createWatercraftSystem } from './life/watercraft';
 import { createAtmosphere } from './scene/atmosphere';
 import {
-  CAMERA_PRESETS,
   CameraPresetName,
   parseCameraPreset,
 } from './scene/cameras';
-import { STAGE_LAYOUT } from './scene/layout';
+import { createCameraRig } from './scene/cameraRig';
+import { createDiorama } from './scene/diorama';
+import { createGrounding } from './scene/grounding';
 import { createLighting } from './scene/lighting';
 import {
   parseTimeOfDay,
@@ -29,18 +29,26 @@ import {
   WeatherType,
 } from './style/palette';
 import {
+  BridgeToolVariant,
   BuildBrush,
   BuildToolSelection,
   createBuildToolbar,
   FoliageVariant,
+  HouseToolVariant,
 } from './ui/buildToolbar';
 import { createControlBar, ViewMode } from './ui/controlBar';
 import { createFocusBar } from './ui/focusBar';
 import { createPoemInscription } from './ui/poemInscription';
 import { createPoemModal } from './ui/poemModal';
 import { createPostcardModal } from './ui/postcardModal';
-import { createDefaultTown, createEmptyTown } from './world/blueprints';
+import { createDefaultTown, createEmptyTown, createShowcaseTown } from './world/blueprints';
 import { BuilderHoverSnapshot, createBuilderInput } from './world/builderInput';
+import {
+  generateJiangnanTown,
+  nextTownLayout,
+  parseTownLayoutParam,
+  TownLayoutPreset,
+} from './world/generator';
 import {
   applyEdit,
   Facing,
@@ -81,13 +89,22 @@ declare global {
         lotusCount: number;
         awningRouteCount: number;
         hasPaintedBoatRoute: boolean;
-        source: 'url-default' | 'url-empty' | 'storage' | 'default';
+        source:
+          | 'url-default'
+          | 'url-empty'
+          | 'url-showcase'
+          | 'url-generated'
+          | 'storage'
+          | 'default';
         recoveredFromError: boolean;
       };
+      getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
       getBuildState: () => {
         buildMode: boolean;
         brush: BuildBrush;
         terrainVariant: TerrainType;
+        houseVariant: HouseToolVariant;
+        bridgeVariant: BridgeToolVariant;
         foliageVariant: FoliageVariant;
         facing: Facing;
         canUndo: boolean;
@@ -101,6 +118,10 @@ declare global {
         row: number,
         forceDemolish?: boolean,
       ) => boolean;
+      paintStroke: (cells: ReadonlyArray<{ col: number; row: number }>) => number;
+      generateTown: (layout?: TownLayoutPreset, seed?: number | string) => { layout: TownLayoutPreset; label: string; seed: number };
+      restoreDefaultTown: () => void;
+      clearTown: () => void;
       setCameraView: (
         pos: readonly [number, number, number],
         target: readonly [number, number, number],
@@ -112,18 +133,12 @@ declare global {
   }
 }
 
-type TownQueryParam = 'default' | 'empty' | null;
-
-interface CameraTransition {
-  startPos: THREE.Vector3;
-  endPos: THREE.Vector3;
-  startTarget: THREE.Vector3;
-  endTarget: THREE.Vector3;
-  startFov: number;
-  endFov: number;
-  elapsed: number;
-  duration: number;
-}
+type TownQueryParam =
+  | 'default'
+  | 'empty'
+  | 'showcase'
+  | TownLayoutPreset
+  | null;
 
 const FACING_ORDER: readonly Facing[] = ['N', 'E', 'S', 'W'];
 
@@ -133,10 +148,10 @@ function nextFacing(current: Facing): Facing {
 }
 
 function parseTownParam(raw: string | null): TownQueryParam {
-  if (raw === 'default' || raw === 'empty') {
+  if (raw === 'default' || raw === 'empty' || raw === 'showcase') {
     return raw;
   }
-  return null;
+  return parseTownLayoutParam(raw);
 }
 
 function parseLanternCount(raw: string | null): number {
@@ -161,16 +176,21 @@ function parseFocusProgress(raw: string | null): number | null {
   return Math.max(0, Math.min(1, parsed));
 }
 
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
-function resolveInitialWorld(townParam: TownQueryParam): {
+function resolveInitialWorld(
+  townParam: TownQueryParam,
+  seedParam: string | null,
+): {
   world: JiangnanWorld;
-  source: 'url-default' | 'url-empty' | 'storage' | 'default';
+  source:
+    | 'url-default'
+    | 'url-empty'
+    | 'url-showcase'
+    | 'url-generated'
+    | 'storage'
+    | 'default';
   recoveredFromError: boolean;
 } {
-  // ?town=default|empty only overrides the current debug session and never overwrites localStorage
+  // ?town=... only overrides the current debug session and never overwrites localStorage
   if (townParam === 'default') {
     return {
       world: createDefaultTown(),
@@ -182,6 +202,21 @@ function resolveInitialWorld(townParam: TownQueryParam): {
     return {
       world: createEmptyTown(),
       source: 'url-empty',
+      recoveredFromError: false,
+    };
+  }
+  if (townParam === 'showcase') {
+    return { world: createShowcaseTown(), source: 'url-showcase', recoveredFromError: false };
+  }
+  if (
+    townParam === 'crossCanal' ||
+    townParam === 'ringLakePagoda' ||
+    townParam === 'windingTeaGarden'
+  ) {
+    const generated = generateJiangnanTown(townParam, seedParam ?? 'jiangnan-v3');
+    return {
+      world: generated.world,
+      source: 'url-generated',
       recoveredFromError: false,
     };
   }
@@ -210,6 +245,7 @@ function bootstrap(): void {
         ? 'build'
         : 'bridge';
   const townParam = parseTownParam(params.get('town'));
+  const seedParam = params.get('seed');
   let timeOfDay: TimeOfDay = parseTimeOfDay(params.get('time'));
   let weather: WeatherType = parseWeather(params.get('weather'));
   let viewMode: ViewMode = camName === 'overview' ? 'overview' : 'bridge';
@@ -222,17 +258,7 @@ function bootstrap(): void {
   const openPoemModalInitially = params.get('poemModal') === '1';
   const openPostcardInitially = params.get('postcard') === '1';
 
-  const camPreset = CAMERA_PRESETS[camName];
-
   const scene = new THREE.Scene();
-
-  const camera = new THREE.PerspectiveCamera(
-    camPreset.fov,
-    window.innerWidth / window.innerHeight,
-    0.2,
-    360,
-  );
-  camera.position.set(...camPreset.position);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -242,59 +268,66 @@ function bootstrap(): void {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.065;
-  controls.rotateSpeed = 0.65;
-  controls.zoomSpeed = 0.8;
-  controls.panSpeed = 0.55;
-  controls.screenSpacePanning = false;
-  controls.minPolarAngle = 0.18;
-  controls.maxPolarAngle = Math.PI * 0.465;
-  controls.minDistance = 8;
-  controls.maxDistance = 82;
-  controls.target.set(...camPreset.target);
-  controls.update();
+  const cameraRig = createCameraRig(renderer.domElement, initialBuildMode ? 'build' : camName);
+  if (townParam === 'showcase' && rawCamParam === null && !initialBuildMode) {
+    cameraRig.setView([65, 58, 76], [-2, 1, -10], 42);
+  }
+  const { controls } = cameraRig;
 
   // Step 7: Data-driven JiangnanWorld + immutable History stack + TownBuilder
-  const initialLoad = resolveInitialWorld(townParam);
+  const initialLoad = resolveInitialWorld(townParam, seedParam);
   let worldHistory: WorldHistory = createHistory(initialLoad.world);
 
   const atmosphere = createAtmosphere(scene, timeOfDay, weather);
   const lighting = createLighting(scene, timeOfDay, weather);
+  const diorama = createDiorama(scene, timeOfDay);
+  atmosphere.setOrthographic(cameraRig.isOrthographic);
   const watercraft = createWatercraftSystem(scene, timeOfDay);
   const rain = createRainSystem(scene, weather, timeOfDay);
   const lanterns = createRiverLanternSystem(scene, timeOfDay);
 
   let focusGrowth: ReturnType<typeof createFocusGrowthController> | null = null;
 
+  let grounding: ReturnType<typeof createGrounding> | null = null;
+  let inDragStroke = false;
+  let strokeBaseWorld: JiangnanWorld | null = null;
+  let strokeWorkingWorld: JiangnanWorld | null = null;
   const townBuilder = createTownBuilder(
     scene,
     worldHistory.present,
     timeOfDay,
     (resolved) => {
+      if (!inDragStroke) {
+        grounding?.requestBake();
+      }
       watercraft.setRoutes(resolved.waterRoutes);
       if (focusGrowth) {
         focusGrowth.rebind({
           houses: townBuilder.getHousesController(),
           pagodas: townBuilder.getPagodaControllers(),
           foliage: townBuilder.getFoliageController(),
+          bridgeDocks: townBuilder.getGrowthBridgeDocks(),
           watercraft,
           lanterns,
+          onVisualsApplied: () => townBuilder.syncVisibilityAndEffects(),
         });
       }
     },
   );
   watercraft.setRoutes(townBuilder.getResolvedTown().waterRoutes);
+  grounding = createGrounding(renderer, townBuilder.rootGroup, watercraft.group);
+  grounding.setTimeOfDay(timeOfDay);
 
-  // Step 8: Build-mode tool selection & procedural placement audio
+  // Step 16: Grouped 5-brush + 21-style selection & procedural placement audio
   const buildSelection: BuildToolSelection = {
     brush: 'house',
     terrainVariant: 'stoneBank',
+    houseVariant: 'cottage1F',
+    bridgeVariant: 'archBridge',
     foliageVariant: 'willow',
     facing: 'E',
   };
@@ -326,8 +359,10 @@ function bootstrap(): void {
     houses: townBuilder.getHousesController(),
     pagodas: townBuilder.getPagodaControllers(),
     foliage: townBuilder.getFoliageController(),
+    bridgeDocks: townBuilder.getGrowthBridgeDocks(),
     watercraft,
     lanterns,
+    onVisualsApplied: () => townBuilder.syncVisibilityAndEffects(),
   });
 
   // Step 5: Top-right vertical Xuan-paper poem inscription + cinnabar seal
@@ -337,33 +372,9 @@ function bootstrap(): void {
     DEFAULT_INSCRIPTION,
   );
 
-  let cameraTransition: CameraTransition | null = null;
-  const cancelTransition = (): void => {
-    cameraTransition = null;
-  };
-  controls.addEventListener('start', cancelTransition);
-  renderer.domElement.addEventListener('pointerdown', cancelTransition, {
-    passive: true,
-  });
-  renderer.domElement.addEventListener('wheel', cancelTransition, {
-    passive: true,
-  });
-
-  const transitionToPreset = (
-    presetName: CameraPresetName,
-    duration = 1.0,
-  ): void => {
-    const targetPreset = CAMERA_PRESETS[presetName];
-    cameraTransition = {
-      startPos: camera.position.clone(),
-      endPos: new THREE.Vector3(...targetPreset.position),
-      startTarget: controls.target.clone(),
-      endTarget: new THREE.Vector3(...targetPreset.target),
-      startFov: camera.fov,
-      endFov: targetPreset.fov,
-      elapsed: 0,
-      duration,
-    };
+  const transitionToPreset = (presetName: CameraPresetName, duration = 1): void => {
+    cameraRig.setPreset(presetName, duration);
+    atmosphere.setOrthographic(cameraRig.isOrthographic);
   };
 
   const syncControlBar = (): void => {
@@ -388,8 +399,10 @@ function bootstrap(): void {
 
   const applyEnvironment = (): void => {
     atmosphere.apply(timeOfDay, weather);
+    diorama.apply(timeOfDay);
     lighting.apply(timeOfDay, weather);
     townBuilder.applyTimeOfDay(timeOfDay);
+    grounding?.setTimeOfDay(timeOfDay);
     watercraft.setTimeOfDay(timeOfDay);
     rain.setState(weather, timeOfDay);
     lanterns.setTimeOfDay(timeOfDay);
@@ -471,8 +484,8 @@ function bootstrap(): void {
       // Hide build ghost before capturing clean postcard frame
       builderInput.hidePreview();
       controls.update();
-      clampCameraSafetyBounds();
-      renderer.render(scene, camera);
+      cameraRig.clamp();
+      renderer.render(scene, cameraRig.camera);
       return {
         sourceCanvas: renderer.domElement,
         inscription: poemInscription.getContent(),
@@ -495,9 +508,16 @@ function bootstrap(): void {
       return;
     }
     const st = action.structure.type;
-    if (st === 'willow' || st === 'peach' || st === 'lotus') {
+    if (st === 'willow' || st === 'peach' || st === 'lotus' || st === 'bamboo') {
       buildAudio.playPlace('foliage');
-    } else if (st === 'archBridge') {
+    } else if (
+      st === 'archBridge' ||
+      st === 'zigzagBridge' ||
+      st === 'flatBridge' ||
+      st === 'paifang' ||
+      st === 'taihuRock' ||
+      st === 'stoneLantern'
+    ) {
       buildAudio.playPlace('stone');
     } else {
       buildAudio.playPlace('wood');
@@ -520,6 +540,90 @@ function bootstrap(): void {
     );
     playSoundForAction(action);
     syncBuildToolbar();
+  };
+
+  const handleStrokeStart = (): void => {
+    inDragStroke = true;
+    strokeBaseWorld = worldHistory.present;
+    strokeWorkingWorld = worldHistory.present;
+  };
+
+  const handleStrokePaint = (
+    action: WorldEditAction,
+    cell: { col: number; row: number },
+  ): void => {
+    const current = strokeWorkingWorld ?? worldHistory.present;
+    const nextWorld = applyEdit(current, action);
+    if (nextWorld === current) {
+      return;
+    }
+    strokeWorkingWorld = nextWorld;
+    townBuilder.rebuild(nextWorld, cell);
+    playSoundForAction(action);
+  };
+
+  const handleStrokeEnd = (): void => {
+    const base = strokeBaseWorld;
+    const finalWorld = strokeWorkingWorld;
+    inDragStroke = false;
+    strokeBaseWorld = null;
+    strokeWorkingWorld = null;
+    if (base && finalWorld && finalWorld !== base) {
+      worldHistory = pushHistory(worldHistory, finalWorld);
+      if (townParam === null) {
+        saveWorld(worldHistory.present);
+      }
+      grounding?.requestBake();
+      syncBuildToolbar();
+    }
+  };
+
+  let currentGeneratedLayout: TownLayoutPreset | null =
+    parseTownLayoutParam(params.get('town'));
+  let generatedTownCounter = 0;
+
+  const replaceWholeTown = (nextWorld: JiangnanWorld, notice?: string): void => {
+    const nextHist = pushHistory(worldHistory, nextWorld);
+    applyHistoryState(nextHist, true);
+    buildAudio.playPlace('stone');
+    syncBuildToolbar();
+    builderInput.refreshPreview();
+    if (notice) {
+      buildToolbar.showNotice(notice);
+    }
+  };
+
+  const handleGenerateTown = (
+    explicitLayout?: TownLayoutPreset,
+    explicitSeed?: number | string,
+  ): { layout: TownLayoutPreset; label: string; seed: number } => {
+    const targetLayout = explicitLayout ?? nextTownLayout(currentGeneratedLayout);
+    currentGeneratedLayout = targetLayout;
+    generatedTownCounter += 1;
+    const seedInput =
+      explicitSeed !== undefined
+        ? explicitSeed
+        : `${targetLayout}#${generatedTownCounter}`;
+    const generated = generateJiangnanTown(targetLayout, seedInput);
+    replaceWholeTown(
+      generated.world,
+      `已另起「${generated.layout.label}」· 可撤销`,
+    );
+    return {
+      layout: generated.layout.id,
+      label: generated.layout.label,
+      seed: generated.seed,
+    };
+  };
+
+  const handleRestoreDefaultTown = (): void => {
+    currentGeneratedLayout = null;
+    replaceWholeTown(createDefaultTown(), '已恢复默认江南大画卷 · 可撤销');
+  };
+
+  const handleClearTown = (): void => {
+    currentGeneratedLayout = null;
+    replaceWholeTown(createEmptyTown(), '已清空画布为烟波水岸 · 可撤销');
   };
 
   const handleUndo = (): boolean => {
@@ -559,13 +663,19 @@ function bootstrap(): void {
 
   const builderInput = createBuilderInput({
     scene,
-    camera,
+    getCamera: () => cameraRig.camera,
     domElement: renderer.domElement,
     overlayContainer: container,
-    getWorld: () => worldHistory.present,
+    getWorld: () => strokeWorkingWorld ?? worldHistory.present,
     getSelection: () => buildSelection,
     isInteractionBlocked: isAnyModalOpen,
+    setCameraOrbitEnabled: (orbitEnabled) => {
+      controls.enabled = orbitEnabled;
+    },
     onApplyAction: handleApplyBuildAction,
+    onStrokeStart: handleStrokeStart,
+    onStrokePaint: handleStrokePaint,
+    onStrokeEnd: handleStrokeEnd,
   });
   builderInput.setTheme(timeOfDay);
   builderInput.setEnabled(buildMode);
@@ -590,6 +700,16 @@ function bootstrap(): void {
         syncBuildToolbar();
         builderInput.refreshPreview();
       },
+      onSelectHouseVariant: (variant) => {
+        buildSelection.houseVariant = variant;
+        syncBuildToolbar();
+        builderInput.refreshPreview();
+      },
+      onSelectBridgeVariant: (variant) => {
+        buildSelection.bridgeVariant = variant;
+        syncBuildToolbar();
+        builderInput.refreshPreview();
+      },
       onSelectFoliageVariant: (variant) => {
         buildSelection.foliageVariant = variant;
         syncBuildToolbar();
@@ -606,6 +726,15 @@ function bootstrap(): void {
       onRedo: () => {
         handleRedo();
       },
+      onGenerateTown: () => {
+        handleGenerateTown();
+      },
+      onRestoreDefaultTown: () => {
+        handleRestoreDefaultTown();
+      },
+      onClearTown: () => {
+        handleClearTown();
+      },
       onExitBuildMode: () => {
         setBuildMode(false, true);
       },
@@ -615,6 +744,15 @@ function bootstrap(): void {
 
   // Expose town & build metrics + deterministic helpers for automated verification
   window.__JIANGNAN_DEBUG__ = {
+    getRenderingStats: () => ({
+      ...grounding!.getStats(),
+      shadowMapEnabled: renderer.shadowMap.enabled,
+      waterOpaque: townBuilder.isWaterOpaque(),
+      haloCount: townBuilder.getHaloCount(),
+      drawCalls: renderer.info.render.calls,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+    }),
     getTownStats: () => {
       const w = townBuilder.getWorld();
       const resolved = townBuilder.getResolvedTown();
@@ -648,6 +786,8 @@ function bootstrap(): void {
       buildMode,
       brush: buildSelection.brush,
       terrainVariant: buildSelection.terrainVariant,
+      houseVariant: buildSelection.houseVariant,
+      bridgeVariant: buildSelection.bridgeVariant,
       foliageVariant: buildSelection.foliageVariant,
       facing: buildSelection.facing,
       canUndo: canUndo(worldHistory),
@@ -661,6 +801,12 @@ function bootstrap(): void {
       if (opts.terrainVariant) {
         buildSelection.terrainVariant = opts.terrainVariant;
       }
+      if (opts.houseVariant) {
+        buildSelection.houseVariant = opts.houseVariant;
+      }
+      if (opts.bridgeVariant) {
+        buildSelection.bridgeVariant = opts.bridgeVariant;
+      }
       if (opts.foliageVariant) {
         buildSelection.foliageVariant = opts.foliageVariant;
       }
@@ -673,16 +819,14 @@ function bootstrap(): void {
     previewCell: (col, row) => builderInput.previewCellForTest(col, row),
     applyCell: (col, row, forceDemolish) =>
       builderInput.applyAtCell(col, row, forceDemolish),
+    paintStroke: (cells) => builderInput.paintStrokeForTest(cells),
+    generateTown: (layout, seed) => handleGenerateTown(layout, seed),
+    restoreDefaultTown: () => handleRestoreDefaultTown(),
+    clearTown: () => handleClearTown(),
     setCameraView: (pos, target, fov) => {
-      cameraTransition = null;
-      camera.position.set(pos[0], pos[1], pos[2]);
-      controls.target.set(target[0], target[1], target[2]);
-      if (fov !== undefined) {
-        camera.fov = fov;
-        camera.updateProjectionMatrix();
-      }
-      controls.update();
-      renderer.render(scene, camera);
+      cameraRig.setView(pos, target, fov);
+      atmosphere.setOrthographic(false);
+      renderer.render(scene, cameraRig.camera);
     },
     undo: handleUndo,
     redo: handleRedo,
@@ -795,21 +939,10 @@ function bootstrap(): void {
   );
 
   const handleResize = (): void => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
+    cameraRig.resize(window.innerWidth, window.innerHeight);
     renderer.setSize(window.innerWidth, window.innerHeight);
   };
   window.addEventListener('resize', handleResize);
-
-  const clampCameraSafetyBounds = (): void => {
-    controls.target.x = THREE.MathUtils.clamp(controls.target.x, -24, 24);
-    controls.target.y = THREE.MathUtils.clamp(controls.target.y, 1.2, 14);
-    controls.target.z = THREE.MathUtils.clamp(controls.target.z, -58, 36);
-    const minCamY = STAGE_LAYOUT.waterY + 1.45;
-    if (camera.position.y < minCamY) {
-      camera.position.y = minCamY;
-    }
-  };
 
   if (openPoemModalInitially) {
     builderInput.hidePreview();
@@ -817,7 +950,7 @@ function bootstrap(): void {
   }
 
   const finalizeInitialReady = (): void => {
-    renderer.render(scene, camera);
+    renderer.render(scene, cameraRig.camera);
     if (openPostcardInitially) {
       builderInput.hidePreview();
       postcardModal.open();
@@ -844,34 +977,6 @@ function bootstrap(): void {
     lastTimestamp = now;
     elapsed += dt;
 
-    if (cameraTransition) {
-      cameraTransition.elapsed += dt;
-      const rawT = Math.min(
-        1,
-        cameraTransition.elapsed / cameraTransition.duration,
-      );
-      const ease = easeInOutCubic(rawT);
-
-      camera.position.lerpVectors(
-        cameraTransition.startPos,
-        cameraTransition.endPos,
-        ease,
-      );
-      controls.target.lerpVectors(
-        cameraTransition.startTarget,
-        cameraTransition.endTarget,
-        ease,
-      );
-      camera.fov =
-        cameraTransition.startFov +
-        (cameraTransition.endFov - cameraTransition.startFov) * ease;
-      camera.updateProjectionMatrix();
-
-      if (rawT >= 1) {
-        cameraTransition = null;
-      }
-    }
-
     atmosphere.update(dt);
     focusGrowth?.update(dt);
     townBuilder.update(dt, elapsed);
@@ -879,9 +984,9 @@ function bootstrap(): void {
     rain.update(dt);
     lanterns.update(dt, elapsed);
 
-    controls.update();
-    clampCameraSafetyBounds();
-    renderer.render(scene, camera);
+    grounding?.update(elapsed, !townBuilder.isAnimating());
+    cameraRig.update(dt);
+    renderer.render(scene, cameraRig.camera);
   };
   rafId = window.requestAnimationFrame(renderLoop);
 
@@ -889,9 +994,6 @@ function bootstrap(): void {
     window.cancelAnimationFrame(rafId);
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('beforeunload', handleUnload);
-    controls.removeEventListener('start', cancelTransition);
-    renderer.domElement.removeEventListener('pointerdown', cancelTransition);
-    renderer.domElement.removeEventListener('wheel', cancelTransition);
     builderInput.dispose();
     buildToolbar.dispose();
     buildAudio.dispose();
@@ -901,11 +1003,13 @@ function bootstrap(): void {
     focusBar.dispose();
     ambientAudio.dispose();
     controlBar.dispose();
+    grounding?.dispose();
     townBuilder.dispose();
     atmosphere.dispose();
     rain.dispose();
     lanterns.dispose();
-    controls.dispose();
+    cameraRig.dispose();
+    diorama.dispose();
     renderer.dispose();
   };
   window.addEventListener('beforeunload', handleUnload);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
+import { createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
 import { INK_PALETTE, TimeOfDay } from '../style/palette';
 import { createWoodLatticeEmissiveTexture } from '../style/step3Textures';
@@ -57,13 +57,12 @@ export function createPagodaMaterials(): PagodaMaterials {
       color: '#4b382e',
       roughness: 0.88,
     }),
-    windowMat: new THREE.MeshStandardMaterial({
+    windowMat: createMatteMaterial({
       map: createWoodLatticeWindowTexture(2),
-      emissive: new THREE.Color('#f2ba6e'),
+      emissive: '#f5be70',
       emissiveMap: createWoodLatticeEmissiveTexture(2),
       emissiveIntensity: 0,
       roughness: 0.86,
-      metalness: 0,
     }),
     ridgeWhiteMat: createMatteMaterial({
       color: '#e3dfd6',
@@ -73,10 +72,11 @@ export function createPagodaMaterials(): PagodaMaterials {
       color: '#3a434a',
       roughness: 0.88,
     }),
-    goldMat: new THREE.MeshStandardMaterial({
-      color: '#caa356',
-      roughness: 0.38,
-      metalness: 0.68,
+    goldMat: createMatteMaterial({
+      color: '#dfb35a',
+      emissive: '#c89a42',
+      emissiveIntensity: 0.08,
+      roughness: 0.52,
     }),
     baseTileTex,
   };
@@ -102,7 +102,6 @@ function createSumeruPedestal(mats: PagodaMaterials): {
   lower.position.y = curY + lowerH * 0.5;
   lower.castShadow = true;
   lower.receiveShadow = true;
-  attachInkEdges(lower, 20, 0.34);
   group.add(lower);
   curY += lowerH;
 
@@ -115,7 +114,6 @@ function createSumeruPedestal(mats: PagodaMaterials): {
   waist.position.y = curY + waistH * 0.5;
   waist.castShadow = true;
   waist.receiveShadow = true;
-  attachInkEdges(waist, 20, 0.34);
   group.add(waist);
   curY += waistH;
 
@@ -128,7 +126,6 @@ function createSumeruPedestal(mats: PagodaMaterials): {
   flare.position.y = curY + flareH * 0.5;
   flare.castShadow = true;
   flare.receiveShadow = true;
-  attachInkEdges(flare, 20, 0.36);
   group.add(flare);
   curY += flareH;
 
@@ -147,7 +144,6 @@ function createSumeruPedestal(mats: PagodaMaterials): {
     );
     post.position.set(px, curY + 0.34, pz);
     post.castShadow = true;
-    attachInkEdges(post, 24, 0.36);
     group.add(post);
 
     // Leave cardinal stair openings clear on the ±X faces (i === 3 and i === 7)
@@ -169,7 +165,6 @@ function createSumeruPedestal(mats: PagodaMaterials): {
     rail.position.set(midX, curY + 0.24, midZ);
     rail.rotation.y = -segAngle;
     rail.castShadow = true;
-    attachInkEdges(rail, 26, 0.32);
     group.add(rail);
   }
 
@@ -186,7 +181,6 @@ function createSumeruPedestal(mats: PagodaMaterials): {
       step.position.set(0, sh * 0.5, 4.35 + s * 0.3);
       step.castShadow = true;
       step.receiveShadow = true;
-      attachInkEdges(step, 28, 0.32);
       stairGroup.add(step);
     }
     group.add(stairGroup);
@@ -497,7 +491,6 @@ export function buildOctagonalPagodaGroup(
     core.position.y = spec.storyH * 0.5;
     core.castShadow = true;
     core.receiveShadow = true;
-    attachInkEdges(core, 22, 0.24);
     tierGroup.add(core);
 
     // 8 dark-timber corner columns (倚柱)

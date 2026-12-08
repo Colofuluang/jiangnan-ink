@@ -1,7 +1,13 @@
 import { CourtyardWallSpec, HouseSpec } from '../models/houses';
 import { STAGE_LAYOUT } from '../scene/layout';
 import {
+  BridgeGardenType,
   CELL_SIZE,
+  CellStructure,
+  getStructureFootprint,
+  isBridgeGardenType,
+  isJiangnanBuilding,
+  LEGACY_GRID_OFFSET,
   Facing,
   facingToRadians,
   getCell,
@@ -28,6 +34,7 @@ export interface ResolvedBankCell {
   readonly x: number;
   readonly z: number;
   readonly isWaterfront: boolean;
+  readonly surface: 'grass' | 'stone';
   readonly waterEdges: readonly ResolvedBankEdge[];
   readonly curbEdges: readonly ResolvedBankEdge[];
 }
@@ -102,12 +109,29 @@ export interface RoutePoint2D {
   readonly z: number;
 }
 
+export interface ResolvedAwningDockStop {
+  readonly x: number;
+  readonly z: number;
+  readonly pauseSec: number;
+}
+
 export interface ResolvedAwningRoute {
   readonly points: readonly RoutePoint2D[];
   readonly speed: number;
   readonly phase: number;
   readonly startFraction: number;
   readonly mode: 'wrap' | 'pingpong';
+  readonly dockStops?: readonly ResolvedAwningDockStop[];
+}
+
+export interface ResolvedDockBerth {
+  readonly dockCol: number;
+  readonly dockRow: number;
+  readonly berthCol: number;
+  readonly berthRow: number;
+  readonly berthX: number;
+  readonly berthZ: number;
+  readonly heading: number;
 }
 
 export interface ResolvedPaintedBoatRoute {
@@ -123,9 +147,43 @@ export interface ResolvedPaintedBoatRoute {
 export interface ResolvedWaterRoutes {
   readonly awningRoutes: readonly ResolvedAwningRoute[];
   readonly paintedBoatRoute: ResolvedPaintedBoatRoute | null;
+  readonly dockBerths?: readonly ResolvedDockBerth[];
+}
+
+export interface CorridorJoin {
+  readonly connectLeft: boolean;
+  readonly connectRight: boolean;
+}
+
+export interface ResolvedJiangnanBuilding {
+  readonly col: number;
+  readonly row: number;
+  readonly x: number;
+  readonly z: number;
+  readonly y: number;
+  readonly rotY: number;
+  readonly structure: CellStructure;
+  readonly isletFoundation: boolean;
+  readonly corridorJoin?: CorridorJoin;
+}
+
+export interface ResolvedBridgeGardenItem {
+  readonly kind: BridgeGardenType;
+  readonly col: number;
+  readonly row: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly rotY: number;
+  readonly seed: number;
+  readonly isletFoundation: boolean;
+  readonly abutNegX?: boolean;
+  readonly abutPosX?: boolean;
 }
 
 export interface ResolvedJiangnanTown {
+  readonly buildings: readonly ResolvedJiangnanBuilding[];
+  readonly bridgeGarden: readonly ResolvedBridgeGardenItem[];
   readonly banks: readonly ResolvedBankCell[];
   readonly stairs: readonly ResolvedWatersideStair[];
   readonly islets: readonly ResolvedIsletCluster[];
@@ -146,6 +204,8 @@ const CARDINAL_DIRS: ReadonlyArray<readonly [number, number]> = [
 ];
 
 function cellHash(col: number, row: number): number {
+  col -= LEGACY_GRID_OFFSET;
+  row -= LEGACY_GRID_OFFSET;
   let h = (col * 374761393 + row * 668265263) | 0;
   h = ((h ^ (h >>> 13)) * 1274126177) | 0;
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
@@ -373,6 +433,15 @@ function buildPresetHouseSpec(
   const variant = structure.houseVariant ?? 'front2F';
   const r = cellHash(cell.col, cell.row);
 
+  if (variant === 'cottage1F' || variant === 'balcony2F' || variant === 'shopResidence') {
+    return {
+      variant, bank: facing === 'W' ? 'east' : 'west', rotY: facingToRadians(facing), x, z,
+      span: spanCells === 2 ? 10.8 : 5.45, depth: variant === 'balcony2F' ? 3.9 : 5.4,
+      eaveY: variant === 'cottage1F' ? 3.35 : 5.15, roofRise: variant === 'cottage1F' ? 1.35 : 1.65,
+      stories: variant === 'cottage1F' ? 1 : 2, horseHead: true, lanternCount: 2, hasCanopy: false,
+    };
+  }
+
   if (variant === 'teahouse1F') {
     return {
       bank: facing === 'W' ? 'east' : 'west',
@@ -391,7 +460,7 @@ function buildPresetHouseSpec(
   }
 
   if (variant === 'back2F') {
-    const hasFrontGlow = cell.row === 10 || cell.row === 13;
+    const hasFrontGlow = cell.row === 10 + LEGACY_GRID_OFFSET || cell.row === 13 + LEGACY_GRID_OFFSET;
     return {
       bank: facing === 'W' ? 'east' : 'west',
       rotY: facingToRadians(facing),
@@ -420,7 +489,7 @@ function buildPresetHouseSpec(
     stories: 2,
     horseHead: true,
     lanternCount:
-      spanCells === 2 ? (cell.col === 6 && cell.row === 12 ? 5 : 4) : 2,
+      spanCells === 2 ? (cell.col === 6 + LEGACY_GRID_OFFSET && cell.row === 12 + LEGACY_GRID_OFFSET ? 5 : 4) : 2,
     hasCanopy: true,
   };
 }
@@ -613,6 +682,49 @@ function resolveBanksAndStairs(
     { dc: 0, dr: -1, horizontal: true },
   ];
 
+  const paved = new Set<string>();
+  for (const cell of world.cells) {
+    if (cell.structure.type === 'paifang' && cell.terrain === 'stoneBank') {
+      paved.add(cellKey(cell.col, cell.row));
+    }
+    if ((cell.structure.type === 'house' || isJiangnanBuilding(cell.structure.type)) && cell.terrain === 'stoneBank') {
+      // Occupied footprints and the next front-facing cell form the street; back gardens stay soft.
+      paved.add(cellKey(cell.col, cell.row));
+      const facing = cell.structure.facing ?? (isJiangnanBuilding(cell.structure.type) ? 'S' : 'E');
+      const dc = facing === 'E' ? 1 : facing === 'W' ? -1 : 0;
+      const dr = facing === 'S' ? 1 : facing === 'N' ? -1 : 0;
+      if (cell.structure.type === 'teahouse') {
+        for (const p of getStructureFootprint(cell.col, cell.row, cell.structure)) {
+          paved.add(cellKey(p.col, p.row)); paved.add(cellKey(p.col + dc, p.row + dr));
+        }
+      }
+      const halfSpan = cell.structure.spanCells === 2 ? 1 : 0;
+      for (let along = -halfSpan; along <= halfSpan; along++) {
+        paved.add(cellKey(cell.col + dc + (dr ? along : 0), cell.row + dr + (dc ? along : 0)));
+      }
+    }
+  }
+  for (const key of bridgeCellKeys) {
+    const { col, row } = parseKey(key);
+    for (const [dc, dr] of CARDINAL_DIRS) paved.add(cellKey(col + dc, row + dr));
+  }
+  for (const cell of world.cells) {
+    const st = cell.structure.type;
+    if (st === 'zigzagBridge' || st === 'flatBridge') {
+      const ctx = resolveFootBridgeContext(world, cell.col, cell.row, cell.structure.facing ?? 'S');
+      if (ctx.orientation === 'EW') {
+        paved.add(cellKey(cell.col - 1, cell.row));
+        paved.add(cellKey(cell.col + 1, cell.row));
+      } else {
+        paved.add(cellKey(cell.col, cell.row - 1));
+        paved.add(cellKey(cell.col, cell.row + 1));
+      }
+    } else if (st === 'dock') {
+      const dockCtx = resolveDockContext(world, cell.col, cell.row, cell.structure.facing ?? 'S');
+      paved.add(cellKey(dockCtx.bankCol, dockCtx.bankRow));
+    }
+  }
+
   for (const cell of world.cells) {
     if (cell.terrain !== 'stoneBank') {
       continue;
@@ -637,6 +749,7 @@ function resolveBanksAndStairs(
       x,
       z,
       isWaterfront,
+      surface: isWaterfront || paved.has(cellKey(cell.col, cell.row)) ? 'stone' : 'grass',
       waterEdges,
       curbEdges,
     });
@@ -655,18 +768,18 @@ function resolveBanksAndStairs(
   };
 
   // 1. Preserve the two classic curated canal piers when default geometry is intact
-  const westPier = getCell(world, 7, 12);
-  const westPierWater = getCell(world, 8, 12);
+  const westPier = getCell(world, 7 + LEGACY_GRID_OFFSET, 12 + LEGACY_GRID_OFFSET);
+  const westPierWater = getCell(world, 8 + LEGACY_GRID_OFFSET, 12 + LEGACY_GRID_OFFSET);
   if (
     westPier?.terrain === 'stoneBank' &&
     westPier.structure.type === 'none' &&
     westPierWater?.terrain === 'water' &&
     westPierWater.structure.type === 'none' &&
-    !bridgeCellKeys.has(cellKey(8, 12))
+    !bridgeCellKeys.has(cellKey(8 + LEGACY_GRID_OFFSET, 12 + LEGACY_GRID_OFFSET))
   ) {
     stairs.push({
-      col: 7,
-      row: 12,
+      col: 7 + LEGACY_GRID_OFFSET,
+      row: 12 + LEGACY_GRID_OFFSET,
       edgeX: -STAGE_LAYOUT.canalHalfWidth,
       edgeZ: 10.5,
       dirX: 1,
@@ -674,19 +787,20 @@ function resolveBanksAndStairs(
     });
   }
 
-  const eastPier = getCell(world, 10, 8);
-  const eastPierWater = getCell(world, 9, 8);
+  const eastPier = getCell(world, 10 + LEGACY_GRID_OFFSET, 8 + LEGACY_GRID_OFFSET);
+  const eastPierWater = getCell(world, 9 + LEGACY_GRID_OFFSET, 8 + LEGACY_GRID_OFFSET);
   if (
     eastPier?.terrain === 'stoneBank' &&
     eastPier.structure.type !== 'house' &&
+    !isJiangnanBuilding(eastPier.structure.type) &&
     eastPier.structure.type !== 'courtyardWall' &&
     eastPierWater?.terrain === 'water' &&
     eastPierWater.structure.type === 'none' &&
-    !bridgeCellKeys.has(cellKey(9, 8))
+    !bridgeCellKeys.has(cellKey(9 + LEGACY_GRID_OFFSET, 8 + LEGACY_GRID_OFFSET))
   ) {
     stairs.push({
-      col: 10,
-      row: 8,
+      col: 10 + LEGACY_GRID_OFFSET,
+      row: 8 + LEGACY_GRID_OFFSET,
       edgeX: STAGE_LAYOUT.canalHalfWidth,
       edgeZ: -12.0,
       dirX: -1,
@@ -704,9 +818,12 @@ function resolveBanksAndStairs(
       continue;
     }
     // Keep classic north/south outer lakefront quiet; focus on inner canal banks
-    if (bank.row <= 4 || bank.row >= 17 || bank.col <= 4 || bank.col >= 13) {
+    if (bank.row < 1 || bank.row >= world.rows - 1 || bank.col < 1 || bank.col >= world.cols - 1) {
       continue;
     }
+    const legacyCol = bank.col - LEGACY_GRID_OFFSET, legacyRow = bank.row - LEGACY_GRID_OFFSET;
+    if ((legacyRow >= 4 && legacyRow <= 17 && (legacyCol === 4 || legacyCol === 13)) ||
+        (legacyCol >= 4 && legacyCol <= 13 && (legacyRow === 4 || legacyRow === 17))) continue;
     if (isNearBridge(bank.col, bank.row)) {
       continue;
     }
@@ -719,8 +836,8 @@ function resolveBanksAndStairs(
       }
       // Exclude the two classic main-canal columns where curated piers already sit
       const isClassicMainCanalFace =
-        (bank.col === 7 && edge.dc === 1) ||
-        (bank.col === 10 && edge.dc === -1);
+        (bank.col === 7 + LEGACY_GRID_OFFSET && edge.dc === 1) ||
+        (bank.col === 10 + LEGACY_GRID_OFFSET && edge.dc === -1);
       return !isClassicMainCanalFace;
     });
     if (!candidateEdge) {
@@ -884,6 +1001,11 @@ function resolveHousesAndWalls(
         };
       }
 
+      if (variant === 'cottage1F' || variant === 'balcony2F' || variant === 'shopResidence') {
+        const base = buildPresetHouseSpec(world, first);
+        spec = { ...base, x: cx, z: cz, span: count > 1 ? count * world.cellSize - 0.55 : base.span, lanternCount: Math.min(8, count * 2) };
+      }
+
       const coords: GridCoord[] = segment.map((c) => ({
         col: c.col,
         row: c.row,
@@ -975,8 +1097,8 @@ function resolveHousesAndWalls(
     const wz = center.z + (structure.offsetZ ?? 0);
     const isShortConnector =
       structure.wallWindow === 'none' ||
-      (cell.row === 6 && (cell.col === 6 || cell.col === 11));
-    const isNorthCorner = cell.row === 4;
+      (cell.row === 6 + LEGACY_GRID_OFFSET && (cell.col === 6 + LEGACY_GRID_OFFSET || cell.col === 11 + LEGACY_GRID_OFFSET));
+    const isNorthCorner = cell.row === 4 + LEGACY_GRID_OFFSET;
     const length =
       structure.spanCells === 2
         ? 8.6
@@ -1027,7 +1149,7 @@ function resolveFoliage(
     const center = gridToWorld(world, cell.col, cell.row);
     const wx = center.x + (structure.offsetX ?? 0);
     const wz = center.z + (structure.offsetZ ?? 0);
-    const seed = (cell.row * 97 + cell.col * 31 + 101) >>> 0;
+    const seed = ((cell.row - LEGACY_GRID_OFFSET) * 97 + (cell.col - LEGACY_GRID_OFFSET) * 31 + 101) >>> 0;
 
     if (structure.type === 'willow') {
       let tx = wx;
@@ -1265,7 +1387,16 @@ function parseKey(key: string): GridCoord {
 function resolveWaterRoutes(
   world: JiangnanWorld,
   bridgeCellKeys: Set<string>,
+  dockBerths: readonly ResolvedDockBerth[],
 ): ResolvedWaterRoutes {
+  const blockedWaterKeys = new Set<string>();
+  for (const cell of world.cells) {
+    const st = cell.structure.type;
+    if (st === 'dock' || st === 'zigzagBridge' || st === 'flatBridge') {
+      blockedWaterKeys.add(cellKey(cell.col, cell.row));
+    }
+  }
+
   // 1. Identify canal water cells inside the town corridor (bordered within 2 cells by bank/islet)
   const isNearLand = (col: number, row: number): boolean => {
     for (let dr = -2; dr <= 2; dr += 1) {
@@ -1284,8 +1415,11 @@ function resolveWaterRoutes(
     if (cell.terrain !== 'water') {
       continue;
     }
+    if (blockedWaterKeys.has(cellKey(cell.col, cell.row))) {
+      continue;
+    }
     // Keep boats in the scenic town corridor (avoiding far-edge empty water frame)
-    if (cell.row < 3 || cell.row > 17 || cell.col < 2 || cell.col > 15) {
+    if (cell.row < 1 || cell.row >= world.rows - 1 || cell.col < 1 || cell.col >= world.cols - 1) {
       continue;
     }
     if (!isNearLand(cell.col, cell.row)) {
@@ -1316,7 +1450,8 @@ function resolveWaterRoutes(
         if (!cell || cell.terrain !== 'water') {
           return false;
         }
-        if (bridgeCellKeys.has(cellKey(c + dc, r + dr))) {
+        const k = cellKey(c + dc, r + dr);
+        if (bridgeCellKeys.has(k) || blockedWaterKeys.has(k)) {
           return false;
         }
       }
@@ -1351,130 +1486,53 @@ function resolveWaterRoutes(
     route: ResolvedPaintedBoatRoute;
   } | null = null;
 
-  // Scan N-S wide corridors inside town rows [4..16]
-  for (let c = 3; c <= world.cols - 5; c += 1) {
-    let runStart = -1;
-    for (let r = 4; r <= world.rows - 2; r += 1) {
-      const ok =
-        isOpenWideBlock(c, r) &&
-        !hasBridgeNearBlockNS(c, r) &&
-        isNearLand(c, r);
-      if (ok) {
-        if (runStart < 0) {
-          runStart = r;
-        }
-      } else {
-        if (runStart >= 0) {
-          const runEnd = r - 1;
-          const runLen = runEnd - runStart + 1;
-          if (runLen >= 3) {
-            const midX =
-              (gridToWorld(world, c, runStart).x +
-                gridToWorld(world, c + 1, runStart).x) *
-              0.5;
-            const z0 = gridToWorld(world, c, runStart).z + 1.4;
-            const z1 = gridToWorld(world, c, runEnd + 1).z - 4.6;
-            if (z1 - z0 >= 6.0) {
-              // Favor central & south-of-bridge canal segments for classic framing
-              const southBonus = z0 > 4 ? 3.5 : 0;
-              const centerBonus = Math.abs(midX) < 3 ? 2.0 : 0;
-              const score = runLen + southBonus + centerBonus;
-              if (!bestPainted || score > bestPainted.score) {
-                bestPainted = {
-                  score,
-                  route: {
-                    startX: midX + 0.75,
-                    startZ: z0,
-                    endX: midX + 0.75,
-                    endZ: Math.min(z0 + 15.0, z1),
-                    baseHeading: 0.08,
-                    swayX: -0.62,
-                    swayZ: 0,
-                  },
-                };
-              }
-            }
-          }
-          runStart = -1;
-        }
-      }
+  const betweenBanks = (c: number, r: number, dc: number, dr: number): boolean => {
+    let before = false, after = false;
+    for (let step = 1; step <= 3; step++) {
+      const a = getCell(world, c - dc * step, r - dr * step);
+      const b = getCell(world, c + dc * (step + 1), r + dr * (step + 1));
+      before ||= Boolean(a && a.terrain !== 'water');
+      after ||= Boolean(b && b.terrain !== 'water');
     }
-    if (runStart >= 0) {
-      const runEnd = world.rows - 2;
-      const runLen = runEnd - runStart + 1;
-      if (runLen >= 3) {
-        const midX =
-          (gridToWorld(world, c, runStart).x +
-            gridToWorld(world, c + 1, runStart).x) *
-          0.5;
-        const z0 = gridToWorld(world, c, runStart).z + 1.4;
-        const z1 = gridToWorld(world, c, runEnd + 1).z - 4.6;
-        if (z1 - z0 >= 6.0) {
-          const southBonus = z0 > 4 ? 3.5 : 0;
-          const centerBonus = Math.abs(midX) < 3 ? 2.0 : 0;
-          const score = runLen + southBonus + centerBonus;
-          if (!bestPainted || score > bestPainted.score) {
-            bestPainted = {
-              score,
-              route: {
-                startX: midX + 0.75,
-                startZ: z0,
-                endX: midX + 0.75,
-                endZ: Math.min(z0 + 15.0, z1),
-                baseHeading: 0.08,
-                swayX: -0.62,
-                swayZ: 0,
-              },
-            };
-          }
-        }
-      }
-    }
-  }
+    return before && after;
+  };
 
-  // Also scan E-W wide corridors inside town rows [4..16]
-  for (let r = 4; r <= world.rows - 2; r += 1) {
-    let runStart = -1;
-    for (let c = 3; c <= world.cols - 4; c += 1) {
-      const ok =
-        isOpenWideBlock(c, r) &&
-        !hasBridgeNearBlockEW(c, r) &&
-        isNearLand(c, r);
-      if (ok) {
-        if (runStart < 0) {
-          runStart = c;
-        }
-      } else {
-        if (runStart >= 0) {
-          const runEnd = c - 1;
-          const runLen = runEnd - runStart + 1;
-          if (runLen >= 3) {
-            const midZ =
-              (gridToWorld(world, runStart, r).z +
-                gridToWorld(world, runStart, r + 1).z) *
-              0.5;
-            const x0 = gridToWorld(world, runStart, r).x + 1.4;
-            const x1 = gridToWorld(world, runEnd + 1, r).x - 4.6;
-            if (x1 - x0 >= 6.0) {
-              const score = runLen;
-              if (!bestPainted || score > bestPainted.score) {
-                bestPainted = {
-                  score,
-                  route: {
-                    startX: x0,
-                    startZ: midZ,
-                    endX: Math.min(x0 + 15.0, x1),
-                    endZ: midZ,
-                    baseHeading: Math.PI / 2,
-                    swayX: 0,
-                    swayZ: 0.48,
-                  },
-                };
-              }
-            }
+  // Scan both orientations through the last valid 2x2 start. The last row/column
+  // is an invalid sentinel, so an edge-ending run is finalized exactly once.
+  for (const ns of [true, false]) {
+    const across = ns ? world.cols : world.rows;
+    const along = ns ? world.rows : world.cols;
+    for (let lane = 0; lane < across - 1; lane++) {
+      let start = -1;
+      for (let step = 0; step < along; step++) {
+        const c = ns ? lane : step, r = ns ? step : lane;
+        const ok = isOpenWideBlock(c, r) &&
+          !(ns ? hasBridgeNearBlockNS(c, r) : hasBridgeNearBlockEW(c, r)) &&
+          betweenBanks(c, r, ns ? 1 : 0, ns ? 0 : 1);
+        if (ok) { if (start < 0) start = step; continue; }
+        if (start < 0) continue;
+        const end = step - 1, length = end - start + 1;
+        if (length >= 3) {
+          const p0 = gridToWorld(world, ns ? lane : start, ns ? start : lane);
+          const p1 = gridToWorld(world, ns ? lane + 1 : start, ns ? start : lane + 1);
+          const last = gridToWorld(world, ns ? lane : end + 1, ns ? end + 1 : lane);
+          const lo = (ns ? p0.z : p0.x) + 1.4;
+          const hi = (ns ? last.z : last.x) - 4.6;
+          const middle = ns ? (p0.x + p1.x) / 2 : (p0.z + p1.z) / 2;
+          const score = length + (ns && lo > 4 ? 3.5 : 0) + (ns && Math.abs(middle) < 3 ? 2 : 0);
+          if (hi - lo >= 6 && (!bestPainted || score > bestPainted.score)) {
+            bestPainted = { score, route: {
+              startX: ns ? middle + 0.75 : lo,
+              startZ: ns ? lo : middle,
+              endX: ns ? middle + 0.75 : Math.min(lo + 15, hi),
+              endZ: ns ? Math.min(lo + 15, hi) : middle,
+              baseHeading: ns ? 0.08 : Math.PI / 2,
+              swayX: ns ? -0.62 : 0,
+              swayZ: ns ? 0 : 0.48,
+            } };
           }
-          runStart = -1;
         }
+        start = -1;
       }
     }
   }
@@ -1485,11 +1543,11 @@ function resolveWaterRoutes(
   // Check if classic twin-lane central canal (cols 8..9, rows 5..16) is intact
   let classicWestIntact = true;
   let classicEastIntact = true;
-  for (let r = 5; r <= 16; r += 1) {
-    if (!canalSet.has(cellKey(8, r))) {
+  for (let r = 5 + LEGACY_GRID_OFFSET; r <= 16 + LEGACY_GRID_OFFSET; r += 1) {
+    if (!canalSet.has(cellKey(8 + LEGACY_GRID_OFFSET, r))) {
       classicWestIntact = false;
     }
-    if (!canalSet.has(cellKey(9, r))) {
+    if (!canalSet.has(cellKey(9 + LEGACY_GRID_OFFSET, r))) {
       classicEastIntact = false;
     }
   }
@@ -1513,13 +1571,31 @@ function resolveWaterRoutes(
   for (const key of canalSet) {
     const { col, row } = parseKey(key);
     if (
-      row >= 5 &&
-      row <= 16 &&
-      ((col >= 4 && col <= 7) || (col >= 10 && col <= 13))
+      row >= 5 + LEGACY_GRID_OFFSET &&
+      row <= 16 + LEGACY_GRID_OFFSET &&
+      ((col >= 4 + LEGACY_GRID_OFFSET && col <= 7 + LEGACY_GRID_OFFSET) || (col >= 10 + LEGACY_GRID_OFFSET && col <= 13 + LEGACY_GRID_OFFSET))
     ) {
       branchCells.push(key);
     }
   }
+
+  const attachDockStops = (routes: ResolvedAwningRoute[]): ResolvedAwningRoute[] => {
+    if (dockBerths.length === 0) {
+      return routes;
+    }
+    return routes.map((route) => {
+      const stops: ResolvedAwningDockStop[] = [];
+      for (const berth of dockBerths) {
+        const near = route.points.some(
+          (pt) => Math.hypot(pt.x - berth.berthX, pt.z - berth.berthZ) <= 5.2,
+        );
+        if (near) {
+          stops.push({ x: berth.berthX, z: berth.berthZ, pauseSec: 2.2 });
+        }
+      }
+      return stops.length > 0 ? { ...route, dockStops: stops } : route;
+    });
+  };
 
   if (classicWestIntact && classicEastIntact && branchCells.length < 2) {
     // Classic twin-lane canal: 100% matches Step 3~8 awning boat trajectories & t=0 framing
@@ -1545,8 +1621,9 @@ function resolveWaterRoutes(
     });
 
     return {
-      awningRoutes,
+      awningRoutes: attachDockStops(awningRoutes),
       paintedBoatRoute: bestPainted?.route ?? null,
+      dockBerths,
     };
   }
 
@@ -1621,7 +1698,7 @@ function resolveWaterRoutes(
         let bestOffset = -1;
         for (const k of connectedBranch) {
           const { col } = parseKey(k);
-          const distFromCenter = Math.min(Math.abs(col - 8), Math.abs(col - 9));
+          const distFromCenter = Math.min(Math.abs(col - 8 - LEGACY_GRID_OFFSET), Math.abs(col - 9 - LEGACY_GRID_OFFSET));
           if (distFromCenter > bestOffset) {
             bestOffset = distFromCenter;
             tipKey = k;
@@ -1629,7 +1706,7 @@ function resolveWaterRoutes(
         }
         const tipCoord = parseKey(tipKey);
         // Find an anchor in the main canal 3..4 rows away from the branch mouth
-        const anchorCol = tipCoord.col < 8 ? 8 : 9;
+        const anchorCol = tipCoord.col < 8 + LEGACY_GRID_OFFSET ? 8 + LEGACY_GRID_OFFSET : 9 + LEGACY_GRID_OFFSET;
         let anchorKey: string | null = null;
         for (const candidateRow of [
           tipCoord.row - 4,
@@ -1711,8 +1788,228 @@ function resolveWaterRoutes(
   }
 
   return {
-    awningRoutes,
+    awningRoutes: attachDockStops(awningRoutes),
     paintedBoatRoute: bestPainted?.route ?? null,
+    dockBerths,
+  };
+}
+
+function isLandTerrain(terrain: JiangnanCell['terrain']): boolean {
+  return terrain === 'stoneBank' || terrain === 'islet';
+}
+
+export function resolveCorridorJoin(
+  world: JiangnanWorld,
+  col: number,
+  row: number,
+  facing: Facing = 'S',
+): CorridorJoin {
+  let leftDc = -1;
+  let leftDr = 0;
+  let rightDc = 1;
+  let rightDr = 0;
+  if (facing === 'N') {
+    leftDc = 1;
+    leftDr = 0;
+    rightDc = -1;
+    rightDr = 0;
+  } else if (facing === 'E') {
+    leftDc = 0;
+    leftDr = 1;
+    rightDc = 0;
+    rightDr = -1;
+  } else if (facing === 'W') {
+    leftDc = 0;
+    leftDr = -1;
+    rightDc = 0;
+    rightDr = 1;
+  }
+  const leftNb = getCell(world, col + leftDc, row + leftDr);
+  const rightNb = getCell(world, col + rightDc, row + rightDr);
+  const connectLeft =
+    leftNb?.structure.type === 'watersideCorridor' &&
+    (leftNb.structure.facing ?? 'S') === facing;
+  const connectRight =
+    rightNb?.structure.type === 'watersideCorridor' &&
+    (rightNb.structure.facing ?? 'S') === facing;
+  return { connectLeft, connectRight };
+}
+
+export interface FootBridgeContext {
+  readonly orientation: 'EW' | 'NS';
+  readonly rotY: number;
+  readonly abutNegX: boolean;
+  readonly abutPosX: boolean;
+}
+
+export function resolveFootBridgeContext(
+  world: JiangnanWorld,
+  col: number,
+  row: number,
+  fallbackFacing: Facing = 'S',
+): FootBridgeContext {
+  const isFootBridge = (c: JiangnanCell | null): boolean =>
+    c !== null && (c.structure.type === 'zigzagBridge' || c.structure.type === 'flatBridge');
+  const wNb = getCell(world, col - 1, row);
+  const eNb = getCell(world, col + 1, row);
+  const nNb = getCell(world, col, row - 1);
+  const sNb = getCell(world, col, row + 1);
+
+  const weight = (c: JiangnanCell | null): number =>
+    c && isLandTerrain(c.terrain) ? 2 : isFootBridge(c) ? 1.5 : 0;
+
+  const ewScore = weight(wNb) + weight(eNb);
+  const nsScore = weight(nNb) + weight(sNb);
+
+  if (ewScore > nsScore) {
+    return {
+      orientation: 'EW',
+      rotY: 0,
+      abutNegX: Boolean(wNb && isLandTerrain(wNb.terrain)),
+      abutPosX: Boolean(eNb && isLandTerrain(eNb.terrain)),
+    };
+  }
+  if (nsScore > ewScore) {
+    return {
+      orientation: 'NS',
+      rotY: Math.PI / 2,
+      // rotY = +PI/2 maps local -X to world +Z (South) and local +X to world -Z (North)
+      abutNegX: Boolean(sNb && isLandTerrain(sNb.terrain)),
+      abutPosX: Boolean(nNb && isLandTerrain(nNb.terrain)),
+    };
+  }
+  const fallbackNS = fallbackFacing === 'E' || fallbackFacing === 'W';
+  return {
+    orientation: fallbackNS ? 'NS' : 'EW',
+    rotY: facingToRadians(fallbackFacing),
+    abutNegX: fallbackNS
+      ? Boolean(sNb && isLandTerrain(sNb.terrain))
+      : Boolean(wNb && isLandTerrain(wNb.terrain)),
+    abutPosX: fallbackNS
+      ? Boolean(nNb && isLandTerrain(nNb.terrain))
+      : Boolean(eNb && isLandTerrain(eNb.terrain)),
+  };
+}
+
+export function resolvePaifangContext(
+  world: JiangnanWorld,
+  col: number,
+  row: number,
+  fallbackFacing: Facing = 'S',
+): { readonly rotY: number; readonly axis: 'NS' | 'EW' } {
+  const wNb = getCell(world, col - 1, row);
+  const eNb = getCell(world, col + 1, row);
+  const nNb = getCell(world, col, row - 1);
+  const sNb = getCell(world, col, row + 1);
+
+  const isPortalTarget = (c: JiangnanCell | null): boolean =>
+    c !== null &&
+    (c.structure.type === 'archBridge' ||
+      c.structure.type === 'zigzagBridge' ||
+      c.structure.type === 'flatBridge' ||
+      c.structure.type === 'dock');
+
+  const ewPortal = isPortalTarget(wNb) || isPortalTarget(eNb);
+  const nsPortal = isPortalTarget(nNb) || isPortalTarget(sNb);
+  if (ewPortal && !nsPortal) {
+    return { rotY: Math.PI / 2, axis: 'EW' };
+  }
+  if (nsPortal && !ewPortal) {
+    return { rotY: 0, axis: 'NS' };
+  }
+
+  const isFlankBuilding = (c: JiangnanCell | null): boolean =>
+    c !== null &&
+    (c.structure.type === 'house' ||
+      isJiangnanBuilding(c.structure.type) ||
+      c.structure.type === 'courtyardWall');
+  const isWalkable = (c: JiangnanCell | null): boolean =>
+    c !== null && isLandTerrain(c.terrain) && c.structure.type === 'none';
+
+  let nsScore = 0;
+  let ewScore = 0;
+  if (isFlankBuilding(wNb)) nsScore += 2;
+  if (isFlankBuilding(eNb)) nsScore += 2;
+  if (isFlankBuilding(nNb)) ewScore += 2;
+  if (isFlankBuilding(sNb)) ewScore += 2;
+  if (isWalkable(nNb) && isWalkable(sNb)) nsScore += 1;
+  if (isWalkable(wNb) && isWalkable(eNb)) ewScore += 1;
+
+  if (ewScore > nsScore) {
+    return { rotY: Math.PI / 2, axis: 'EW' };
+  }
+  if (nsScore > ewScore) {
+    return { rotY: 0, axis: 'NS' };
+  }
+  const fallbackAxis = fallbackFacing === 'E' || fallbackFacing === 'W' ? 'EW' : 'NS';
+  return { rotY: facingToRadians(fallbackFacing), axis: fallbackAxis };
+}
+
+export interface DockContext {
+  readonly facing: Facing;
+  readonly rotY: number;
+  readonly bankCol: number;
+  readonly bankRow: number;
+  readonly berthCol: number;
+  readonly berthRow: number;
+  readonly berthX: number;
+  readonly berthZ: number;
+  readonly heading: number;
+}
+
+const DOCK_DIRS: Record<Facing, { readonly bankDc: number; readonly bankDr: number; readonly waterDc: number; readonly waterDr: number }> = {
+  S: { bankDc: 0, bankDr: -1, waterDc: 0, waterDr: 1 },
+  N: { bankDc: 0, bankDr: 1, waterDc: 0, waterDr: -1 },
+  E: { bankDc: -1, bankDr: 0, waterDc: 1, waterDr: 0 },
+  W: { bankDc: 1, bankDr: 0, waterDc: -1, waterDr: 0 },
+};
+
+export function resolveDockContext(
+  world: JiangnanWorld,
+  col: number,
+  row: number,
+  fallbackFacing: Facing = 'S',
+): DockContext {
+  const isBank = (c: number, r: number): boolean => {
+    const nb = getCell(world, c, r);
+    return Boolean(nb && isLandTerrain(nb.terrain));
+  };
+  const isOpenWater = (c: number, r: number): boolean => {
+    const nb = getCell(world, c, r);
+    return !nb || (nb.terrain === 'water' && nb.structure.type === 'none');
+  };
+
+  let chosen: Facing = fallbackFacing;
+  const fb = DOCK_DIRS[fallbackFacing];
+  if (!(isBank(col + fb.bankDc, row + fb.bankDr) && isOpenWater(col + fb.waterDc, row + fb.waterDr))) {
+    const candidates: readonly Facing[] = ['S', 'E', 'N', 'W'];
+    const ideal = candidates.find((f) => {
+      const d = DOCK_DIRS[f];
+      return isBank(col + d.bankDc, row + d.bankDr) && isOpenWater(col + d.waterDc, row + d.waterDr);
+    });
+    const anyBank = ideal ?? candidates.find((f) => {
+      const d = DOCK_DIRS[f];
+      return isBank(col + d.bankDc, row + d.bankDr);
+    });
+    if (anyBank) {
+      chosen = anyBank;
+    }
+  }
+
+  const d = DOCK_DIRS[chosen];
+  const center = gridToWorld(world, col, row);
+  const berthCol = col + d.waterDc;
+  const berthRow = row + d.waterDr;
+  return {
+    facing: chosen,
+    rotY: facingToRadians(chosen),
+    bankCol: col + d.bankDc,
+    bankRow: row + d.bankDr,
+    berthCol,
+    berthRow,
+    berthX: center.x + d.waterDc * (world.cellSize * 0.68),
+    berthZ: center.z + d.waterDr * (world.cellSize * 0.68),
+    heading: facingToRadians(chosen),
   };
 }
 
@@ -1731,8 +2028,89 @@ export function resolveJiangnanTown(
     world,
     bridgeCellKeys,
   );
+  const buildings: ResolvedJiangnanBuilding[] = world.cells.filter(c => isJiangnanBuilding(c.structure.type)).map(cell => {
+    const p = gridToWorld(world, cell.col, cell.row);
+    const facing = cell.structure.facing ?? 'S';
+    const ns = facing === 'S' || facing === 'N';
+    const shift = cell.structure.type === 'teahouse' ? world.cellSize / 2 : 0;
+    const corridorJoin =
+      cell.structure.type === 'watersideCorridor'
+        ? resolveCorridorJoin(world, cell.col, cell.row, facing)
+        : undefined;
+    return {
+      col: cell.col,
+      row: cell.row,
+      x: p.x + (ns ? shift : 0) + (cell.structure.offsetX ?? 0),
+      z: p.z + (ns ? 0 : shift) + (cell.structure.offsetZ ?? 0),
+      isletFoundation: cell.terrain === 'islet',
+      y: cell.terrain === 'islet' ? STAGE_LAYOUT.pagodaIslet.topY : isWatersideBankCell(world, cell) ? STAGE_LAYOUT.bankTopY : STAGE_LAYOUT.houseTerraceY,
+      rotY: facingToRadians(facing),
+      structure: cell.structure,
+      ...(corridorJoin ? { corridorJoin } : {}),
+    };
+  });
+  const dockBerths: ResolvedDockBerth[] = [];
+  const bridgeGarden: ResolvedBridgeGardenItem[] = world.cells
+    .filter((c) => isBridgeGardenType(c.structure.type))
+    .map((cell) => {
+      const kind = cell.structure.type as BridgeGardenType;
+      const p = gridToWorld(world, cell.col, cell.row);
+      const isWaterUnit =
+        kind === 'zigzagBridge' || kind === 'flatBridge' || kind === 'dock';
+      const y = isWaterUnit
+        ? 0
+        : cell.terrain === 'islet'
+          ? STAGE_LAYOUT.pagodaIslet.topY
+          : isWatersideBankCell(world, cell)
+            ? STAGE_LAYOUT.bankTopY
+            : STAGE_LAYOUT.houseTerraceY;
+      const seed =
+        (((cell.col - LEGACY_GRID_OFFSET) * 73856093) ^
+          ((cell.row - LEGACY_GRID_OFFSET) * 19349663) ^
+          0x51a7b3) >>>
+        0;
+      const fallbackFacing = cell.structure.facing ?? 'S';
+      let rotY = facingToRadians(fallbackFacing);
+      let abutNegX: boolean | undefined;
+      let abutPosX: boolean | undefined;
+
+      if (kind === 'zigzagBridge' || kind === 'flatBridge') {
+        const ctx = resolveFootBridgeContext(world, cell.col, cell.row, fallbackFacing);
+        rotY = ctx.rotY;
+        abutNegX = ctx.abutNegX;
+        abutPosX = ctx.abutPosX;
+      } else if (kind === 'paifang') {
+        rotY = resolvePaifangContext(world, cell.col, cell.row, fallbackFacing).rotY;
+      } else if (kind === 'dock') {
+        const dockCtx = resolveDockContext(world, cell.col, cell.row, fallbackFacing);
+        rotY = dockCtx.rotY;
+        dockBerths.push({
+          dockCol: cell.col,
+          dockRow: cell.row,
+          berthCol: dockCtx.berthCol,
+          berthRow: dockCtx.berthRow,
+          berthX: dockCtx.berthX,
+          berthZ: dockCtx.berthZ,
+          heading: dockCtx.heading,
+        });
+      }
+
+      return {
+        kind,
+        col: cell.col,
+        row: cell.row,
+        x: p.x + (cell.structure.offsetX ?? 0),
+        y,
+        z: p.z + (cell.structure.offsetZ ?? 0),
+        rotY,
+        seed,
+        isletFoundation: cell.terrain === 'islet',
+        ...(abutNegX !== undefined ? { abutNegX } : {}),
+        ...(abutPosX !== undefined ? { abutPosX } : {}),
+      };
+    });
   const foliage = resolveFoliage(world, isletByCellKey);
-  const waterRoutes = resolveWaterRoutes(world, bridgeCellKeys);
+  const waterRoutes = resolveWaterRoutes(world, bridgeCellKeys, dockBerths);
 
   return {
     banks,
@@ -1740,6 +2118,8 @@ export function resolveJiangnanTown(
     islets,
     bridges,
     houses,
+    buildings,
+    bridgeGarden,
     courtyardWalls,
     pagodas,
     foliage,

@@ -72,20 +72,18 @@ export function createSharedFoliageMaterials(): SharedFoliageMaterials {
       roughness: 0.96,
     }),
     willowTex,
-    willowFrondMat: new THREE.MeshStandardMaterial({
+    willowFrondMat: createMatteMaterial({
       map: willowTex,
       alphaTest: 0.32,
       side: THREE.DoubleSide,
       roughness: 0.92,
-      metalness: 0,
     }),
     peachTex,
-    peachBlossomMat: new THREE.MeshStandardMaterial({
+    peachBlossomMat: createMatteMaterial({
       map: peachTex,
       alphaTest: 0.34,
       side: THREE.DoubleSide,
       roughness: 0.9,
-      metalness: 0,
     }),
     lotusPadMats: [
       createMatteMaterial({ color: '#58745c', roughness: 0.92, side: THREE.DoubleSide }),

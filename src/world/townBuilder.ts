@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { buildJiangnanBuilding } from '../models/jiangnanBuildings';
+import {
+  buildBridgeGardenItem,
+  createSharedBridgeGardenMaterials,
+  SharedBridgeGardenMaterials,
+} from '../models/bridgesAndGarden';
 import {
   ArchBridgeMaterials,
   buildArchBridgeGroup,
@@ -26,16 +32,19 @@ import {
   PagodaController,
   PagodaMaterials,
 } from '../models/pagoda';
-import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
-import { STAGE_LAYOUT } from '../scene/layout';
-import { INK_PALETTE, TIME_PRESETS, TimeOfDay } from '../style/palette';
+import { createMatteMaterial } from '../scene/inkHelper';
+import { createIllustratedWater } from '../scene/illustratedWater';
+import { createLightHalos } from '../scene/lightHalos';
+import { WORLD_FOOTPRINT, STAGE_LAYOUT } from '../scene/layout';
+import { INK_PALETTE, TimeOfDay } from '../style/palette';
 import { createSoftGlowTexture } from '../style/step3Textures';
 import {
   createBluestoneFlagstoneTexture,
-  createCanalWaterTexture,
   createStoneMasonryTexture,
+  createMossTexture,
 } from '../style/textures';
-import { JiangnanWorld } from './grid';
+import { JiangnanWorld, LEGACY_GRID_OFFSET } from './grid';
+import { createInstanceBatches } from './instanceBatches';
 import {
   GridCoord,
   ResolvedJiangnanTown,
@@ -50,11 +59,18 @@ export interface TownBuilderController {
     highlightCell?: { col: number; row: number },
   ) => void;
   getWorld: () => JiangnanWorld;
+  getHaloCount: () => number;
+  isAnimating: () => boolean;
+  isWaterOpaque: () => boolean;
+  getBatchStats: () => { batches: number; instances: number; owners: number; rebuilt: number; reused: number; lastRebuildMs: number };
+  getShoreStats: () => { updates: number; lastUpdateMs: number; segmentChecks: number };
   getResolvedTown: () => ResolvedJiangnanTown;
   getBridgeCount: () => number;
   getHousesController: () => HousesController;
   getPagodaControllers: () => PagodaController[];
   getFoliageController: () => FoliageController;
+  getGrowthBridgeDocks: () => THREE.Group[];
+  syncVisibilityAndEffects: () => void;
   applyTimeOfDay: (timeOfDay: TimeOfDay) => void;
   setPeachBlossom: (amount: number, immediate?: boolean) => void;
   update: (dt: number, elapsed: number) => void;
@@ -62,9 +78,10 @@ export interface TownBuilderController {
 }
 
 interface SharedTerrainMaterials {
+  grassTex: THREE.CanvasTexture;
+  grassMat: THREE.MeshStandardMaterial;
   bedMat: THREE.MeshStandardMaterial;
-  waterTex: THREE.CanvasTexture;
-  waterMat: THREE.MeshStandardMaterial;
+  waterMat: THREE.ShaderMaterial;
   reflectionMat: THREE.MeshBasicMaterial;
   glowTex: THREE.CanvasTexture;
   bankGlowMat: THREE.MeshBasicMaterial;
@@ -131,7 +148,6 @@ function createWatersideStairs(
     );
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    attachInkEdges(mesh, 35, 0.32);
     group.add(mesh);
   }
 
@@ -148,7 +164,6 @@ function createWatersideStairs(
     );
     cheek.castShadow = true;
     cheek.receiveShadow = true;
-    attachInkEdges(cheek, 30, 0.34);
     group.add(cheek);
   }
 
@@ -159,9 +174,8 @@ function createWatersideStairs(
 }
 
 function createSharedTerrainMaterials(
-  initialTime: TimeOfDay,
+  waterMat: THREE.ShaderMaterial,
 ): SharedTerrainMaterials {
-  const waterTex = createCanalWaterTexture();
   const glowTex = createSoftGlowTexture();
   const embankmentWallTex = createStoneMasonryTexture(2, 1, true);
   const promenadeTex = createBluestoneFlagstoneTexture(2, 2);
@@ -170,19 +184,13 @@ function createSharedTerrainMaterials(
   const isletTopTex = createBluestoneFlagstoneTexture(3, 3);
 
   return {
+    grassTex: createMossTexture(),
+    grassMat: createMatteMaterial({ roughness: 0.98 }),
     bedMat: createMatteMaterial({
       color: INK_PALETTE.canalBed,
       roughness: 0.98,
     }),
-    waterTex,
-    waterMat: createMatteMaterial({
-      color: TIME_PRESETS[initialTime].waterColor,
-      map: waterTex,
-      roughness: 0.78,
-      metalness: 0.06,
-      transparent: true,
-      opacity: 0.9,
-    }),
+    waterMat,
     reflectionMat: new THREE.MeshBasicMaterial({
       color: '#465d5b',
       transparent: true,
@@ -232,17 +240,30 @@ function createSharedTerrainMaterials(
   };
 }
 
+function pickCanonicalAnchorCell(cells: readonly GridCoord[]): GridCoord {
+  let best = cells[0] ?? { col: 0, row: 0 };
+  for (let i = 1; i < cells.length; i += 1) {
+    const c = cells[i];
+    if (c && (c.row < best.row || (c.row === best.row && c.col < best.col))) {
+      best = c;
+    }
+  }
+  return { col: best.col - LEGACY_GRID_OFFSET, row: best.row - LEGACY_GRID_OFFSET };
+}
+
 function collectSharedResources(
   terrain: SharedTerrainMaterials,
   bridge: ArchBridgeMaterials,
   house: SharedHouseMaterials,
   pagoda: PagodaMaterials,
   foliage: SharedFoliageMaterials,
+  bridgeGarden: SharedBridgeGardenMaterials,
 ): {
   materials: Set<THREE.Material>;
   textures: Set<THREE.Texture>;
 } {
   const materials = new Set<THREE.Material>([
+    terrain.grassMat,
     terrain.bedMat,
     terrain.waterMat,
     terrain.reflectionMat,
@@ -258,16 +279,22 @@ function collectSharedResources(
     bridge.midStoneMat,
     bridge.trimStoneMat,
     house.wallMat,
+    ...house.wallVariants,
     house.plinthMat,
     house.ridgeWhiteMat,
     house.slateCapMat,
+    ...house.slateCapVariants,
     house.darkWoodMat,
+    ...house.darkWoodVariants,
     house.woodTrimMat,
+    ...house.woodTrimVariants,
     house.doorMat,
+    ...house.doorVariants,
     house.windowMat,
     house.lanternRedMat,
     house.lanternGoldMat,
     house.courtyardVoidMat,
+    house.lacquerRedMat,
     pagoda.stoneLightMat,
     pagoda.stoneMidMat,
     pagoda.stoneDarkMat,
@@ -285,10 +312,21 @@ function collectSharedResources(
     foliage.lotusOuterMat,
     foliage.lotusInnerMat,
     foliage.lotusPodMat,
+    ...bridgeGarden.bambooCulmMats,
+    bridgeGarden.bambooNodeMat,
+    bridgeGarden.bambooLeafMat,
+    bridgeGarden.taihuRockMat,
+    bridgeGarden.taihuMossMat,
+    bridgeGarden.paifangPlaqueMat,
+    bridgeGarden.dockTimberMat,
+    bridgeGarden.dockRopeMat,
+    bridgeGarden.stoneLanternStoneMat,
+    bridgeGarden.stoneLanternDarkMat,
+    bridgeGarden.stoneLanternChamberMat,
   ]);
 
   const textures = new Set<THREE.Texture>([
-    terrain.waterTex,
+    terrain.grassTex,
     terrain.glowTex,
     terrain.embankmentWallTex,
     terrain.promenadeTex,
@@ -300,6 +338,8 @@ function collectSharedResources(
     pagoda.baseTileTex,
     foliage.willowTex,
     foliage.peachTex,
+    bridgeGarden.bambooLeafTex,
+    bridgeGarden.paifangPlaqueTex,
   ]);
 
   for (const mat of materials) {
@@ -371,17 +411,25 @@ export function createTownBuilder(
   scene.add(rootGroup);
 
   // Shared procedural textures & materials reused across every rebuild(world)
-  const terrainMats = createSharedTerrainMaterials(initialTime);
+  const water = createIllustratedWater(initialTime);
+  const halos = createLightHalos();
+  const terrainMats = createSharedTerrainMaterials(water.material);
+  terrainMats.grassMat.map = terrainMats.grassTex;
+  const batches = createInstanceBatches(rootGroup);
+  const rebuildStats = { rebuilt: 0, reused: 0, lastRebuildMs: 0 };
+  const cache = new Map<string, { signature: string; object: THREE.Object3D; sway: SwayItem[]; blossoms: THREE.Group[] }>();
   const bridgeMats = createArchBridgeMaterials();
   const houseMats = createSharedHouseMaterials();
   const pagodaMats = createPagodaMaterials();
   const foliageMats = createSharedFoliageMaterials();
+  const bridgeGardenMats = createSharedBridgeGardenMaterials();
   const sharedResources = collectSharedResources(
     terrainMats,
     bridgeMats,
     houseMats,
     pagodaMats,
     foliageMats,
+    bridgeGardenMats,
   );
 
   // Persistent water bed & animated celadon water surface
@@ -389,20 +437,22 @@ export function createTownBuilder(
   staticWaterGroup.name = 'jiangnan-water-plane';
 
   const riverBed = new THREE.Mesh(
-    new THREE.PlaneGeometry(260, 260),
+    new THREE.PlaneGeometry(WORLD_FOOTPRINT.width, WORLD_FOOTPRINT.depth),
     terrainMats.bedMat,
   );
   riverBed.rotation.x = -Math.PI / 2;
-  riverBed.position.y = STAGE_LAYOUT.riverBedY;
+  riverBed.position.set(WORLD_FOOTPRINT.centerX, STAGE_LAYOUT.riverBedY, WORLD_FOOTPRINT.centerZ);
+  riverBed.userData.groundingExclude = true;
   staticWaterGroup.add(riverBed);
 
   const waterMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(260, 260),
+    new THREE.PlaneGeometry(WORLD_FOOTPRINT.width, WORLD_FOOTPRINT.depth),
     terrainMats.waterMat,
   );
   waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.y = STAGE_LAYOUT.waterY;
+  waterMesh.position.set(WORLD_FOOTPRINT.centerX, STAGE_LAYOUT.waterY, WORLD_FOOTPRINT.centerZ);
   waterMesh.receiveShadow = true;
+  waterMesh.userData.groundingExclude = true;
   staticWaterGroup.add(waterMesh);
   rootGroup.add(staticWaterGroup);
 
@@ -415,7 +465,15 @@ export function createTownBuilder(
   let targetPeachAmount = 0.65;
   let currentPeachAmount = 0.65;
 
-  let dynamicGroup: THREE.Group | null = null;
+  const dynamicGroup = new THREE.Group();
+  dynamicGroup.name = 'jiangnan-dynamic-town';
+  const terrainGroup = new THREE.Group(); terrainGroup.name = 'jiangnan-terrain-cells';
+  const bridgesGroup = new THREE.Group(); bridgesGroup.name = 'jiangnan-bridges';
+  const housesGroup = new THREE.Group(); housesGroup.name = 'jiangnan-waterfront-houses';
+  const pagodasGroup = new THREE.Group(); pagodasGroup.name = 'jiangnan-pagodas';
+  const foliageGroup = new THREE.Group(); foliageGroup.name = 'jiangnan-foliage';
+  dynamicGroup.add(terrainGroup, bridgesGroup, housesGroup, pagodasGroup, foliageGroup);
+  rootGroup.add(dynamicGroup);
   let bankReflectionSpots: BankReflectionSpot[] = [];
   let warmLights: THREE.PointLight[] = [];
   let swayItems: SwayItem[] = [];
@@ -426,19 +484,24 @@ export function createTownBuilder(
   let housesController: HousesController;
   let pagodaControllers: PagodaController[] = [];
   let foliageController: FoliageController;
+  let growthBridgeDocks: THREE.Group[] = [];
 
   const applyHouseGlow = (): void => {
     const baseWin =
-      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.45 : 0.96;
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.68 : 1.26;
     const baseLantern =
-      currentTime === 'day' ? 0.04 : currentTime === 'dusk' ? 0.55 : 1.08;
+      currentTime === 'day' ? 0.04 : currentTime === 'dusk' ? 0.78 : 1.32;
     const baseLight =
-      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.75 : 2.15;
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.88 : 2.25;
 
     houseMats.windowMat.emissiveIntensity =
       baseWin + houseGlowBoost * (currentTime === 'day' ? 0.62 : 0.32);
     houseMats.lanternRedMat.emissiveIntensity =
       baseLantern + houseGlowBoost * 0.65;
+    const baseStoneLantern =
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.92 : 1.55;
+    bridgeGardenMats.stoneLanternChamberMat.emissiveIntensity =
+      baseStoneLantern + houseGlowBoost * (currentTime === 'day' ? 0.72 : 0.35);
     const finalLight =
       baseLight + houseGlowBoost * (currentTime === 'day' ? 1.1 : 0.75);
     for (const light of warmLights) {
@@ -448,28 +511,25 @@ export function createTownBuilder(
 
   const applyPagodaGlow = (): void => {
     const base =
-      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.35 : 0.72;
+      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.56 : 1.08;
     pagodaMats.windowMat.emissiveIntensity = base + pagodaGlowBoost * 0.55;
   };
 
   const applyWaterTheme = (): void => {
-    const preset = TIME_PRESETS[currentTime];
-    terrainMats.waterMat.color.set(preset.waterColor);
-    terrainMats.waterMat.roughness = currentTime === 'night' ? 0.56 : 0.78;
-    terrainMats.waterMat.metalness = currentTime === 'night' ? 0.16 : 0.06;
+    water.setTimeOfDay(currentTime);
 
     if (currentTime === 'day') {
       terrainMats.bankGlowMat.opacity = 0;
-      terrainMats.reflectionMat.color.set('#465d5b');
-      terrainMats.reflectionMat.opacity = 0.24;
+      terrainMats.reflectionMat.color.set('#46605e');
+      terrainMats.reflectionMat.opacity = 0.22;
     } else if (currentTime === 'dusk') {
-      terrainMats.bankGlowMat.opacity = 0.2;
-      terrainMats.reflectionMat.color.set('#37494c');
-      terrainMats.reflectionMat.opacity = 0.3;
+      terrainMats.bankGlowMat.opacity = 0.24;
+      terrainMats.reflectionMat.color.set('#37515a');
+      terrainMats.reflectionMat.opacity = 0.28;
     } else {
-      terrainMats.bankGlowMat.opacity = 0.42;
-      terrainMats.reflectionMat.color.set('#1a272f');
-      terrainMats.reflectionMat.opacity = 0.42;
+      terrainMats.bankGlowMat.opacity = 0.46;
+      terrainMats.reflectionMat.color.set('#142a3b');
+      terrainMats.reflectionMat.opacity = 0.38;
     }
   };
 
@@ -510,19 +570,39 @@ export function createTownBuilder(
     world: JiangnanWorld,
     highlightCell?: { col: number; row: number },
   ): void => {
-    if (dynamicGroup) {
-      rootGroup.remove(dynamicGroup);
-      disposeObjectTree(
-        dynamicGroup,
-        sharedResources.materials,
-        sharedResources.textures,
-      );
-      dynamicGroup = null;
-    }
+    const started = performance.now();
+    rebuildStats.rebuilt = rebuildStats.reused = 0;
+    const retained = new Set<string>();
+    for (const anim of popAnimations) anim.object.scale.set(1, 1, 1);
+    for (const light of warmLights) light.removeFromParent();
+    const reuse = <T extends THREE.Object3D>(key: string, data: unknown, build: () => T): T => {
+      retained.add(key);
+      const signature = JSON.stringify(data);
+      const old = cache.get(key);
+      if (old?.signature === signature) {
+        swayItems.push(...old.sway);
+        blossomClusters.push(...old.blossoms);
+        rebuildStats.reused++;
+        return old.object as T;
+      }
+      if (old) {
+        halos.detach(old.object);
+        batches.remove(old.object);
+        old.object.removeFromParent();
+        disposeObjectTree(old.object, sharedResources.materials, sharedResources.textures);
+      }
+      const swayStart = swayItems.length, blossomStart = blossomClusters.length;
+      const object = build();
+      cache.set(key, { signature, object, sway: swayItems.slice(swayStart), blossoms: blossomClusters.slice(blossomStart) });
+      batches.add(object, swayItems.length > swayStart || blossomClusters.length > blossomStart);
+      rebuildStats.rebuilt++;
+      return object;
+    };
 
     currentWorld = world;
     const resolved = resolveJiangnanTown(world);
     currentResolved = resolved;
+    water.setWorld(world, resolved.islets);
 
     bankReflectionSpots = [];
     warmLights = [];
@@ -530,6 +610,7 @@ export function createTownBuilder(
     blossomClusters = [];
     popAnimations = [];
     pagodaControllers = [];
+    growthBridgeDocks = [];
     bridgeCount = 0;
 
     const registerPopForCells = (
@@ -548,20 +629,6 @@ export function createTownBuilder(
       }
     };
 
-    const nextDynamic = new THREE.Group();
-    nextDynamic.name = 'jiangnan-dynamic-town';
-
-    const terrainGroup = new THREE.Group();
-    terrainGroup.name = 'jiangnan-terrain-cells';
-    const bridgesGroup = new THREE.Group();
-    bridgesGroup.name = 'jiangnan-bridges';
-    const housesGroup = new THREE.Group();
-    housesGroup.name = 'jiangnan-waterfront-houses';
-    const pagodasGroup = new THREE.Group();
-    pagodasGroup.name = 'jiangnan-pagodas';
-    const foliageGroup = new THREE.Group();
-    foliageGroup.name = 'jiangnan-foliage';
-
     const houseItems: THREE.Group[] = [];
     const courtyardWallItems: THREE.Group[] = [];
     const willows: THREE.Group[] = [];
@@ -576,159 +643,159 @@ export function createTownBuilder(
 
     // 1. Bluestone bank slabs, masonry embankments, coping stones & curbs
     for (const bank of resolved.banks) {
-      const topY = bank.isWaterfront ? bankTopY : houseTerraceY;
-      const height = bank.isWaterfront ? bankHeight : plotHeight;
-      const slabMat = bank.isWaterfront
-        ? terrainMats.promenadeMat
-        : terrainMats.housePlotMat;
+      const bankGroup = reuse(`bank:${bank.col},${bank.row}`, bank, () => {
+        const bankGroup = new THREE.Group();
+        const topY = bank.isWaterfront ? bankTopY : houseTerraceY;
+        const height = bank.isWaterfront ? bankHeight : plotHeight;
+        const slabMat = bank.surface === 'grass' ? terrainMats.grassMat : bank.isWaterfront ? terrainMats.promenadeMat : terrainMats.housePlotMat;
 
-      const slab = new THREE.Mesh(
-        new THREE.BoxGeometry(cellSize, height, cellSize),
-        slabMat,
-      );
-      slab.position.set(bank.x, riverBedY + height * 0.5, bank.z);
-      slab.receiveShadow = true;
-      terrainGroup.add(slab);
-
-      for (const dir of bank.waterEdges) {
-        const wallThick = 0.44;
-        const wallGeo = dir.horizontal
-          ? new THREE.BoxGeometry(cellSize + 0.04, height, wallThick)
-          : new THREE.BoxGeometry(wallThick, height, cellSize + 0.04);
-        const wall = new THREE.Mesh(wallGeo, terrainMats.embankmentWallMat);
-        wall.position.set(
-          bank.x + dir.dc * (cellSize * 0.5 - wallThick * 0.35),
-          riverBedY + height * 0.5,
-          bank.z + dir.dr * (cellSize * 0.5 - wallThick * 0.35),
+        const slab = new THREE.Mesh(
+          new THREE.BoxGeometry(cellSize, height, cellSize),
+          slabMat,
         );
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        attachInkEdges(wall, 32, 0.32);
-        terrainGroup.add(wall);
+        slab.position.set(bank.x, riverBedY + height * 0.5, bank.z);
+        slab.receiveShadow = true;
+        bankGroup.add(slab);
 
-        const copingGeo = dir.horizontal
-          ? new THREE.BoxGeometry(cellSize + 0.1, 0.16, 0.56)
-          : new THREE.BoxGeometry(0.56, 0.16, cellSize + 0.1);
-        const coping = new THREE.Mesh(copingGeo, terrainMats.copingMat);
-        coping.position.set(
-          bank.x + dir.dc * (cellSize * 0.5 - 0.14),
-          topY - 0.04,
-          bank.z + dir.dr * (cellSize * 0.5 - 0.14),
-        );
-        coping.castShadow = true;
-        coping.receiveShadow = true;
-        attachInkEdges(coping, 30, 0.34);
-        terrainGroup.add(coping);
-      }
+        for (const dir of bank.waterEdges) {
+          const wallThick = 0.44;
+          const wallGeo = dir.horizontal
+            ? new THREE.BoxGeometry(cellSize + 0.04, height, wallThick)
+            : new THREE.BoxGeometry(wallThick, height, cellSize + 0.04);
+          const wall = new THREE.Mesh(wallGeo, terrainMats.embankmentWallMat);
+          wall.position.set(
+            bank.x + dir.dc * (cellSize * 0.5 - wallThick * 0.35),
+            riverBedY + height * 0.5,
+            bank.z + dir.dr * (cellSize * 0.5 - wallThick * 0.35),
+          );
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          bankGroup.add(wall);
 
-      for (const dir of bank.curbEdges) {
-        const curbGeo = dir.horizontal
-          ? new THREE.BoxGeometry(cellSize, 0.12, 0.24)
-          : new THREE.BoxGeometry(0.24, 0.12, cellSize);
-        const curb = new THREE.Mesh(curbGeo, terrainMats.copingMat);
-        curb.position.set(
-          bank.x + dir.dc * (cellSize * 0.5),
-          houseTerraceY - 0.04,
-          bank.z + dir.dr * (cellSize * 0.5),
-        );
-        curb.castShadow = true;
-        curb.receiveShadow = true;
-        attachInkEdges(curb, 35, 0.26);
-        terrainGroup.add(curb);
-      }
+          const copingGeo = dir.horizontal
+            ? new THREE.BoxGeometry(cellSize + 0.1, 0.16, 0.56)
+            : new THREE.BoxGeometry(0.56, 0.16, cellSize + 0.1);
+          const coping = new THREE.Mesh(copingGeo, terrainMats.copingMat);
+          coping.position.set(
+            bank.x + dir.dc * (cellSize * 0.5 - 0.14),
+            topY - 0.04,
+            bank.z + dir.dr * (cellSize * 0.5 - 0.14),
+          );
+          coping.castShadow = true;
+          coping.receiveShadow = true;
+          bankGroup.add(coping);
+        }
+
+        for (const dir of bank.curbEdges) {
+          const curbGeo = dir.horizontal
+            ? new THREE.BoxGeometry(cellSize, 0.12, 0.24)
+            : new THREE.BoxGeometry(0.24, 0.12, cellSize);
+          const curb = new THREE.Mesh(curbGeo, terrainMats.copingMat);
+          curb.position.set(
+            bank.x + dir.dc * (cellSize * 0.5),
+            houseTerraceY - 0.04,
+            bank.z + dir.dr * (cellSize * 0.5),
+          );
+          curb.castShadow = true;
+          curb.receiveShadow = true;
+          bankGroup.add(curb);
+        }
+        return bankGroup;
+      });
+      terrainGroup.add(bankGroup);
     }
 
     // 2. Context-aware waterside stone pier steps (河埠头)
     for (const stair of resolved.stairs) {
-      terrainGroup.add(
-        createWatersideStairs(
-          stair,
-          terrainMats.embankmentWallMat,
-          terrainMats.copingMat,
-        ),
-      );
+      terrainGroup.add(reuse(`stairs:${stair.col},${stair.row}`, stair, () => createWatersideStairs(stair, terrainMats.embankmentWallMat, terrainMats.copingMat)));
     }
 
     // 3. River islet clusters & octagonal pagoda pads
     for (const cluster of resolved.islets) {
-      const isletGroup = new THREE.Group();
-      isletGroup.name = 'pagoda-islet';
-      isletGroup.position.set(cluster.centerX, 0, cluster.centerZ);
+      const isletGroup = reuse(`islet:${cluster.cells.map(c => `${c.col},${c.row}`).sort().join(';')}`, { x: cluster.centerX, z: cluster.centerZ, r: cluster.radius, pagoda: cluster.hasPagoda }, () => {
+        const isletGroup = new THREE.Group();
+        isletGroup.name = 'pagoda-islet';
+        isletGroup.position.set(cluster.centerX, 0, cluster.centerZ);
 
-      const isletHeight = pagodaIslet.topY - riverBedY;
-      const isletBody = new THREE.Mesh(
-        new THREE.CylinderGeometry(
-          cluster.radius,
-          cluster.radius + 0.5,
-          isletHeight,
-          16,
-        ),
-        [terrainMats.isletWallMat, terrainMats.isletTopMat, terrainMats.bedMat],
-      );
-      isletBody.position.y = riverBedY + isletHeight * 0.5;
-      isletBody.castShadow = true;
-      isletBody.receiveShadow = true;
-      attachInkEdges(isletBody, 28, 0.3);
-      isletGroup.add(isletBody);
+        const isletHeight = pagodaIslet.topY - riverBedY;
+        const isletBody = new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            cluster.radius,
+            cluster.radius + 0.5,
+            isletHeight,
+            16,
+          ),
+          [terrainMats.isletWallMat, terrainMats.grassMat, terrainMats.bedMat],
+        );
+        isletBody.position.y = riverBedY + isletHeight * 0.5;
+        isletBody.castShadow = true;
+        isletBody.receiveShadow = true;
+        isletGroup.add(isletBody);
 
-      const isletRim = new THREE.Mesh(
-        new THREE.CylinderGeometry(
-          cluster.radius + 0.24,
-          cluster.radius + 0.24,
-          0.16,
-          16,
-        ),
-        terrainMats.copingMat,
-      );
-      isletRim.position.y = pagodaIslet.topY - 0.06;
-      isletRim.castShadow = true;
-      isletRim.receiveShadow = true;
-      attachInkEdges(isletRim, 28, 0.34);
-      isletGroup.add(isletRim);
-
-      if (cluster.hasPagoda) {
-        const padMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(4.8, 5.1, 0.22, 8),
+        const isletRim = new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            cluster.radius + 0.24,
+            cluster.radius + 0.24,
+            0.16,
+            16,
+            1,
+            true,
+          ),
           terrainMats.copingMat,
         );
-        padMesh.position.y = pagodaIslet.topY + 0.11;
-        padMesh.castShadow = true;
-        padMesh.receiveShadow = true;
-        attachInkEdges(padMesh, 22, 0.34);
-        isletGroup.add(padMesh);
-      }
+        isletRim.position.y = pagodaIslet.topY - 0.06;
+        isletRim.castShadow = true;
+        isletRim.receiveShadow = true;
+        isletGroup.add(isletRim);
+        const rimTop = new THREE.Mesh(new THREE.RingGeometry(Math.max(0, cluster.radius - 0.14), cluster.radius + 0.24, 16), terrainMats.copingMat);
+        rimTop.rotation.x = -Math.PI / 2;
+        rimTop.position.y = pagodaIslet.topY + 0.02;
+        rimTop.receiveShadow = true;
+        isletGroup.add(rimTop);
 
+        if (cluster.hasPagoda) {
+          const padMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(4.8, 5.1, 0.22, 8),
+            terrainMats.copingMat,
+          );
+          padMesh.position.y = pagodaIslet.topY + 0.11;
+          padMesh.castShadow = true;
+          padMesh.receiveShadow = true;
+          isletGroup.add(padMesh);
+        }
+
+        return isletGroup;
+      });
       terrainGroup.add(isletGroup);
     }
 
     // 4. Adaptive centered single-arch bridges (1-cell or 2-cell clear span)
     for (const b of resolved.bridges) {
-      const bridge = buildArchBridgeGroup(bridgeMats, b.spanCells);
-      bridge.position.set(b.x, 0, b.z);
-      bridge.rotation.y = b.rotY;
-      bridgeCount += 1;
+      const bridge = reuse(`bridge:${b.x},${b.z}:${b.rotY}`, b, () => {
+        const bridge = buildArchBridgeGroup(bridgeMats, b.spanCells);
+        bridge.position.set(b.x, 0, b.z); bridge.rotation.y = b.rotY;
+        const reflection = new THREE.Mesh(new THREE.PlaneGeometry(b.spanCells === 1 ? 6.4 : 11.4, b.spanCells === 1 ? 4.4 : 5.2), terrainMats.reflectionMat);
+        reflection.rotation.x = -Math.PI / 2;
+        reflection.position.y = waterY + 0.014;
+        bridge.add(reflection);
+        return bridge;
+      });
+      bridgeCount++;
       registerPopForCells(b.cells, bridge);
       bridgesGroup.add(bridge);
-
-      const reflLen = b.spanCells === 1 ? 6.4 : 11.4;
-      const reflWidth = b.spanCells === 1 ? 4.4 : 5.2;
-      const reflection = new THREE.Mesh(
-        new THREE.PlaneGeometry(reflLen, reflWidth),
-        terrainMats.reflectionMat,
-      );
-      reflection.rotation.x = -Math.PI / 2;
-      reflection.rotation.z = -b.rotY;
-      reflection.position.set(b.x, waterY + 0.014, b.z);
-      bridgesGroup.add(reflection);
     }
 
     // 5. Merged longhouses & waterfront residences
-    const glowGeo = new THREE.PlaneGeometry(1, 1);
-    const frontHouseCandidates: Array<{ x: number; z: number; stories: 1 | 2 }> =
+    const frontHouseCandidates: Array<{ x: number; z: number; stories: 1 | 2; object: THREE.Group }> =
       [];
 
     for (const h of resolved.houses) {
-      const house = buildJiangnanHouse(h.spec, houseMats);
+      const anchor = pickCanonicalAnchorCell(h.cells);
+      const house = reuse(`house:${anchor.col},${anchor.row}`, h, () => {
+        const house = buildJiangnanHouse(h.spec, houseMats, anchor);
+        halos.attach(house, [houseMats.windowMat, houseMats.lanternRedMat]);
+        return house;
+      });
       registerPopForCells(h.cells, house);
       houseItems.push(house);
       housesGroup.add(house);
@@ -738,9 +805,11 @@ export function createTownBuilder(
           x: h.spec.x,
           z: h.spec.z,
           stories: h.spec.stories,
+          object: house,
         });
         const canalSideX = h.spec.x < 0 ? -4.3 : 4.3;
-        const spotMesh = new THREE.Mesh(glowGeo, terrainMats.bankGlowMat);
+        const spotMesh = reuse(`reflection:${anchor.col},${anchor.row}`, h, () => new THREE.Mesh(new THREE.PlaneGeometry(1, 1), terrainMats.bankGlowMat));
+        spotMesh.userData.emitter = house;
         spotMesh.rotation.x = -Math.PI / 2;
         spotMesh.position.set(canalSideX, waterY + 0.016, h.spec.z);
         const sx = 2.8;
@@ -755,9 +824,56 @@ export function createTownBuilder(
       }
     }
 
+    for (const building of resolved.buildings) {
+      const anchor = pickCanonicalAnchorCell([building]);
+      const object = reuse(`building:${building.col},${building.row}`, building, () => {
+        const group = buildJiangnanBuilding(building, houseMats, anchor);
+        halos.attach(group, [houseMats.windowMat, houseMats.lanternRedMat]);
+        return group;
+      });
+      registerPopForCells([building], object);
+      houseItems.push(object);
+      housesGroup.add(object);
+    }
+
+    // 5b. Step 15 bridges, paifang, dock & garden features
+    for (const item of resolved.bridgeGarden) {
+      const anchor = pickCanonicalAnchorCell([item]);
+      const object = reuse(`bg:${item.col},${item.row}`, item, () => {
+        const group = buildBridgeGardenItem(
+          item,
+          bridgeMats,
+          houseMats,
+          bridgeGardenMats,
+          anchor,
+          swayItems,
+        );
+        if (item.kind === 'stoneLantern') {
+          halos.attach(group, [bridgeGardenMats.stoneLanternChamberMat]);
+        }
+        return group;
+      });
+      registerPopForCells([item], object);
+      if (item.kind === 'zigzagBridge' || item.kind === 'flatBridge') {
+        bridgeCount++;
+        growthBridgeDocks.push(object);
+        bridgesGroup.add(object);
+      } else if (item.kind === 'dock') {
+        growthBridgeDocks.push(object);
+        bridgesGroup.add(object);
+      } else if (item.kind === 'paifang' || item.kind === 'stoneLantern') {
+        houseItems.push(object);
+        housesGroup.add(object);
+      } else {
+        willows.push(object);
+        foliageGroup.add(object);
+      }
+    }
+
     // 6. Explicit & auto-completed corner courtyard walls with lattice windows
     for (const cw of resolved.courtyardWalls) {
-      const wall = buildCourtyardWall(cw.spec, houseMats);
+      const anchor = pickCanonicalAnchorCell(cw.cells);
+      const wall = reuse(`wall:${anchor.col},${anchor.row}:${cw.spec.x},${cw.spec.z}:${cw.spec.rotY}`, cw, () => buildCourtyardWall(cw.spec, houseMats, anchor));
       registerPopForCells(cw.cells, wall);
       courtyardWallItems.push(wall);
       housesGroup.add(wall);
@@ -765,8 +881,12 @@ export function createTownBuilder(
 
     // 7. Seven-story octagonal pagodas (including house-on-islet auto-promotions)
     for (const p of resolved.pagodas) {
-      const pagodaGroup = buildOctagonalPagodaGroup(pagodaMats);
-      pagodaGroup.position.set(p.x, pagodaIslet.topY + 0.22, p.z);
+      const pagodaGroup = reuse(`pagoda:${p.col},${p.row}`, p, () => {
+        const group = buildOctagonalPagodaGroup(pagodaMats);
+        group.position.set(p.x, pagodaIslet.topY + 0.22, p.z);
+        halos.attach(group, [pagodaMats.windowMat]);
+        return group;
+      });
       registerPopForCells([{ col: p.col, row: p.row }], pagodaGroup);
       pagodasGroup.add(pagodaGroup);
       pagodaControllers.push({
@@ -785,7 +905,7 @@ export function createTownBuilder(
     // 8. Ecological foliage (willows, peach blossoms, lotus patches)
     for (const f of resolved.foliage) {
       if (f.kind === 'willow') {
-        const willow = buildWeepingWillow(
+        const willow = reuse(`willow:${f.col},${f.row}`, f, () => buildWeepingWillow(
           {
             x: f.x,
             y: f.y,
@@ -798,12 +918,12 @@ export function createTownBuilder(
           foliageMats.barkMat,
           foliageMats.willowFrondMat,
           swayItems,
-        );
+        ));
         registerPopForCells([{ col: f.col, row: f.row }], willow);
         willows.push(willow);
         foliageGroup.add(willow);
       } else if (f.kind === 'peach') {
-        const peach = buildPeachBlossomTree(
+        const peach = reuse(`peach:${f.col},${f.row}`, f, () => buildPeachBlossomTree(
           {
             x: f.x,
             y: f.y,
@@ -816,12 +936,12 @@ export function createTownBuilder(
           foliageMats.peachBlossomMat,
           swayItems,
           blossomClusters,
-        );
+        ));
         registerPopForCells([{ col: f.col, row: f.row }], peach);
         peaches.push(peach);
         foliageGroup.add(peach);
       } else {
-        const lotus = buildLotusPatch(
+        const lotus = reuse(`lotus:${f.col},${f.row}`, f, () => buildLotusPatch(
           {
             x: f.x,
             z: f.z,
@@ -834,7 +954,7 @@ export function createTownBuilder(
           foliageMats.lotusOuterMat,
           foliageMats.lotusInnerMat,
           foliageMats.lotusPodMat,
-        );
+        ));
         registerPopForCells([{ col: f.col, row: f.row }], lotus);
         lotusPatches.push(lotus);
         foliageGroup.add(lotus);
@@ -860,18 +980,19 @@ export function createTownBuilder(
       const ly = h.stories === 1 ? 3.8 : 4.4;
       const light = new THREE.PointLight('#f5b567', 0, 16, 1.8);
       light.position.set(lx, ly, h.z);
+      light.userData.emitter = h.object;
       housesGroup.add(light);
       warmLights.push(light);
     }
 
-    nextDynamic.add(terrainGroup);
-    nextDynamic.add(bridgesGroup);
-    nextDynamic.add(housesGroup);
-    nextDynamic.add(pagodasGroup);
-    nextDynamic.add(foliageGroup);
-
-    dynamicGroup = nextDynamic;
-    rootGroup.add(dynamicGroup);
+    for (const [key, entry] of cache) {
+      if (retained.has(key)) continue;
+      halos.detach(entry.object);
+      batches.remove(entry.object);
+      entry.object.removeFromParent();
+      disposeObjectTree(entry.object, sharedResources.materials, sharedResources.textures);
+      cache.delete(key);
+    }
 
     housesController = {
       group: housesGroup,
@@ -903,6 +1024,9 @@ export function createTownBuilder(
     applyPagodaGlow();
     applyPeachClusters(currentPeachAmount);
 
+    batches.sync();
+    halos.update();
+    rebuildStats.lastRebuildMs = performance.now() - started;
     onAfterRebuild?.(resolved);
   };
 
@@ -925,11 +1049,16 @@ export function createTownBuilder(
   rebuild(initialWorld);
 
   const update = (dt: number, elapsed: number): void => {
-    terrainMats.waterTex.offset.y -= dt * 0.016;
+    water.update(elapsed);
+    halos.update();
+    for (const light of warmLights) light.visible = (light.userData.emitter as THREE.Object3D).visible;
 
     if (popAnimations.length > 0) {
       const remaining: PopAnimation[] = [];
       for (const anim of popAnimations) {
+        if (!anim.object.visible) {
+          continue;
+        }
         anim.elapsed += dt;
         const t = Math.min(1, anim.elapsed / anim.duration);
         const eased = easeOutBack(t);
@@ -947,6 +1076,7 @@ export function createTownBuilder(
 
     if (terrainMats.bankGlowMat.opacity > 0.005) {
       for (const spot of bankReflectionSpots) {
+        spot.mesh.visible = (spot.mesh.userData.emitter as THREE.Object3D).visible;
         spot.mesh.scale.x =
           spot.baseScaleX *
           (0.94 + 0.08 * Math.sin(elapsed * 1.4 + spot.phase));
@@ -966,9 +1096,13 @@ export function createTownBuilder(
         item.baseRotX +
         Math.cos(elapsed * 0.85 + item.phase * 1.3) * item.amp * 0.65;
     }
+    batches.sync();
   };
 
   const dispose = (): void => {
+    halos.clear();
+    batches.dispose();
+    cache.clear();
     if (dynamicGroup) {
       rootGroup.remove(dynamicGroup);
       disposeObjectTree(
@@ -976,7 +1110,6 @@ export function createTownBuilder(
         sharedResources.materials,
         sharedResources.textures,
       );
-      dynamicGroup = null;
     }
 
     rootGroup.remove(staticWaterGroup);
@@ -993,18 +1126,38 @@ export function createTownBuilder(
       mat.dispose();
     }
 
+    water.dispose();
+    halos.dispose();
     scene.remove(rootGroup);
+  };
+
+  const syncVisibilityAndEffects = (): void => {
+    batches.sync();
+    halos.update();
+    for (const light of warmLights) {
+      light.visible = (light.userData.emitter as THREE.Object3D).visible;
+    }
+    for (const spot of bankReflectionSpots) {
+      spot.mesh.visible = (spot.mesh.userData.emitter as THREE.Object3D).visible;
+    }
   };
 
   return {
     rootGroup,
     rebuild,
     getWorld: () => currentWorld,
+    getHaloCount: halos.count,
+    isAnimating: () => popAnimations.length > 0,
+    getBatchStats: () => ({ ...batches.getStats(), ...rebuildStats }),
+    getShoreStats: water.getShoreStats,
+    isWaterOpaque: () => !water.material.transparent && water.material.depthWrite,
     getResolvedTown: () => currentResolved,
     getBridgeCount: () => bridgeCount,
     getHousesController: () => housesController,
     getPagodaControllers: () => pagodaControllers,
     getFoliageController: () => foliageController,
+    getGrowthBridgeDocks: () => growthBridgeDocks,
+    syncVisibilityAndEffects,
     applyTimeOfDay,
     setPeachBlossom,
     update,

@@ -1,7 +1,15 @@
 import * as THREE from 'three';
+import type { HouseVariant } from '../world/grid';
 import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
-import { INK_PALETTE, TimeOfDay } from '../style/palette';
+import {
+  INK_PALETTE,
+  pickPaletteVariantIndex,
+  SLATE_TILE_VARIANTS,
+  TimeOfDay,
+  WHITE_WALL_VARIANTS,
+  WOOD_TIMBER_VARIANTS,
+} from '../style/palette';
 import { createWoodLatticeEmissiveTexture } from '../style/step3Textures';
 import {
   createRoofTileTexture,
@@ -19,6 +27,7 @@ export interface HousesController {
 }
 
 export interface HouseSpec {
+  variant?: HouseVariant;
   bank: 'west' | 'east';
   rotY?: number;
   x: number;
@@ -42,6 +51,11 @@ export interface CourtyardWallSpec {
   windowStyle: 'octagon' | 'circle' | 'none';
 }
 
+export interface HouseAnchorCoord {
+  readonly col: number;
+  readonly row: number;
+}
+
 export interface SharedHouseMaterials {
   wallMat: THREE.MeshStandardMaterial;
   plinthMat: THREE.MeshStandardMaterial;
@@ -54,19 +68,64 @@ export interface SharedHouseMaterials {
   lanternRedMat: THREE.MeshStandardMaterial;
   lanternGoldMat: THREE.MeshStandardMaterial;
   courtyardVoidMat: THREE.MeshStandardMaterial;
+  lacquerRedMat: THREE.MeshStandardMaterial;
   baseTileTex: THREE.CanvasTexture;
+  wallVariants: readonly THREE.MeshStandardMaterial[];
+  slateTileTints: readonly string[];
+  slateCapVariants: readonly THREE.MeshStandardMaterial[];
+  darkWoodVariants: readonly THREE.MeshStandardMaterial[];
+  woodTrimVariants: readonly THREE.MeshStandardMaterial[];
+  doorVariants: readonly THREE.MeshStandardMaterial[];
+}
+
+interface HouseVariantView extends SharedHouseMaterials {
+  readonly slopeTint: string;
 }
 
 export function createSharedHouseMaterials(): SharedHouseMaterials {
   const wallTex = createWhiteWallTexture(2, 1);
+  const doorTex = createWoodDoorTexture();
   const baseTileTex = createRoofTileTexture(1, 1);
 
-  return {
-    wallMat: createMatteMaterial({
-      color: '#f5f0e7',
+  const wallVariants = WHITE_WALL_VARIANTS.map((hex) =>
+    createMatteMaterial({
+      color: hex,
       map: wallTex,
       roughness: 0.95,
     }),
+  );
+
+  const slateTileTints = SLATE_TILE_VARIANTS.map((v) => v.slopeTint);
+  const slateCapVariants = SLATE_TILE_VARIANTS.map((v) =>
+    createMatteMaterial({
+      color: v.capColor,
+      roughness: 0.9,
+    }),
+  );
+
+  const darkWoodVariants = WOOD_TIMBER_VARIANTS.map((v) =>
+    createMatteMaterial({
+      color: v.darkWood,
+      roughness: 0.88,
+    }),
+  );
+  const woodTrimVariants = WOOD_TIMBER_VARIANTS.map((v) =>
+    createMatteMaterial({
+      color: v.woodTrim,
+      roughness: 0.88,
+    }),
+  );
+  const doorVariants = WOOD_TIMBER_VARIANTS.map((v) =>
+    createMatteMaterial({
+      color: v.doorTint,
+      map: doorTex,
+      roughness: 0.88,
+    }),
+  );
+
+  return {
+    lacquerRedMat: createMatteMaterial({ color: '#8d3e32', roughness: 0.92 }),
+    wallMat: wallVariants[0]!,
     plinthMat: createMatteMaterial({
       color: INK_PALETTE.bluestoneMid,
       roughness: 0.94,
@@ -75,47 +134,80 @@ export function createSharedHouseMaterials(): SharedHouseMaterials {
       color: '#e5e0d7',
       roughness: 0.92,
     }),
-    slateCapMat: createMatteMaterial({
-      color: '#3c454c',
-      roughness: 0.9,
-    }),
-    darkWoodMat: createMatteMaterial({
-      color: '#372a24',
-      roughness: 0.88,
-    }),
-    woodTrimMat: createMatteMaterial({
-      color: '#4a3930',
-      roughness: 0.88,
-    }),
-    doorMat: createMatteMaterial({
-      map: createWoodDoorTexture(),
-      roughness: 0.88,
-    }),
-    windowMat: new THREE.MeshStandardMaterial({
+    slateCapMat: slateCapVariants[0]!,
+    darkWoodMat: darkWoodVariants[0]!,
+    woodTrimMat: woodTrimVariants[0]!,
+    doorMat: doorVariants[0]!,
+    windowMat: createMatteMaterial({
       map: createWoodLatticeWindowTexture(4),
-      emissive: new THREE.Color('#f5bd6e'),
+      emissive: '#ffc670',
       emissiveMap: createWoodLatticeEmissiveTexture(4),
       emissiveIntensity: 0,
       roughness: 0.86,
-      metalness: 0,
     }),
-    lanternRedMat: new THREE.MeshStandardMaterial({
-      color: '#b83d32',
-      emissive: new THREE.Color('#e85636'),
+    lanternRedMat: createMatteMaterial({
+      color: '#c23e32',
+      emissive: '#f05a36',
       emissiveIntensity: 0.04,
       roughness: 0.72,
-      metalness: 0,
     }),
     lanternGoldMat: createMatteMaterial({
-      color: '#b6924f',
+      color: '#c9a155',
+      emissive: '#b38b40',
+      emissiveIntensity: 0.05,
       roughness: 0.55,
-      metalness: 0.35,
     }),
     courtyardVoidMat: createMatteMaterial({
       color: '#3c4445',
       roughness: 0.98,
     }),
     baseTileTex,
+    wallVariants,
+    slateTileTints,
+    slateCapVariants,
+    darkWoodVariants,
+    woodTrimVariants,
+    doorVariants,
+  };
+}
+
+export function resolveHouseVariantView(
+  mats: SharedHouseMaterials,
+  anchor?: HouseAnchorCoord,
+): HouseVariantView {
+  if (!anchor) {
+    return {
+      ...mats,
+      slopeTint: mats.slateTileTints[0] ?? '#ffffff',
+    };
+  }
+  const wallIdx = pickPaletteVariantIndex(
+    anchor.col,
+    anchor.row,
+    'wall',
+    mats.wallVariants.length,
+  );
+  const tileIdx = pickPaletteVariantIndex(
+    anchor.col,
+    anchor.row,
+    'tile',
+    mats.slateCapVariants.length,
+  );
+  const woodIdx = pickPaletteVariantIndex(
+    anchor.col,
+    anchor.row,
+    'wood',
+    mats.darkWoodVariants.length,
+  );
+
+  return {
+    ...mats,
+    wallMat: mats.wallVariants[wallIdx] ?? mats.wallMat,
+    slateCapMat: mats.slateCapVariants[tileIdx] ?? mats.slateCapMat,
+    slopeTint: mats.slateTileTints[tileIdx] ?? '#ffffff',
+    darkWoodMat: mats.darkWoodVariants[woodIdx] ?? mats.darkWoodMat,
+    woodTrimMat: mats.woodTrimVariants[woodIdx] ?? mats.woodTrimMat,
+    doorMat: mats.doorVariants[woodIdx] ?? mats.doorMat,
   };
 }
 
@@ -129,6 +221,7 @@ function createTiledSlopeMaterial(
   slopeLength: number,
   slateCapMat: THREE.MeshStandardMaterial,
   darkWoodMat: THREE.MeshStandardMaterial,
+  slopeTint = '#ffffff',
 ): THREE.Material[] {
   const tex = baseTileTex.clone();
   tex.repeat.set(
@@ -138,6 +231,7 @@ function createTiledSlopeMaterial(
   tex.needsUpdate = true;
 
   const topTileMat = createMatteMaterial({
+    color: slopeTint,
     map: tex,
     roughness: 0.88,
   });
@@ -227,7 +321,6 @@ function createHorseHeadWall(
   plinth.position.set(xPos, 0.21, 0);
   plinth.castShadow = true;
   plinth.receiveShadow = true;
-  attachInkEdges(plinth, 28, 0.3);
   group.add(plinth);
 
   for (const tier of tiers) {
@@ -239,7 +332,6 @@ function createHorseHeadWall(
     body.position.set(xPos, 0.42 + h * 0.5, 0);
     body.castShadow = true;
     body.receiveShadow = true;
-    attachInkEdges(body, 28, 0.24);
     group.add(body);
 
     // Subtle white plaster under-cornice band
@@ -259,7 +351,7 @@ function createHorseHeadWall(
     cap.position.set(xPos, tier.topY + 0.12, 0);
     cap.castShadow = true;
     cap.receiveShadow = true;
-    attachInkEdges(cap, 28, 0.34);
+    attachInkEdges(cap, 28, 0.18);
     group.add(cap);
 
     // Subtle upturned grey-tile tips at both ends of each tier
@@ -278,7 +370,7 @@ function createHorseHeadWall(
   return group;
 }
 
-function createEaveLantern(
+export function createEaveLantern(
   x: number,
   y: number,
   z: number,
@@ -331,9 +423,27 @@ function createEaveLantern(
  */
 export function buildJiangnanHouse(
   spec: HouseSpec,
-  mats: SharedHouseMaterials,
+  baseMats: SharedHouseMaterials,
+  anchorCell?: HouseAnchorCoord,
 ): THREE.Group {
+  if (spec.variant === 'shopResidence') {
+    const group = new THREE.Group();
+    group.userData.houseVariant = spec.variant;
+    for (const rear of [false, true]) {
+      const part = buildJiangnanHouse({ ...spec, variant: undefined, x: 0, z: 0, rotY: 0,
+        depth: 2.45, eaveY: rear ? 5.15 : 3.2, roofRise: rear ? 1.25 : 1.05,
+        stories: rear ? 2 : 1, lanternCount: rear ? 0 : spec.lanternCount, hasCanopy: false }, baseMats, anchorCell);
+      part.name = rear ? 'residence-volume' : 'shop-volume';
+      part.position.set(0, 0, rear ? -1.48 : 1.48);
+      group.add(part);
+    }
+    group.position.set(spec.x, STAGE_LAYOUT.houseTerraceY, spec.z);
+    group.rotation.y = spec.rotY ?? 0;
+    return group;
+  }
+  const mats = resolveHouseVariantView(baseMats, anchorCell);
   const house = new THREE.Group();
+  house.userData.houseVariant = spec.variant;
   const { span, depth, eaveY, roofRise, stories, horseHead, lanternCount, hasCanopy } =
     spec;
   const halfDepth = depth * 0.5;
@@ -347,7 +457,6 @@ export function buildJiangnanHouse(
   plinth.position.y = 0.17;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
-  attachInkEdges(plinth, 30, 0.28);
   house.add(plinth);
 
   // 2. Main whitewashed lime-plaster body (粉墙)
@@ -359,7 +468,6 @@ export function buildJiangnanHouse(
   wallBox.position.y = 0.42 + bodyH * 0.5;
   wallBox.castShadow = true;
   wallBox.receiveShadow = true;
-  attachInkEdges(wallBox, 30, 0.22);
   house.add(wallBox);
 
   // Triangular gable attic filling cleanly under the pitched roof
@@ -371,7 +479,7 @@ export function buildJiangnanHouse(
   house.add(gableMesh);
 
   // 3. Double-pitched small-tile roof with strictly vertical tile-flute UVs
-  const eaveOverhangZ = 0.62;
+  const eaveOverhangZ = spec.variant === 'balcony2F' ? 1.35 : 0.62;
   const eaveOverhangX = horseHead ? 0.06 : 0.44;
   const roofWidthX = span + eaveOverhangX * 2;
   const slopeAngle = Math.atan2(roofRise, halfDepth);
@@ -386,6 +494,7 @@ export function buildJiangnanHouse(
     slopeLen,
     mats.slateCapMat,
     mats.darkWoodMat,
+    mats.slopeTint,
   );
 
   for (const dir of [1, -1] as const) {
@@ -411,7 +520,7 @@ export function buildJiangnanHouse(
   );
   ridgeBase.position.set(0, eaveY + roofRise + 0.14, 0);
   ridgeBase.castShadow = true;
-  attachInkEdges(ridgeBase, 28, 0.3);
+  attachInkEdges(ridgeBase, 28, 0.16);
   house.add(ridgeBase);
 
   const ridgeCap = new THREE.Mesh(
@@ -420,7 +529,7 @@ export function buildJiangnanHouse(
   );
   ridgeCap.position.set(0, eaveY + roofRise + 0.27, 0);
   ridgeCap.castShadow = true;
-  attachInkEdges(ridgeCap, 28, 0.36);
+  attachInkEdges(ridgeCap, 28, 0.18);
   house.add(ridgeCap);
 
   if (!horseHead) {
@@ -538,6 +647,7 @@ export function buildJiangnanHouse(
       canopyDepth,
       mats.slateCapMat,
       mats.darkWoodMat,
+      mats.slopeTint,
     );
 
     const canopyRoof = new THREE.Mesh(
@@ -651,6 +761,10 @@ export function buildJiangnanHouse(
     house.add(sill);
   }
 
+  if (spec.variant === 'balcony2F') {
+    house.add(buildTimberBalcony(span * 0.9, halfDepth, 2.85, mats));
+  }
+
   // Position & orient house facing the canal (or custom grid facing)
   house.position.set(spec.x, STAGE_LAYOUT.houseTerraceY, spec.z);
   house.rotation.y =
@@ -664,8 +778,10 @@ export function buildJiangnanHouse(
  */
 export function buildCourtyardWall(
   spec: CourtyardWallSpec,
-  mats: SharedHouseMaterials,
+  baseMats: SharedHouseMaterials,
+  anchorCell?: HouseAnchorCoord,
 ): THREE.Group {
+  const mats = resolveHouseVariantView(baseMats, anchorCell);
   const wall = new THREE.Group();
   const { length, height, windowStyle } = spec;
   const thick = 0.26;
@@ -678,7 +794,6 @@ export function buildCourtyardWall(
   plinth.position.y = 0.13;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
-  attachInkEdges(plinth, 30, 0.28);
   wall.add(plinth);
 
   // Whitewashed wall body
@@ -690,7 +805,6 @@ export function buildCourtyardWall(
   body.position.y = 0.34 + bodyH * 0.5;
   body.castShadow = true;
   body.receiveShadow = true;
-  attachInkEdges(body, 30, 0.22);
   wall.add(body);
 
   // Mini double-pitched grey-tile coping roof atop the courtyard wall
@@ -702,6 +816,7 @@ export function buildCourtyardWall(
     capSlopeLen,
     mats.slateCapMat,
     mats.darkWoodMat,
+    mats.slopeTint,
   );
 
   for (const dir of [1, -1] as const) {
@@ -1165,4 +1280,29 @@ export function createWaterfrontHouses(
     setTimeOfDay,
     setFocusGlowBoost,
   };
+}
+
+/** A shallow cantilevered timber gallery, supported by diagonal corbels. */
+export function buildTimberBalcony(span: number, frontZ: number, floorY: number, mats: SharedHouseMaterials): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'projecting-timber-balcony';
+  const addBox = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats.darkWoodMat);
+    mesh.position.set(x, y, z); mesh.castShadow = mesh.receiveShadow = true; group.add(mesh); return mesh;
+  };
+  const outer = frontZ + 1.02;
+  addBox(span, 0.18, 1.1, 0, floorY, frontZ + 0.5);
+  addBox(span, 0.11, 0.13, 0, floorY + 0.92, outer);
+  addBox(span, 0.08, 0.1, 0, floorY + 0.27, outer);
+  const bays = Math.max(4, Math.round(span / 0.55));
+  for (let i = 0; i <= bays; i++) {
+    const x = -span / 2 + span * i / bays;
+    addBox(0.065, 0.85, 0.075, x, floorY + 0.46, outer);
+  }
+  for (const sign of [-1, 1]) {
+    addBox(0.11, 0.11, 1.05, sign * span / 2, floorY + 0.92, frontZ + 0.5);
+    const corbel = addBox(0.14, 0.14, 1.28, sign * span * 0.38, floorY - 0.42, frontZ + 0.4);
+    corbel.rotation.x = -0.65;
+  }
+  return group;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
 import { TimeOfDay } from '../style/palette';
 import { createSoftGlowTexture } from '../style/step3Textures';
@@ -53,19 +54,19 @@ export function createRiverLanternSystem(
   const coreGeo = new THREE.SphereGeometry(0.055, 8, 8);
   const glowGeo = new THREE.PlaneGeometry(1.55, 1.55);
 
-  const baseMat = new THREE.MeshStandardMaterial({
+  const baseMat = createMatteMaterial({
     color: '#4f6853',
     roughness: 0.9,
   });
-  const outerPetalMat = new THREE.MeshStandardMaterial({
+  const outerPetalMat = createMatteMaterial({
     color: '#f2d3cf',
-    emissive: new THREE.Color('#f4a962'),
+    emissive: '#f4a962',
     emissiveIntensity: 0.45,
     roughness: 0.72,
   });
-  const innerPetalMat = new THREE.MeshStandardMaterial({
+  const innerPetalMat = createMatteMaterial({
     color: '#faebd4',
-    emissive: new THREE.Color('#ffd07f'),
+    emissive: '#ffd07f',
     emissiveIntensity: 0.65,
     roughness: 0.65,
   });
@@ -82,6 +83,10 @@ export function createRiverLanternSystem(
     blending: THREE.AdditiveBlending,
   });
 
+  const candleHaloMat = new THREE.SpriteMaterial({
+    map: glowTex, color: '#ffc27a', transparent: true, opacity: 0,
+    depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
   const lanterns: LanternItem[] = [];
   let spawnCounter = 0;
 
@@ -116,6 +121,10 @@ export function createRiverLanternSystem(
     const core = new THREE.Mesh(coreGeo, coreMat);
     core.position.y = 0.11;
     item.add(core);
+    const candleHalo = new THREE.Sprite(candleHaloMat);
+    candleHalo.position.y = 0.16;
+    candleHalo.scale.set(0.92, 0.92, 1);
+    item.add(candleHalo);
 
     // Soft glowing reflection halo resting on the canal surface
     const halo = new THREE.Mesh(glowGeo, glowMat);
@@ -184,14 +193,17 @@ export function createRiverLanternSystem(
       outerPetalMat.emissiveIntensity = 0.22;
       innerPetalMat.emissiveIntensity = 0.38;
       glowMat.opacity = 0.14;
+      candleHaloMat.opacity = 0;
     } else if (timeOfDay === 'dusk') {
       outerPetalMat.emissiveIntensity = 0.58;
       innerPetalMat.emissiveIntensity = 0.82;
       glowMat.opacity = 0.36;
+      candleHaloMat.opacity = 0.22;
     } else {
       outerPetalMat.emissiveIntensity = 0.92;
       innerPetalMat.emissiveIntensity = 1.25;
       glowMat.opacity = 0.58;
+      candleHaloMat.opacity = 0.36;
     }
   };
 
@@ -223,6 +235,7 @@ export function createRiverLanternSystem(
     innerPetalMat.dispose();
     coreMat.dispose();
     glowMat.dispose();
+    candleHaloMat.dispose();
     glowTex.dispose();
   };
 

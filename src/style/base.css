@@ -999,11 +999,21 @@ canvas {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 3px 8px;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: rgba(244, 239, 230, 0.88);
+  background: rgba(244, 239, 230, 0.9);
   border: 1px solid rgba(52, 49, 47, 0.2);
   box-shadow: 0 4px 14px rgba(38, 35, 33, 0.1);
+}
+
+.ink-build-subrow::-webkit-scrollbar {
+  display: none;
 }
 
 .ink-build-subrow[hidden] {
@@ -1019,11 +1029,88 @@ canvas {
 .ink-build-subgroup {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 3px;
+  width: max-content;
+}
+
+.ink-build-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ink-build-icon {
+  flex-shrink: 0;
+  opacity: 0.84;
+}
+
+.ink-build-capsule.is-active .ink-build-icon {
+  opacity: 1;
 }
 
 .ink-build-subgroup[hidden] {
   display: none;
+}
+
+.ink-build-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(244, 239, 230, 0.96);
+  border: 1px solid rgba(184, 68, 56, 0.42);
+  box-shadow: 0 6px 18px rgba(38, 35, 33, 0.16);
+  color: #262321;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  max-width: min(92vw, 560px);
+}
+
+.ink-build-confirm[hidden] {
+  display: none;
+}
+
+.ink-build-confirm[data-mode="notice"] {
+  border-color: rgba(52, 49, 47, 0.24);
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-confirm {
+  background: rgba(31, 44, 54, 0.94);
+  border-color: rgba(230, 130, 114, 0.52);
+  box-shadow: 0 6px 20px rgba(8, 12, 16, 0.5);
+  color: #ede6da;
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-confirm[data-mode="notice"] {
+  border-color: rgba(202, 216, 224, 0.28);
+}
+
+.ink-build-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ink-build-confirm-actions[hidden] {
+  display: none;
+}
+
+.ink-build-confirm-ok {
+  color: #f4efe6;
+  background: #b84438;
+}
+
+.ink-build-confirm-ok:hover:not(:disabled) {
+  background: #9f372c;
+}
+
+.ink-build-toolbar[data-theme="night"] .ink-build-confirm-ok {
+  color: #1f2c36;
+  background: #e68272;
 }
 
 .ink-build-mainrow {
@@ -1137,11 +1224,33 @@ canvas {
 /* ================= Step 6: Mobile Narrow-Screen Responsive Layout (e.g. 390x844) ================= */
 @media (max-width: 640px) {
   .ink-build-toolbar {
-    left: 10px;
-    right: 10px;
-    bottom: 92px;
+    left: 12px;
+    right: 12px;
+    bottom: 94px;
     transform: none;
-    max-width: none;
+    max-width: calc(100vw - 24px);
+  }
+
+  .ink-build-subrow {
+    width: auto;
+    max-width: calc(100vw - 24px);
+    justify-content: flex-start;
+    padding: 4px 8px;
+  }
+
+  .ink-build-capsule {
+    padding: 4px 7px;
+    gap: 3px;
+  }
+
+  .ink-build-confirm {
+    width: auto;
+    max-width: calc(100vw - 24px);
+    border-radius: 12px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    font-size: 11px;
   }
 
   .ink-build-mainrow {

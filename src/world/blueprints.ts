@@ -3,6 +3,7 @@ import {
   CellStructure,
   createBaseWorld,
   JiangnanWorld,
+  LEGACY_GRID_OFFSET,
   TerrainType,
 } from './grid';
 
@@ -15,6 +16,8 @@ import {
  */
 export function createEmptyTown(): JiangnanWorld {
   return createBaseWorld((col, row): TerrainType => {
+    col -= LEGACY_GRID_OFFSET;
+    row -= LEGACY_GRID_OFFSET;
     const inBankRows = row >= 4 && row <= 17;
     const isWestBank = col >= 4 && col <= 7;
     const isEastBank = col >= 10 && col <= 13;
@@ -32,25 +35,40 @@ interface BlueprintPlacement {
 }
 
 /**
- * Lossless data-driven blueprint of the classic Step 6 Jiangnan water town,
- * mapped cleanly onto the 18×18 (6m×6m) grid.
+ * Step 16: 32×32 Grand Jiangnan Water-Town Scroll (江南大画卷).
+ * Preserves the golden central axis (single-arch bridge at (0,0), classic waterside houses,
+ * south painted-boat canal & distant northern 7-story pagoda at (11,-54)) for both perspective
+ * bridge framing and orthographic diorama overview, while expanding west & east wings with
+ * branch canals, zigzag/flat bridges, joined waterside corridors, teahouses, opera stage,
+ * paifang archways, wooden docks, pavilions, bamboo groves, Taihu rockeries, and stone lanterns,
+ * leaving generous outer lake water for free expansion.
  */
 export function createDefaultTown(): JiangnanWorld {
-  // 1. Terrain: classic canal + twin bluestone banks + distant northern pagoda islet
+  // 1. Terrain: central canal + classic twin banks + west/east branch canals & garden wings + northern pagoda islet
   let world = createBaseWorld((col, row): TerrainType => {
-    const inBankRows = row >= 4 && row <= 17;
-    const isWestBank = col >= 4 && col <= 7;
-    const isEastBank = col >= 10 && col <= 13;
+    const lc = col - LEGACY_GRID_OFFSET;
+    const lr = row - LEGACY_GRID_OFFSET;
+    const inBankRows = lr >= 4 && lr <= 17;
+    const isWestBank = lc >= 4 && lc <= 7;
+    const isEastBank = lc >= 10 && lc <= 13;
     if (inBankRows && (isWestBank || isEastBank)) {
+      return 'stoneBank';
+    }
+    // West tea-street & bamboo garden peninsula (separated by west branch canal at col 10)
+    if (col >= 5 && col <= 9 && row >= 13 && row <= 22) {
+      return 'stoneBank';
+    }
+    // East opera-stage & waterside-corridor garden island (separated by east branch canal at col 21)
+    if (col >= 22 && col <= 26 && row >= 12 && row <= 21) {
       return 'stoneBank';
     }
     // Distant pagoda river islet centered around (x=11, z=-54)
     if (
-      (col === 10 && row === 1) ||
-      (col === 9 && row === 0) ||
-      (col === 9 && row === 1) ||
-      (col === 11 && row === 1) ||
-      (col === 12 && row === 1)
+      (lc === 10 && lr === 1) ||
+      (lc === 9 && lr === 0) ||
+      (lc === 9 && lr === 1) ||
+      (lc === 11 && lr === 1) ||
+      (lc === 12 && lr === 1)
     ) {
       return 'islet';
     }
@@ -522,11 +540,151 @@ export function createDefaultTown(): JiangnanWorld {
   for (const item of placements) {
     world = applyEdit(world, {
       kind: 'placeStructure',
+      col: item.col + LEGACY_GRID_OFFSET,
+      row: item.row + LEGACY_GRID_OFFSET,
+      structure: item.structure,
+    });
+  }
+
+  // 3. Step 16 Grand Scroll wings (absolute 32×32 grid coordinates, zero overlap with classic core)
+  const grandScrollPlacements: readonly BlueprintPlacement[] = [
+    // Subtle bridgehead stone lanterns flanking the central single-arch bridge promenade
+    { col: 14, row: 16, structure: { type: 'stoneLantern' } },
+    { col: 17, row: 18, structure: { type: 'stoneLantern' } },
+
+    // ---- East Branch Canal (col 21) & East Opera / Corridor Garden Island (cols 22..26) ----
+    { col: 21, row: 17, structure: { type: 'zigzagBridge', facing: 'S' } },
+    { col: 21, row: 14, structure: { type: 'flatBridge', facing: 'S' } },
+    { col: 21, row: 20, structure: { type: 'dock', facing: 'E' } },
+    { col: 20, row: 17, structure: { type: 'paifang', facing: 'E' } },
+    // 3 joined waterside corridors along East Island waterfront (auto-connect via resolver)
+    { col: 22, row: 18, structure: { type: 'watersideCorridor', facing: 'W' } },
+    { col: 22, row: 19, structure: { type: 'watersideCorridor', facing: 'W' } },
+    { col: 22, row: 20, structure: { type: 'watersideCorridor', facing: 'W' } },
+    // Waterside opera stage & garden teahouse
+    { col: 22, row: 15, structure: { type: 'operaStage', facing: 'W' } },
+    { col: 23, row: 13, structure: { type: 'teahouse', facing: 'S' } },
+    // Balcony longhouse & single-story waterside cottage
+    { col: 24, row: 15, structure: { type: 'house', facing: 'W', houseVariant: 'balcony2F' } },
+    { col: 24, row: 16, structure: { type: 'house', facing: 'W', houseVariant: 'balcony2F' } },
+    { col: 25, row: 19, structure: { type: 'house', facing: 'S', houseVariant: 'cottage1F' } },
+    // Hexagonal pavilion, bamboo grove, Taihu rockery, stone lanterns & canal flora
+    { col: 24, row: 18, structure: { type: 'pavilion', pavilionVariant: 'hexagon', facing: 'W' } },
+    { col: 25, row: 13, structure: { type: 'bamboo' } },
+    { col: 25, row: 14, structure: { type: 'bamboo' } },
+    { col: 25, row: 17, structure: { type: 'bamboo' } },
+    { col: 23, row: 20, structure: { type: 'bamboo' } },
+    { col: 23, row: 17, structure: { type: 'taihuRock' } },
+    { col: 25, row: 20, structure: { type: 'taihuRock' } },
+    { col: 22, row: 16, structure: { type: 'stoneLantern' } },
+    { col: 23, row: 19, structure: { type: 'stoneLantern' } },
+    { col: 22, row: 13, structure: { type: 'willow', facing: 'W' } },
+    { col: 25, row: 15, structure: { type: 'peach' } },
+    { col: 21, row: 16, structure: { type: 'lotus' } },
+    { col: 21, row: 12, structure: { type: 'lotus' } },
+
+    // ---- West Branch Canal (col 10) & West Tea-Street / Bamboo Garden Peninsula (cols 5..9) ----
+    { col: 10, row: 17, structure: { type: 'flatBridge', facing: 'S' } },
+    { col: 10, row: 20, structure: { type: 'zigzagBridge', facing: 'S' } },
+    { col: 10, row: 14, structure: { type: 'dock', facing: 'W' } },
+    { col: 9, row: 17, structure: { type: 'paifang', facing: 'E' } },
+    // 2 joined waterside corridors along West Peninsula waterfront
+    { col: 9, row: 18, structure: { type: 'watersideCorridor', facing: 'E' } },
+    { col: 9, row: 19, structure: { type: 'watersideCorridor', facing: 'E' } },
+    // West teahouse, shop-residence longhouse & riverside cottages
+    { col: 6, row: 15, structure: { type: 'teahouse', facing: 'S' } },
+    { col: 6, row: 17, structure: { type: 'house', facing: 'E', houseVariant: 'shopResidence' } },
+    { col: 6, row: 18, structure: { type: 'house', facing: 'E', houseVariant: 'shopResidence' } },
+    { col: 7, row: 13, structure: { type: 'house', facing: 'S', houseVariant: 'cottage1F' } },
+    { col: 8, row: 13, structure: { type: 'house', facing: 'S', houseVariant: 'cottage1F' } },
+    // Square pavilion, bamboo grove, Taihu rockery, stone lanterns & canal flora
+    { col: 7, row: 20, structure: { type: 'pavilion', pavilionVariant: 'square', facing: 'E' } },
+    { col: 5, row: 14, structure: { type: 'bamboo' } },
+    { col: 5, row: 16, structure: { type: 'bamboo' } },
+    { col: 5, row: 19, structure: { type: 'bamboo' } },
+    { col: 6, row: 21, structure: { type: 'bamboo' } },
+    { col: 8, row: 19, structure: { type: 'taihuRock' } },
+    { col: 6, row: 20, structure: { type: 'taihuRock' } },
+    { col: 8, row: 17, structure: { type: 'stoneLantern' } },
+    { col: 8, row: 20, structure: { type: 'stoneLantern' } },
+    { col: 9, row: 14, structure: { type: 'willow', facing: 'E' } },
+    { col: 9, row: 21, structure: { type: 'willow', facing: 'E' } },
+    { col: 6, row: 13, structure: { type: 'peach' } },
+    { col: 8, row: 21, structure: { type: 'peach' } },
+    { col: 10, row: 18, structure: { type: 'lotus' } },
+    { col: 10, row: 15, structure: { type: 'lotus' } },
+  ];
+
+  for (const item of grandScrollPlacements) {
+    world = applyEdit(world, {
+      kind: 'placeStructure',
       col: item.col,
       row: item.row,
       structure: item.structure,
     });
   }
 
+  return world;
+}
+
+/** Session-only curated 21-style Jiangnan garden gallery; never replaces the player's default blueprint. */
+export function createShowcaseTown(): JiangnanWorld {
+  let world = createBaseWorld((c, r): TerrainType => {
+    const inMainGarden = c >= 9 && c <= 21 && r >= 9 && r <= 23;
+    const pond = c >= 10 && c <= 20 && r >= 18 && r <= 21;
+    const inEastGarden = c >= 23 && c <= 25 && r >= 13 && r <= 23;
+    const inPagodaIslet = c >= 24 && c <= 26 && r >= 9 && r <= 11;
+    if (inPagodaIslet) return 'islet';
+    if ((inMainGarden && !pond) || inEastGarden) return 'stoneBank';
+    return 'water';
+  });
+  const placements: BlueprintPlacement[] = [];
+  for (const [col, row, houseVariant] of [
+    [11, 12, 'cottage1F'],
+    [15, 10, 'balcony2F'],
+    [19, 11, 'shopResidence'],
+  ] as const) {
+    for (const c of [col, col + 1]) {
+      placements.push({ col: c, row, structure: { type: 'house', facing: 'S', houseVariant } });
+    }
+  }
+  placements.push(
+    // Jiangnan waterside & garden buildings (Step 14)
+    { col: 12, row: 17, structure: { type: 'teahouse', facing: 'S' } },
+    { col: 17, row: 17, structure: { type: 'operaStage', facing: 'S' } },
+    { col: 9, row: 19, structure: { type: 'watersideCorridor', facing: 'E', offsetX: 1.8 } },
+    { col: 13, row: 15, structure: { type: 'pavilion', facing: 'S', pavilionVariant: 'square' } },
+    { col: 19, row: 14, structure: { type: 'pavilion', facing: 'S', pavilionVariant: 'hexagon' } },
+    { col: 25, row: 10, structure: { type: 'pagoda', facing: 'S' } },
+    // Courtyard walls & classic foliage
+    { col: 10, row: 9, structure: { type: 'courtyardWall', facing: 'S', spanCells: 2, wallWindow: 'circle' } },
+    { col: 17, row: 9, structure: { type: 'courtyardWall', facing: 'S', spanCells: 2, wallWindow: 'octagon' } },
+    { col: 10, row: 14, structure: { type: 'peach' } },
+    { col: 21, row: 16, structure: { type: 'willow', offsetX: 0.6 } },
+    { col: 20, row: 22, structure: { type: 'peach' } },
+    { col: 14, row: 21, structure: { type: 'lotus' } },
+    { col: 20, row: 20, structure: { type: 'lotus' } },
+    // Step 15: Three bridges side-by-side across the 6m east canal (col 22)
+    { col: 22, row: 15, structure: { type: 'archBridge', facing: 'E' } },
+    { col: 22, row: 17, structure: { type: 'zigzagBridge', facing: 'S' } },
+    { col: 22, row: 19, structure: { type: 'flatBridge', facing: 'S' } },
+    // Step 15: Paifang archway + waterside wooden dock
+    { col: 15, row: 17, structure: { type: 'paifang', facing: 'S' } },
+    { col: 15, row: 18, structure: { type: 'dock', facing: 'S' } },
+    // Step 15: Bamboo grove, Taihu limestone rockeries & hexagonal stone lanterns
+    { col: 11, row: 22, structure: { type: 'bamboo' } },
+    { col: 12, row: 23, structure: { type: 'bamboo' } },
+    { col: 18, row: 22, structure: { type: 'bamboo' } },
+    { col: 24, row: 18, structure: { type: 'bamboo' } },
+    { col: 14, row: 22, structure: { type: 'taihuRock', facing: 'S' } },
+    { col: 16, row: 23, structure: { type: 'taihuRock', facing: 'E' } },
+    { col: 24, row: 16, structure: { type: 'taihuRock', facing: 'W' } },
+    { col: 13, row: 22, structure: { type: 'stoneLantern' } },
+    { col: 15, row: 22, structure: { type: 'stoneLantern' } },
+    { col: 17, row: 22, structure: { type: 'stoneLantern' } },
+    { col: 14, row: 17, structure: { type: 'stoneLantern' } },
+    { col: 21, row: 18, structure: { type: 'stoneLantern' } },
+  );
+  for (const p of placements) world = applyEdit(world, { kind: 'placeStructure', ...p });
   return world;
 }

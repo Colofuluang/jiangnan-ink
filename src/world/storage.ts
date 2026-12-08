@@ -9,33 +9,53 @@ import {
   GRID_ORIGIN_Z,
   GRID_ROWS,
   HouseVariant,
+  getStructureFootprint,
+  PavilionVariant,
   isStructureCompatibleWithTerrain,
   JiangnanCell,
   JiangnanWorld,
+  LEGACY_GRID_SIZE,
+  LEGACY_GRID_OFFSET,
+  createBaseWorld,
   StructureType,
   TerrainType,
   WallWindowStyle,
   WORLD_SCHEMA_VERSION,
 } from './grid';
 
-export const WORLD_STORAGE_KEY = 'jiangnan-ink:world:v1';
+export const WORLD_STORAGE_KEY = 'jiangnan-ink:world:v2';
+export const LEGACY_STORAGE_KEY = 'jiangnan-ink:world:v1';
 
 const VALID_TERRAINS = new Set<TerrainType>(['water', 'stoneBank', 'islet']);
 const VALID_STRUCTURES = new Set<StructureType>([
   'none',
   'house',
+  'teahouse',
+  'operaStage',
+  'watersideCorridor',
+  'pavilion',
   'courtyardWall',
   'archBridge',
+  'zigzagBridge',
+  'flatBridge',
+  'paifang',
+  'dock',
   'pagoda',
   'willow',
   'peach',
   'lotus',
+  'bamboo',
+  'taihuRock',
+  'stoneLantern',
 ]);
 const VALID_FACINGS = new Set<Facing>(['N', 'E', 'S', 'W']);
 const VALID_HOUSE_VARIANTS = new Set<HouseVariant>([
   'front2F',
   'teahouse1F',
   'back2F',
+  'cottage1F',
+  'balcony2F',
+  'shopResidence',
 ]);
 const VALID_WALL_WINDOWS = new Set<WallWindowStyle>([
   'octagon',
@@ -68,10 +88,6 @@ function validateStructure(
     return null;
   }
 
-  if (type === 'none') {
-    return EMPTY_STRUCTURE;
-  }
-
   let facing: Facing | undefined;
   if (raw.facing !== undefined) {
     if (
@@ -92,6 +108,12 @@ function validateStructure(
       return null;
     }
     houseVariant = raw.houseVariant as HouseVariant;
+  }
+
+  let pavilionVariant: PavilionVariant | undefined;
+  if (raw.pavilionVariant !== undefined) {
+    if (raw.pavilionVariant !== 'square' && raw.pavilionVariant !== 'hexagon') return null;
+    pavilionVariant = raw.pavilionVariant;
   }
 
   let wallWindow: WallWindowStyle | undefined;
@@ -138,10 +160,12 @@ function validateStructure(
     offsetZ = raw.offsetZ;
   }
 
+  if (type === 'none') return EMPTY_STRUCTURE;
   return Object.freeze({
     type,
     ...(facing !== undefined ? { facing } : {}),
     ...(houseVariant !== undefined ? { houseVariant } : {}),
+    ...(pavilionVariant !== undefined ? { pavilionVariant } : {}),
     ...(wallWindow !== undefined ? { wallWindow } : {}),
     ...(spanCells !== undefined ? { spanCells } : {}),
     ...(offsetX !== undefined ? { offsetX } : {}),
@@ -150,7 +174,7 @@ function validateStructure(
 }
 
 /**
- * Strictly validates an arbitrary JSON payload against the v1 JiangnanWorld whitelist schema.
+ * Validate the complete source schema before sanitizing/migrating; never repair partial saves.
  * Returns a fresh, frozen, sanitized JiangnanWorld or null on any mismatch.
  */
 export function validateWorldPayload(raw: unknown): JiangnanWorld | null {
@@ -158,18 +182,21 @@ export function validateWorldPayload(raw: unknown): JiangnanWorld | null {
     return null;
   }
 
+  const legacy = raw.version === 1;
+  const cols = legacy ? LEGACY_GRID_SIZE : GRID_COLS;
+  const rows = legacy ? LEGACY_GRID_SIZE : GRID_ROWS;
   if (
-    raw.version !== WORLD_SCHEMA_VERSION ||
-    raw.cols !== GRID_COLS ||
-    raw.rows !== GRID_ROWS ||
+    (!legacy && raw.version !== WORLD_SCHEMA_VERSION) ||
+    raw.cols !== cols ||
+    raw.rows !== rows ||
     raw.cellSize !== CELL_SIZE ||
-    raw.originX !== GRID_ORIGIN_X ||
-    raw.originZ !== GRID_ORIGIN_Z
+    raw.originX !== (legacy ? -54 : GRID_ORIGIN_X) ||
+    raw.originZ !== (legacy ? -63 : GRID_ORIGIN_Z)
   ) {
     return null;
   }
 
-  if (!Array.isArray(raw.cells) || raw.cells.length !== GRID_COLS * GRID_ROWS) {
+  if (!Array.isArray(raw.cells) || raw.cells.length !== cols * rows) {
     return null;
   }
 
@@ -180,8 +207,8 @@ export function validateWorldPayload(raw: unknown): JiangnanWorld | null {
       return null;
     }
 
-    const expectedCol = i % GRID_COLS;
-    const expectedRow = Math.floor(i / GRID_COLS);
+    const expectedCol = i % cols;
+    const expectedRow = Math.floor(i / cols);
     if (entry.col !== expectedCol || entry.row !== expectedRow) {
       return null;
     }
@@ -209,6 +236,28 @@ export function validateWorldPayload(raw: unknown): JiangnanWorld | null {
     );
   }
 
+  const reserved = new Set<string>();
+  for (const cell of sanitizedCells) {
+    if (cell.structure.type !== 'teahouse') continue;
+    for (const p of getStructureFootprint(cell.col, cell.row, cell.structure)) {
+      const target = p.col >= 0 && p.row >= 0 && p.col < cols && p.row < rows ? sanitizedCells[p.row * cols + p.col] : null;
+      const key = `${p.col},${p.row}`;
+      if (!target || !isStructureCompatibleWithTerrain('teahouse', target.terrain) || reserved.has(key) ||
+        ((p.col !== cell.col || p.row !== cell.row) && target.structure.type !== 'none')) return null;
+      reserved.add(key);
+    }
+  }
+
+  if (legacy) {
+    const cells = [...createBaseWorld(() => 'water').cells];
+    for (const cell of sanitizedCells) {
+      const col = cell.col + LEGACY_GRID_OFFSET;
+      const row = cell.row + LEGACY_GRID_OFFSET;
+      cells[row * GRID_COLS + col] = Object.freeze({ ...cell, col, row });
+    }
+    return Object.freeze({ ...createBaseWorld(() => 'water'), cells: Object.freeze(cells) });
+  }
+
   return Object.freeze({
     version: WORLD_SCHEMA_VERSION,
     cols: GRID_COLS,
@@ -232,8 +281,9 @@ export interface LoadWorldResult {
  */
 export function loadSavedWorld(): LoadWorldResult {
   try {
-    const rawText = window.localStorage.getItem(WORLD_STORAGE_KEY);
-    if (!rawText) {
+    const v2 = window.localStorage.getItem(WORLD_STORAGE_KEY);
+    const rawText = v2 ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (rawText === null) {
       return {
         world: createDefaultTown(),
         source: 'default',
@@ -251,6 +301,8 @@ export function loadSavedWorld(): LoadWorldResult {
       };
     }
 
+    // Keep v1 untouched as a backup, even when quota/privacy settings block the v2 write.
+    if (v2 === null) saveWorld(validated);
     return {
       world: validated,
       source: 'storage',
@@ -287,6 +339,7 @@ export function saveWorld(world: JiangnanWorld): boolean {
 export function clearSavedWorld(): boolean {
   try {
     window.localStorage.removeItem(WORLD_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     return true;
   } catch {
     return false;

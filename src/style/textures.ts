@@ -1,5 +1,26 @@
 import * as THREE from 'three';
 
+/** Low-chroma mugwort/moss pigment, with soft deterministic washes instead of turf speckles. */
+export function createMossTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#a4b19a';
+  ctx.fillRect(0, 0, 256, 256);
+  const rng = createRng(13013);
+  for (let i = 0; i < 90; i++) {
+    const x = rng() * 256, y = rng() * 256, radius = 10 + rng() * 38;
+    const wash = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    wash.addColorStop(0, i % 2 ? 'rgba(89,112,96,0.10)' : 'rgba(224,226,198,0.13)');
+    wash.addColorStop(1, 'rgba(164,177,154,0)');
+    ctx.fillStyle = wash; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}
+
 function createRng(seed: number): () => number {
   let state = seed >>> 0;
   return () => {

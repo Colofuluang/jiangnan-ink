@@ -1,9 +1,18 @@
 import * as THREE from 'three';
 import {
+  FIXED_KEY_LIGHT_DIR,
   TIME_PRESETS,
   TimeOfDay,
   WeatherType,
 } from '../style/palette';
+import {
+  CELL_SIZE,
+  GRID_COLS,
+  GRID_ORIGIN_X,
+  GRID_ORIGIN_Z,
+  GRID_ROWS,
+} from '../world/grid';
+import { applyStylizedGrade } from './inkHelper';
 
 export interface LightingController {
   group: THREE.Group;
@@ -20,52 +29,60 @@ export function createLighting(
 
   const preset = TIME_PRESETS[initialTime];
 
+  // Derive world span and center purely from grid constants (never hardcode 108m)
+  const worldWidth = GRID_COLS * CELL_SIZE;
+  const worldDepth = GRID_ROWS * CELL_SIZE;
+  const worldSpan = Math.max(worldWidth, worldDepth);
+  const centerX = GRID_ORIGIN_X + worldWidth * 0.5;
+  const centerZ = GRID_ORIGIN_Z + worldDepth * 0.5;
+
   const hemiLight = new THREE.HemisphereLight(
     preset.hemiSky,
     preset.hemiGround,
     preset.hemiIntensity,
   );
-  hemiLight.position.set(0, 48, 0);
+  hemiLight.position.set(centerX, worldSpan * 0.5, centerZ);
   group.add(hemiLight);
+
+  const keyDir = new THREE.Vector3(
+    FIXED_KEY_LIGHT_DIR[0],
+    FIXED_KEY_LIGHT_DIR[1],
+    FIXED_KEY_LIGHT_DIR[2],
+  ).normalize();
+  const keyDistance = worldSpan * 0.85;
 
   const keyLight = new THREE.DirectionalLight(
     preset.sunColor,
     preset.sunIntensity,
   );
-  keyLight.position.set(...preset.sunPosition);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
-  keyLight.shadow.camera.near = 6;
-  keyLight.shadow.camera.far = 110;
-  keyLight.shadow.camera.left = -34;
-  keyLight.shadow.camera.right = 34;
-  keyLight.shadow.camera.top = 34;
-  keyLight.shadow.camera.bottom = -34;
-  keyLight.shadow.bias = -0.0005;
-  keyLight.shadow.normalBias = 0.025;
-  group.add(keyLight);
-
-  const fillLight = new THREE.DirectionalLight(
-    preset.fillColor,
-    preset.fillIntensity,
+  keyLight.target.position.set(centerX, 0, centerZ);
+  group.add(keyLight.target);
+  keyLight.position.set(
+    centerX + keyDir.x * keyDistance,
+    keyDir.y * keyDistance,
+    centerZ + keyDir.z * keyDistance,
   );
-  fillLight.position.set(-22, 18, -14);
-  group.add(fillLight);
+  // Step 11 world-space grounding replaces the per-frame directional shadow pass.
+  keyLight.castShadow = false;
+  group.add(keyLight);
 
   const apply = (timeOfDay: TimeOfDay, weather: WeatherType): void => {
     const p = TIME_PRESETS[timeOfDay];
-    const rainDim = weather === 'rain' ? 0.84 : 1.0;
+    const rainDim = weather === 'rain' ? 0.88 : 1.0;
 
     hemiLight.color.set(p.hemiSky);
     hemiLight.groundColor.set(p.hemiGround);
-    hemiLight.intensity = p.hemiIntensity * (weather === 'rain' ? 0.94 : 1.0);
+    hemiLight.intensity = p.hemiIntensity * (weather === 'rain' ? 0.95 : 1.0);
 
     keyLight.color.set(p.sunColor);
     keyLight.intensity = p.sunIntensity * rainDim;
-    keyLight.position.set(...p.sunPosition);
+    keyLight.position.set(
+      centerX + keyDir.x * keyDistance,
+      keyDir.y * keyDistance,
+      centerZ + keyDir.z * keyDistance,
+    );
 
-    fillLight.color.set(p.fillColor);
-    fillLight.intensity = p.fillIntensity * (weather === 'rain' ? 1.12 : 1.0);
+    applyStylizedGrade(timeOfDay, weather);
   };
 
   apply(initialTime, initialWeather);

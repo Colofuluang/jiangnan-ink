@@ -9,8 +9,10 @@ export interface FocusGrowthTargets {
   houses: HousesController;
   pagodas: PagodaController[];
   foliage: FoliageController;
+  bridgeDocks?: THREE.Group[];
   watercraft: WatercraftController;
   lanterns: RiverLanternsController;
+  onVisualsApplied?: () => void;
 }
 
 export interface FocusGrowthController {
@@ -92,6 +94,7 @@ export function createFocusGrowthController(
   let currentTargets = initialTargets;
   let sortedHouses: THREE.Group[] = [];
   let sortedWalls: THREE.Group[] = [];
+  let sortedBridgeDocks: THREE.Group[] = [];
 
   const syncSortedLists = (): void => {
     sortedHouses = [...currentTargets.houses.houseItems].sort(
@@ -104,11 +107,28 @@ export function createFocusGrowthController(
         Math.hypot(a.position.x, a.position.z) -
         Math.hypot(b.position.x, b.position.z),
     );
+    sortedBridgeDocks = [...(currentTargets.bridgeDocks ?? [])].sort(
+      (a, b) =>
+        Math.hypot(a.position.x, a.position.z) -
+        Math.hypot(b.position.x, b.position.z),
+    );
   };
   syncSortedLists();
 
   const applyVisuals = (p: number, glow: number): void => {
     const { houses, pagodas, foliage, watercraft } = currentTargets;
+
+    // 0. Zigzag bridges, flat bridges & docks (0.14 -> 0.32)
+    const bdCount = Math.max(1, sortedBridgeDocks.length);
+    for (let i = 0; i < sortedBridgeDocks.length; i += 1) {
+      const item = sortedBridgeDocks[i];
+      if (!item) {
+        continue;
+      }
+      const start = 0.14 + (i / bdCount) * 0.10;
+      const t = stageRange(p, start, start + 0.08);
+      applyGroundedScale(item, t, 0.9);
+    }
 
     // 1. Courtyard walls & waterfront houses (0.16 -> 0.48)
     const wallCount = Math.max(1, sortedWalls.length);
@@ -183,6 +203,7 @@ export function createFocusGrowthController(
       pagoda.setFocusGlowBoost(glow);
     }
     watercraft.setFocusGlowBoost(glow);
+    currentTargets.onVisualsApplied?.();
   };
 
   const rebind = (nextTargets: FocusGrowthTargets): void => {
