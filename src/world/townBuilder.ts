@@ -18,7 +18,6 @@ import {
   buildJiangnanHouse,
   createSharedHouseMaterials,
   HousesController,
-  HouseSpec,
   SharedHouseMaterials,
 } from '../models/houses';
 import {
@@ -36,13 +35,13 @@ import {
   createCanalWaterTexture,
   createStoneMasonryTexture,
 } from '../style/textures';
+import { JiangnanWorld } from './grid';
 import {
-  facingToRadians,
-  getCell,
-  gridToWorld,
-  JiangnanCell,
-  JiangnanWorld,
-} from './grid';
+  GridCoord,
+  ResolvedJiangnanTown,
+  ResolvedWatersideStair,
+  resolveJiangnanTown,
+} from './resolver';
 
 export interface TownBuilderController {
   rootGroup: THREE.Group;
@@ -51,6 +50,7 @@ export interface TownBuilderController {
     highlightCell?: { col: number; row: number },
   ) => void;
   getWorld: () => JiangnanWorld;
+  getResolvedTown: () => ResolvedJiangnanTown;
   getBridgeCount: () => number;
   getHousesController: () => HousesController;
   getPagodaControllers: () => PagodaController[];
@@ -99,16 +99,12 @@ function easeOutBack(t: number): number {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
-function cellHash(col: number, row: number): number {
-  let h = (col * 374761393 + row * 668265263) | 0;
-  h = ((h ^ (h >>> 13)) * 1274126177) | 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
+/**
+ * Builds bluestone waterside pier steps descending from the bank edge into the water
+ * along any of the 4 cardinal directions (dirX, dirZ points from bank into water).
+ */
 function createWatersideStairs(
-  side: -1 | 1,
-  edgeX: number,
-  zCenter: number,
+  stair: ResolvedWatersideStair,
   stoneMat: THREE.Material,
   capMat: THREE.Material,
 ): THREE.Group {
@@ -119,6 +115,7 @@ function createWatersideStairs(
   const startY = STAGE_LAYOUT.bankTopY - 0.14;
   const endY = STAGE_LAYOUT.waterY + 0.06;
 
+  // Build in local space descending toward +X (water direction), then orient to (dirX, dirZ)
   for (let i = 0; i < steps; i += 1) {
     const t = i / (steps - 1);
     const topY = startY + (endY - startY) * t;
@@ -128,9 +125,9 @@ function createWatersideStairs(
       stoneMat,
     );
     mesh.position.set(
-      edgeX - side * (i + 0.5) * stepDepth,
+      (i + 0.5) * stepDepth,
       STAGE_LAYOUT.riverBedY + height * 0.5,
-      zCenter,
+      0,
     );
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -145,9 +142,9 @@ function createWatersideStairs(
       capMat,
     );
     cheek.position.set(
-      edgeX - side * (steps * stepDepth * 0.5),
+      steps * stepDepth * 0.5,
       STAGE_LAYOUT.riverBedY + cheekHeight * 0.5,
-      zCenter + dz * (stairWidth * 0.5 + 0.12),
+      dz * (stairWidth * 0.5 + 0.12),
     );
     cheek.castShadow = true;
     cheek.receiveShadow = true;
@@ -155,6 +152,9 @@ function createWatersideStairs(
     group.add(cheek);
   }
 
+  group.position.set(stair.edgeX, 0, stair.edgeZ);
+  // Local +X rotated around Y by rotY maps to (cos(rotY), 0, -sin(rotY))
+  group.rotation.y = Math.atan2(-stair.dirZ, stair.dirX);
   return group;
 }
 
@@ -360,183 +360,11 @@ function disposeObjectTree(
   }
 }
 
-interface IsletCluster {
-  cells: JiangnanCell[];
-  centerX: number;
-  centerZ: number;
-  radius: number;
-  hasPagoda: boolean;
-}
-
-function extractIsletClusters(world: JiangnanWorld): IsletCluster[] {
-  const visited = new Set<number>();
-  const clusters: IsletCluster[] = [];
-
-  for (const cell of world.cells) {
-    const idx = cell.row * world.cols + cell.col;
-    if (cell.terrain !== 'islet' || visited.has(idx)) {
-      continue;
-    }
-
-    const queue: JiangnanCell[] = [cell];
-    visited.add(idx);
-    const groupCells: JiangnanCell[] = [];
-
-    while (queue.length > 0) {
-      const curr = queue.shift();
-      if (!curr) {
-        continue;
-      }
-      groupCells.push(curr);
-      const neighbors: ReadonlyArray<readonly [number, number]> = [
-        [-1, 0],
-        [1, 0],
-        [0, -1],
-        [0, 1],
-      ];
-      for (const [dc, dr] of neighbors) {
-        const nb = getCell(world, curr.col + dc, curr.row + dr);
-        if (!nb || nb.terrain !== 'islet') {
-          continue;
-        }
-        const nIdx = nb.row * world.cols + nb.col;
-        if (!visited.has(nIdx)) {
-          visited.add(nIdx);
-          queue.push(nb);
-        }
-      }
-    }
-
-    const pagodaCell = groupCells.find((c) => c.structure.type === 'pagoda');
-    let centerX = 0;
-    let centerZ = 0;
-    if (pagodaCell) {
-      const pos = gridToWorld(world, pagodaCell.col, pagodaCell.row);
-      centerX = pos.x + (pagodaCell.structure.offsetX ?? 0);
-      centerZ = pos.z + (pagodaCell.structure.offsetZ ?? 0);
-    } else {
-      for (const c of groupCells) {
-        const pos = gridToWorld(world, c.col, c.row);
-        centerX += pos.x;
-        centerZ += pos.z;
-      }
-      centerX /= groupCells.length;
-      centerZ /= groupCells.length;
-    }
-
-    let maxDist = 0;
-    for (const c of groupCells) {
-      const pos = gridToWorld(world, c.col, c.row);
-      const dist = Math.hypot(pos.x - centerX, pos.z - centerZ);
-      if (dist > maxDist) {
-        maxDist = dist;
-      }
-    }
-
-    const radius = pagodaCell
-      ? Math.max(STAGE_LAYOUT.pagodaIslet.radius, Math.min(10.5, maxDist + 2.4))
-      : Math.max(4.4, maxDist + world.cellSize * 0.48);
-
-    clusters.push({
-      cells: groupCells,
-      centerX,
-      centerZ,
-      radius,
-      hasPagoda: Boolean(pagodaCell),
-    });
-  }
-
-  return clusters;
-}
-
-function isWatersideBankCell(world: JiangnanWorld, cell: JiangnanCell): boolean {
-  if (cell.terrain !== 'stoneBank') {
-    return false;
-  }
-  const offsets: ReadonlyArray<readonly [number, number]> = [
-    [-1, 0],
-    [1, 0],
-    [0, -1],
-    [0, 1],
-  ];
-  for (const [dc, dr] of offsets) {
-    const nb = getCell(world, cell.col + dc, cell.row + dr);
-    if (!nb || nb.terrain === 'water') {
-      return true;
-    }
-  }
-  return false;
-}
-
-function buildHouseSpecForCell(
-  world: JiangnanWorld,
-  cell: JiangnanCell,
-): HouseSpec {
-  const { x: cx, z: cz } = gridToWorld(world, cell.col, cell.row);
-  const { structure } = cell;
-  const x = cx + (structure.offsetX ?? 0);
-  const z = cz + (structure.offsetZ ?? 0);
-  const facing = structure.facing ?? (x < 0 ? 'E' : 'W');
-  const spanCells = structure.spanCells ?? 1;
-  const variant = structure.houseVariant ?? 'front2F';
-  const r = cellHash(cell.col, cell.row);
-
-  if (variant === 'teahouse1F') {
-    return {
-      bank: facing === 'W' ? 'east' : 'west',
-      rotY: facingToRadians(facing),
-      x,
-      z,
-      span: spanCells === 2 ? 9.2 : 5.4,
-      depth: 5.4,
-      eaveY: 3.95,
-      roofRise: 1.65,
-      stories: 1,
-      horseHead: true,
-      lanternCount: spanCells === 2 ? 3 : 2,
-      hasCanopy: false,
-    };
-  }
-
-  if (variant === 'back2F') {
-    const hasFrontGlow = cell.row === 10 || cell.row === 13;
-    return {
-      bank: facing === 'W' ? 'east' : 'west',
-      rotY: facingToRadians(facing),
-      x,
-      z,
-      span: spanCells === 2 ? 10.8 + r * 0.8 : 5.6,
-      depth: 6.0,
-      eaveY: 5.85 + r * 0.3,
-      roofRise: 1.95 + r * 0.1,
-      stories: 2,
-      horseHead: true,
-      lanternCount: hasFrontGlow ? 3 : 0,
-      hasCanopy: hasFrontGlow,
-    };
-  }
-
-  return {
-    bank: facing === 'W' ? 'east' : 'west',
-    rotY: facingToRadians(facing),
-    x,
-    z,
-    span: spanCells === 2 ? 10.4 + r * 0.9 : 5.5,
-    depth: 5.6 + (r > 0.5 ? 0.2 : 0),
-    eaveY: 4.88 + r * 0.28,
-    roofRise: 1.76 + r * 0.1,
-    stories: 2,
-    horseHead: true,
-    lanternCount: spanCells === 2 ? (cell.col === 6 && cell.row === 12 ? 5 : 4) : 2,
-    hasCanopy: true,
-  };
-}
-
 export function createTownBuilder(
   scene: THREE.Scene,
   initialWorld: JiangnanWorld,
   initialTime: TimeOfDay,
-  onAfterRebuild?: () => void,
+  onAfterRebuild?: (resolved: ResolvedJiangnanTown) => void,
 ): TownBuilderController {
   const rootGroup = new THREE.Group();
   rootGroup.name = 'jiangnan-world-root';
@@ -580,6 +408,7 @@ export function createTownBuilder(
 
   // Dynamic world-driven state
   let currentWorld = initialWorld;
+  let currentResolved: ResolvedJiangnanTown = resolveJiangnanTown(initialWorld);
   let currentTime: TimeOfDay = initialTime;
   let houseGlowBoost = 0;
   let pagodaGlowBoost = 0;
@@ -692,6 +521,9 @@ export function createTownBuilder(
     }
 
     currentWorld = world;
+    const resolved = resolveJiangnanTown(world);
+    currentResolved = resolved;
+
     bankReflectionSpots = [];
     warmLights = [];
     swayItems = [];
@@ -700,16 +532,17 @@ export function createTownBuilder(
     pagodaControllers = [];
     bridgeCount = 0;
 
-    const registerPop = (
-      col: number,
-      row: number,
+    const registerPopForCells = (
+      cells: readonly GridCoord[],
       obj: THREE.Object3D,
     ): void => {
-      if (
-        highlightCell &&
-        highlightCell.col === col &&
-        highlightCell.row === row
-      ) {
+      if (!highlightCell) {
+        return;
+      }
+      const hit = cells.some(
+        (c) => c.col === highlightCell.col && c.row === highlightCell.row,
+      );
+      if (hit) {
         obj.scale.set(0.86, 0.14, 0.86);
         popAnimations.push({ object: obj, elapsed: 0, duration: 0.34 });
       }
@@ -741,17 +574,11 @@ export function createTownBuilder(
     const bankHeight = bankTopY - riverBedY;
     const plotHeight = houseTerraceY - riverBedY;
 
-    // 1. Build stoneBank cells, masonry embankments, coping stones & curbs from grid data
-    for (const cell of world.cells) {
-      if (cell.terrain !== 'stoneBank') {
-        continue;
-      }
-
-      const { x, z } = gridToWorld(world, cell.col, cell.row);
-      const isWaterfront = isWatersideBankCell(world, cell);
-      const topY = isWaterfront ? bankTopY : houseTerraceY;
-      const height = isWaterfront ? bankHeight : plotHeight;
-      const slabMat = isWaterfront
+    // 1. Bluestone bank slabs, masonry embankments, coping stones & curbs
+    for (const bank of resolved.banks) {
+      const topY = bank.isWaterfront ? bankTopY : houseTerraceY;
+      const height = bank.isWaterfront ? bankHeight : plotHeight;
+      const slabMat = bank.isWaterfront
         ? terrainMats.promenadeMat
         : terrainMats.housePlotMat;
 
@@ -759,117 +586,71 @@ export function createTownBuilder(
         new THREE.BoxGeometry(cellSize, height, cellSize),
         slabMat,
       );
-      slab.position.set(x, riverBedY + height * 0.5, z);
+      slab.position.set(bank.x, riverBedY + height * 0.5, bank.z);
       slab.receiveShadow = true;
       terrainGroup.add(slab);
 
-      // Dress each edge bordering water with a bluestone masonry embankment & coping stone
-      const edgeDirs: ReadonlyArray<{
-        dc: number;
-        dr: number;
-        horizontal: boolean;
-      }> = [
-        { dc: 1, dr: 0, horizontal: false },
-        { dc: -1, dr: 0, horizontal: false },
-        { dc: 0, dr: 1, horizontal: true },
-        { dc: 0, dr: -1, horizontal: true },
-      ];
+      for (const dir of bank.waterEdges) {
+        const wallThick = 0.44;
+        const wallGeo = dir.horizontal
+          ? new THREE.BoxGeometry(cellSize + 0.04, height, wallThick)
+          : new THREE.BoxGeometry(wallThick, height, cellSize + 0.04);
+        const wall = new THREE.Mesh(wallGeo, terrainMats.embankmentWallMat);
+        wall.position.set(
+          bank.x + dir.dc * (cellSize * 0.5 - wallThick * 0.35),
+          riverBedY + height * 0.5,
+          bank.z + dir.dr * (cellSize * 0.5 - wallThick * 0.35),
+        );
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        attachInkEdges(wall, 32, 0.32);
+        terrainGroup.add(wall);
 
-      for (const dir of edgeDirs) {
-        const nb = getCell(world, cell.col + dir.dc, cell.row + dir.dr);
-        if (!nb || nb.terrain === 'water') {
-          const wallThick = 0.44;
-          const wallGeo = dir.horizontal
-            ? new THREE.BoxGeometry(cellSize + 0.04, height, wallThick)
-            : new THREE.BoxGeometry(wallThick, height, cellSize + 0.04);
-          const wall = new THREE.Mesh(wallGeo, terrainMats.embankmentWallMat);
-          wall.position.set(
-            x + dir.dc * (cellSize * 0.5 - wallThick * 0.35),
-            riverBedY + height * 0.5,
-            z + dir.dr * (cellSize * 0.5 - wallThick * 0.35),
-          );
-          wall.castShadow = true;
-          wall.receiveShadow = true;
-          attachInkEdges(wall, 32, 0.32);
-          terrainGroup.add(wall);
+        const copingGeo = dir.horizontal
+          ? new THREE.BoxGeometry(cellSize + 0.1, 0.16, 0.56)
+          : new THREE.BoxGeometry(0.56, 0.16, cellSize + 0.1);
+        const coping = new THREE.Mesh(copingGeo, terrainMats.copingMat);
+        coping.position.set(
+          bank.x + dir.dc * (cellSize * 0.5 - 0.14),
+          topY - 0.04,
+          bank.z + dir.dr * (cellSize * 0.5 - 0.14),
+        );
+        coping.castShadow = true;
+        coping.receiveShadow = true;
+        attachInkEdges(coping, 30, 0.34);
+        terrainGroup.add(coping);
+      }
 
-          const copingGeo = dir.horizontal
-            ? new THREE.BoxGeometry(cellSize + 0.1, 0.16, 0.56)
-            : new THREE.BoxGeometry(0.56, 0.16, cellSize + 0.1);
-          const coping = new THREE.Mesh(copingGeo, terrainMats.copingMat);
-          coping.position.set(
-            x + dir.dc * (cellSize * 0.5 - 0.14),
-            topY - 0.04,
-            z + dir.dr * (cellSize * 0.5 - 0.14),
-          );
-          coping.castShadow = true;
-          coping.receiveShadow = true;
-          attachInkEdges(coping, 30, 0.34);
-          terrainGroup.add(coping);
-        } else if (!isWaterfront && isWatersideBankCell(world, nb)) {
-          // Low dressed curb separating raised house terrace from waterside promenade
-          const curbGeo = dir.horizontal
-            ? new THREE.BoxGeometry(cellSize, 0.12, 0.24)
-            : new THREE.BoxGeometry(0.24, 0.12, cellSize);
-          const curb = new THREE.Mesh(curbGeo, terrainMats.copingMat);
-          curb.position.set(
-            x + dir.dc * (cellSize * 0.5),
-            houseTerraceY - 0.04,
-            z + dir.dr * (cellSize * 0.5),
-          );
-          curb.castShadow = true;
-          curb.receiveShadow = true;
-          attachInkEdges(curb, 35, 0.26);
-          terrainGroup.add(curb);
-        }
+      for (const dir of bank.curbEdges) {
+        const curbGeo = dir.horizontal
+          ? new THREE.BoxGeometry(cellSize, 0.12, 0.24)
+          : new THREE.BoxGeometry(0.24, 0.12, cellSize);
+        const curb = new THREE.Mesh(curbGeo, terrainMats.copingMat);
+        curb.position.set(
+          bank.x + dir.dc * (cellSize * 0.5),
+          houseTerraceY - 0.04,
+          bank.z + dir.dr * (cellSize * 0.5),
+        );
+        curb.castShadow = true;
+        curb.receiveShadow = true;
+        attachInkEdges(curb, 35, 0.26);
+        terrainGroup.add(curb);
       }
     }
 
-    // Classic waterside stone pier steps (河埠头) when the corresponding canal-edge cells are stoneBank
-    const westPier = getCell(world, 7, 12);
-    const westPierWater = getCell(world, 8, 12);
-    if (
-      westPier?.terrain === 'stoneBank' &&
-      westPierWater?.terrain === 'water' &&
-      westPierWater.structure.type === 'none'
-    ) {
+    // 2. Context-aware waterside stone pier steps (河埠头)
+    for (const stair of resolved.stairs) {
       terrainGroup.add(
         createWatersideStairs(
-          -1,
-          -STAGE_LAYOUT.canalHalfWidth,
-          10.5,
+          stair,
           terrainMats.embankmentWallMat,
           terrainMats.copingMat,
         ),
       );
     }
 
-    const eastPier = getCell(world, 10, 8);
-    const eastPierWater = getCell(world, 9, 8);
-    if (
-      eastPier?.terrain === 'stoneBank' &&
-      eastPierWater?.terrain === 'water' &&
-      eastPierWater.structure.type === 'none'
-    ) {
-      terrainGroup.add(
-        createWatersideStairs(
-          1,
-          STAGE_LAYOUT.canalHalfWidth,
-          -12.0,
-          terrainMats.embankmentWallMat,
-          terrainMats.copingMat,
-        ),
-      );
-    }
-
-    // 2. Build river islet clusters from 'islet' cells
-    const isletClusters = extractIsletClusters(world);
-    const isletByCellKey = new Map<string, IsletCluster>();
-    for (const cluster of isletClusters) {
-      for (const c of cluster.cells) {
-        isletByCellKey.set(`${c.col},${c.row}`, cluster);
-      }
-
+    // 3. River islet clusters & octagonal pagoda pads
+    for (const cluster of resolved.islets) {
       const isletGroup = new THREE.Group();
       isletGroup.name = 'pagoda-islet';
       isletGroup.position.set(cluster.centerX, 0, cluster.centerZ);
@@ -920,241 +701,147 @@ export function createTownBuilder(
       terrainGroup.add(isletGroup);
     }
 
-    // 3. Build all structures & ecological items purely from world.cells
+    // 4. Adaptive centered single-arch bridges (1-cell or 2-cell clear span)
+    for (const b of resolved.bridges) {
+      const bridge = buildArchBridgeGroup(bridgeMats, b.spanCells);
+      bridge.position.set(b.x, 0, b.z);
+      bridge.rotation.y = b.rotY;
+      bridgeCount += 1;
+      registerPopForCells(b.cells, bridge);
+      bridgesGroup.add(bridge);
+
+      const reflLen = b.spanCells === 1 ? 6.4 : 11.4;
+      const reflWidth = b.spanCells === 1 ? 4.4 : 5.2;
+      const reflection = new THREE.Mesh(
+        new THREE.PlaneGeometry(reflLen, reflWidth),
+        terrainMats.reflectionMat,
+      );
+      reflection.rotation.x = -Math.PI / 2;
+      reflection.rotation.z = -b.rotY;
+      reflection.position.set(b.x, waterY + 0.014, b.z);
+      bridgesGroup.add(reflection);
+    }
+
+    // 5. Merged longhouses & waterfront residences
     const glowGeo = new THREE.PlaneGeometry(1, 1);
     const frontHouseCandidates: Array<{ x: number; z: number; stories: 1 | 2 }> =
       [];
 
-    for (const cell of world.cells) {
-      const { structure } = cell;
-      if (structure.type === 'none') {
-        continue;
-      }
+    for (const h of resolved.houses) {
+      const house = buildJiangnanHouse(h.spec, houseMats);
+      registerPopForCells(h.cells, house);
+      houseItems.push(house);
+      housesGroup.add(house);
 
-      const center = gridToWorld(world, cell.col, cell.row);
-      const wx = center.x + (structure.offsetX ?? 0);
-      const wz = center.z + (structure.offsetZ ?? 0);
-      const seed = (cell.row * 97 + cell.col * 31 + 101) >>> 0;
-
-      switch (structure.type) {
-        case 'archBridge': {
-          const bridge = buildArchBridgeGroup(bridgeMats);
-          bridge.position.set(wx, 0, wz);
-          const rotY =
-            structure.facing === 'N' || structure.facing === 'S'
-              ? Math.PI / 2
-              : 0;
-          bridge.rotation.y = rotY;
-          bridgeCount += 1;
-          registerPop(cell.col, cell.row, bridge);
-          bridgesGroup.add(bridge);
-
-          const reflection = new THREE.Mesh(
-            new THREE.PlaneGeometry(11.4, 5.2),
-            terrainMats.reflectionMat,
-          );
-          reflection.rotation.x = -Math.PI / 2;
-          reflection.rotation.z = -rotY;
-          reflection.position.set(wx, waterY + 0.014, wz);
-          bridgesGroup.add(reflection);
-          break;
-        }
-
-        case 'house': {
-          const spec = buildHouseSpecForCell(world, cell);
-          const house = buildJiangnanHouse(spec, houseMats);
-          registerPop(cell.col, cell.row, house);
-          houseItems.push(house);
-          housesGroup.add(house);
-
-          if (structure.houseVariant !== 'back2F') {
-            frontHouseCandidates.push({
-              x: spec.x,
-              z: spec.z,
-              stories: spec.stories,
-            });
-            // Warm dusk/night water glow reflection ribbon along the adjacent canal edge
-            const canalSideX = spec.x < 0 ? -4.3 : 4.3;
-            const spotMesh = new THREE.Mesh(glowGeo, terrainMats.bankGlowMat);
-            spotMesh.rotation.x = -Math.PI / 2;
-            spotMesh.position.set(canalSideX, waterY + 0.016, spec.z);
-            const sx = 2.8;
-            const sz = Math.min(8.4, spec.span * 0.72);
-            spotMesh.scale.set(sx, sz, 1);
-            terrainGroup.add(spotMesh);
-            bankReflectionSpots.push({
-              mesh: spotMesh,
-              phase: bankReflectionSpots.length * 1.15,
-              baseScaleX: sx,
-            });
-          }
-          break;
-        }
-
-        case 'courtyardWall': {
-          const isShortConnector =
-            structure.wallWindow === 'none' ||
-            (cell.row === 6 && (cell.col === 6 || cell.col === 11));
-          const isNorthCorner = cell.row === 4;
-          const length =
-            structure.spanCells === 2
-              ? 8.6
-              : isNorthCorner
-                ? 7.2
-                : isShortConnector
-                  ? structure.wallWindow === 'none'
-                    ? 1.5
-                    : 2.4
-                  : 5.0;
-          const rotY =
-            structure.facing === 'N' || structure.facing === 'S'
-              ? 0
-              : Math.PI / 2;
-          const wall = buildCourtyardWall(
-            {
-              x: wx,
-              z: wz,
-              length,
-              height: isShortConnector ? 2.12 : 2.08,
-              rotY,
-              windowStyle: structure.wallWindow ?? 'octagon',
-            },
-            houseMats,
-          );
-          registerPop(cell.col, cell.row, wall);
-          courtyardWallItems.push(wall);
-          housesGroup.add(wall);
-          break;
-        }
-
-        case 'pagoda': {
-          const pagodaGroup = buildOctagonalPagodaGroup(pagodaMats);
-          pagodaGroup.position.set(wx, pagodaIslet.topY + 0.22, wz);
-          registerPop(cell.col, cell.row, pagodaGroup);
-          pagodasGroup.add(pagodaGroup);
-          pagodaControllers.push({
-            group: pagodaGroup,
-            setTimeOfDay: (t) => {
-              currentTime = t;
-              applyPagodaGlow();
-            },
-            setFocusGlowBoost: (boost) => {
-              pagodaGlowBoost = Math.max(0, Math.min(1, boost));
-              applyPagodaGlow();
-            },
-          });
-          break;
-        }
-
-        case 'willow': {
-          let tx = wx;
-          let tz = wz;
-          let ty: number = bankTopY;
-          let leanX = structure.facing === 'W' ? -0.72 : 0.72;
-          let leanZ = (cellHash(cell.col + 3, cell.row) - 0.5) * 0.3;
-
-          if (cell.terrain === 'islet') {
-            ty = pagodaIslet.topY;
-            const cluster = isletByCellKey.get(`${cell.col},${cell.row}`);
-            if (cluster) {
-              const dx = tx - cluster.centerX;
-              const dz = tz - cluster.centerZ;
-              const dist = Math.hypot(dx, dz);
-              const maxR = Math.max(2.5, cluster.radius - 1.35);
-              if (dist > maxR && dist > 0.001) {
-                tx = cluster.centerX + (dx / dist) * maxR;
-                tz = cluster.centerZ + (dz / dist) * maxR;
-              }
-              leanX = dx >= 0 ? 0.46 : -0.46;
-              leanZ = dz >= 0 ? 0.2 : -0.22;
-            }
-          }
-
-          const willow = buildWeepingWillow(
-            {
-              x: tx,
-              y: ty,
-              z: tz,
-              scale: 0.96 + cellHash(cell.col, cell.row + 7) * 0.12,
-              leanX,
-              leanZ,
-              seed,
-            },
-            foliageMats.barkMat,
-            foliageMats.willowFrondMat,
-            swayItems,
-          );
-          registerPop(cell.col, cell.row, willow);
-          willows.push(willow);
-          foliageGroup.add(willow);
-          break;
-        }
-
-        case 'peach': {
-          let tx = wx;
-          let tz = wz;
-          let ty: number = isWatersideBankCell(world, cell)
-            ? bankTopY
-            : houseTerraceY;
-          if (cell.terrain === 'islet') {
-            ty = pagodaIslet.topY;
-            const cluster = isletByCellKey.get(`${cell.col},${cell.row}`);
-            if (cluster) {
-              const dx = tx - cluster.centerX;
-              const dz = tz - cluster.centerZ;
-              const dist = Math.hypot(dx, dz);
-              const maxR = Math.max(2.5, cluster.radius - 1.35);
-              if (dist > maxR && dist > 0.001) {
-                tx = cluster.centerX + (dx / dist) * maxR;
-                tz = cluster.centerZ + (dz / dist) * maxR;
-              }
-            }
-          }
-
-          const peach = buildPeachBlossomTree(
-            {
-              x: tx,
-              y: ty,
-              z: tz,
-              scale: 0.88 + cellHash(cell.col + 5, cell.row) * 0.08,
-              rotY: cellHash(cell.col, cell.row + 11) * Math.PI * 2,
-              seed,
-            },
-            foliageMats.barkMat,
-            foliageMats.peachBlossomMat,
-            swayItems,
-            blossomClusters,
-          );
-          registerPop(cell.col, cell.row, peach);
-          peaches.push(peach);
-          foliageGroup.add(peach);
-          break;
-        }
-
-        case 'lotus': {
-          const lotus = buildLotusPatch(
-            {
-              x: wx,
-              z: wz,
-              radius: 1.15 + cellHash(cell.col + 9, cell.row) * 0.25,
-              padCount: 10 + (seed % 3),
-              flowerCount: 2 + (seed % 2),
-              seed,
-            },
-            foliageMats.lotusPadMats,
-            foliageMats.lotusOuterMat,
-            foliageMats.lotusInnerMat,
-            foliageMats.lotusPodMat,
-          );
-          registerPop(cell.col, cell.row, lotus);
-          lotusPatches.push(lotus);
-          foliageGroup.add(lotus);
-          break;
-        }
+      if (h.isFrontRow) {
+        frontHouseCandidates.push({
+          x: h.spec.x,
+          z: h.spec.z,
+          stories: h.spec.stories,
+        });
+        const canalSideX = h.spec.x < 0 ? -4.3 : 4.3;
+        const spotMesh = new THREE.Mesh(glowGeo, terrainMats.bankGlowMat);
+        spotMesh.rotation.x = -Math.PI / 2;
+        spotMesh.position.set(canalSideX, waterY + 0.016, h.spec.z);
+        const sx = 2.8;
+        const sz = Math.min(12.0, h.spec.span * 0.72);
+        spotMesh.scale.set(sx, sz, 1);
+        terrainGroup.add(spotMesh);
+        bankReflectionSpots.push({
+          mesh: spotMesh,
+          phase: bankReflectionSpots.length * 1.15,
+          baseScaleX: sx,
+        });
       }
     }
 
-    // Restrained warm waterfront point lights derived from waterfront houses (capped at 6 for performance)
+    // 6. Explicit & auto-completed corner courtyard walls with lattice windows
+    for (const cw of resolved.courtyardWalls) {
+      const wall = buildCourtyardWall(cw.spec, houseMats);
+      registerPopForCells(cw.cells, wall);
+      courtyardWallItems.push(wall);
+      housesGroup.add(wall);
+    }
+
+    // 7. Seven-story octagonal pagodas (including house-on-islet auto-promotions)
+    for (const p of resolved.pagodas) {
+      const pagodaGroup = buildOctagonalPagodaGroup(pagodaMats);
+      pagodaGroup.position.set(p.x, pagodaIslet.topY + 0.22, p.z);
+      registerPopForCells([{ col: p.col, row: p.row }], pagodaGroup);
+      pagodasGroup.add(pagodaGroup);
+      pagodaControllers.push({
+        group: pagodaGroup,
+        setTimeOfDay: (t) => {
+          currentTime = t;
+          applyPagodaGlow();
+        },
+        setFocusGlowBoost: (boost) => {
+          pagodaGlowBoost = Math.max(0, Math.min(1, boost));
+          applyPagodaGlow();
+        },
+      });
+    }
+
+    // 8. Ecological foliage (willows, peach blossoms, lotus patches)
+    for (const f of resolved.foliage) {
+      if (f.kind === 'willow') {
+        const willow = buildWeepingWillow(
+          {
+            x: f.x,
+            y: f.y,
+            z: f.z,
+            scale: f.scale,
+            leanX: f.leanX,
+            leanZ: f.leanZ,
+            seed: f.seed,
+          },
+          foliageMats.barkMat,
+          foliageMats.willowFrondMat,
+          swayItems,
+        );
+        registerPopForCells([{ col: f.col, row: f.row }], willow);
+        willows.push(willow);
+        foliageGroup.add(willow);
+      } else if (f.kind === 'peach') {
+        const peach = buildPeachBlossomTree(
+          {
+            x: f.x,
+            y: f.y,
+            z: f.z,
+            scale: f.scale,
+            rotY: f.rotY,
+            seed: f.seed,
+          },
+          foliageMats.barkMat,
+          foliageMats.peachBlossomMat,
+          swayItems,
+          blossomClusters,
+        );
+        registerPopForCells([{ col: f.col, row: f.row }], peach);
+        peaches.push(peach);
+        foliageGroup.add(peach);
+      } else {
+        const lotus = buildLotusPatch(
+          {
+            x: f.x,
+            z: f.z,
+            radius: f.radius,
+            padCount: f.padCount,
+            flowerCount: f.flowerCount,
+            seed: f.seed,
+          },
+          foliageMats.lotusPadMats,
+          foliageMats.lotusOuterMat,
+          foliageMats.lotusInnerMat,
+          foliageMats.lotusPodMat,
+        );
+        registerPopForCells([{ col: f.col, row: f.row }], lotus);
+        lotusPatches.push(lotus);
+        foliageGroup.add(lotus);
+      }
+    }
+
+    // Restrained warm waterfront point lights derived from waterfront houses (capped at 6)
     const maxWarmLights = 6;
     const stride = Math.max(
       1,
@@ -1216,7 +903,7 @@ export function createTownBuilder(
     applyPagodaGlow();
     applyPeachClusters(currentPeachAmount);
 
-    onAfterRebuild?.();
+    onAfterRebuild?.(resolved);
   };
 
   // Initial synchronous build
@@ -1313,6 +1000,7 @@ export function createTownBuilder(
     rootGroup,
     rebuild,
     getWorld: () => currentWorld,
+    getResolvedTown: () => currentResolved,
     getBridgeCount: () => bridgeCount,
     getHousesController: () => housesController,
     getPagodaControllers: () => pagodaControllers,

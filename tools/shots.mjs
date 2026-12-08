@@ -5,8 +5,8 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 const ROOT_DIR = process.cwd();
-const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step8-shots');
-const PORT = 4179;
+const OUTPUT_DIR = path.join(ROOT_DIR, '.context', 'step9-shots');
+const PORT = 4180;
 const BASE_URL = `http://localhost:${PORT}`;
 const STORAGE_KEY = 'jiangnan-ink:world:v1';
 
@@ -112,198 +112,250 @@ async function main() {
       }
     });
 
-    // Clear storage first to start from clean default town
+    // =========================================================================
+    // Shot 1: Default water town regression check (bridge view, day)
+    // =========================================================================
+    await page.goto(`${BASE_URL}/?town=default&cam=bridge&time=day&weather=clear`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForSceneReady(page);
+
+    const defaultStats = await page.evaluate(() =>
+      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
+    );
+    console.log('Default town stats:', JSON.stringify(defaultStats));
+    if (
+      !defaultStats ||
+      defaultStats.houseCount !== 16 ||
+      defaultStats.wallCount !== 10 ||
+      defaultStats.bridgeCount !== 1 ||
+      defaultStats.pagodaCount !== 1 ||
+      defaultStats.awningRouteCount !== 2 ||
+      !defaultStats.hasPaintedBoatRoute
+    ) {
+      throw new Error(
+        `Default town regression mismatch: ${JSON.stringify(defaultStats)}`,
+      );
+    }
+
+    const regressionPath = path.join(OUTPUT_DIR, 'default-regression-day.png');
+    await page.screenshot({ path: regressionPath });
+    console.log(`Captured ${regressionPath}`);
+
+    // =========================================================================
+    // Shot 2: Merged 3-cell longhouse close-up (single ridge, end horse-head walls, auto corner wall)
+    // =========================================================================
+    await page.goto(`${BASE_URL}/?town=empty&build=1&time=day&weather=clear`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForSceneReady(page);
+
+    const mergeResult = await page.evaluate(() => {
+      const dbg = globalThis.__JIANGNAN_DEBUG__;
+      if (!dbg) return null;
+      // Place 3 adjacent same-facing houses on east bank terrace (col 11, rows 9..11) facing W
+      dbg.setBuildTool({ brush: 'house', facing: 'W' });
+      const ok1 = dbg.applyCell(11, 9);
+      const ok2 = dbg.applyCell(11, 10);
+      const ok3 = dbg.applyCell(11, 11);
+      // Place a waterside willow nearby for Jiangnan framing
+      dbg.setBuildTool({ brush: 'foliage', foliageVariant: 'willow', facing: 'W' });
+      dbg.applyCell(10, 12);
+      return { ok1, ok2, ok3, stats: dbg.getTownStats() };
+    });
+    console.log('Longhouse merge result:', JSON.stringify(mergeResult));
+    if (
+      !mergeResult?.ok1 ||
+      !mergeResult.ok2 ||
+      !mergeResult.ok3 ||
+      mergeResult.stats.houseCount !== 1 ||
+      mergeResult.stats.mergedLonghouseCount !== 1
+    ) {
+      throw new Error(
+        `Longhouse merge verification failed: ${JSON.stringify(mergeResult)}`,
+      );
+    }
+
+    await page.waitForTimeout(480);
+    await page.evaluate(() => {
+      // Frame the 3-cell merged longhouse cleanly from across the canal
+      globalThis.__JIANGNAN_DEBUG__?.setCameraView([-5.5, 8.8, 12.5], [14.5, 3.6, 0.0], 42);
+    });
+    await waitFrames(page, 4);
+
+    const longhousePath = path.join(OUTPUT_DIR, 'longhouse-merge-closeup.png');
+    await page.screenshot({ path: longhousePath });
+    console.log(`Captured ${longhousePath}`);
+
+    // =========================================================================
+    // Shot 3: Isolated islet + house brush -> auto 7-story octagonal pagoda
+    //         + second house on same islet blocked by canApply + storage reload check
+    // =========================================================================
     await page.goto(`${BASE_URL}/?build=1&time=day&weather=clear`, {
       waitUntil: 'domcontentloaded',
     });
     await page.evaluate((key) => globalThis.localStorage.removeItem(key), STORAGE_KEY);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await waitForSceneReady(page);
-
-    const initialStats = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
-    );
-    const initialBuild = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getBuildState(),
-    );
-    console.log('Initial Step 8 stats:', JSON.stringify(initialStats));
-    console.log('Initial Step 8 build state:', JSON.stringify(initialBuild));
-
-    if (!initialBuild?.buildMode || initialBuild.canUndo || initialBuild.canRedo) {
-      throw new Error(
-        `Unexpected initial build state: ${JSON.stringify(initialBuild)}`,
-      );
-    }
-
-    // 1. Build mode entry (?build=1) - Micro-overhead view + ink grid + 5-brush toolbar
-    const buildModeDayPath = path.join(OUTPUT_DIR, 'build-mode-day.png');
-    await page.screenshot({ path: buildModeDayPath });
-    console.log(`Captured ${buildModeDayPath}`);
-
-    // 2. Valid celadon-ink ghost preview (造屋 hovering empty east stoneBank cell col=10, row=12)
-    const validHover = await page.evaluate(() => {
-      globalThis.__JIANGNAN_DEBUG__?.setBuildTool({
-        brush: 'house',
-        facing: 'W',
-      });
-      return globalThis.__JIANGNAN_DEBUG__?.previewCell(10, 12);
-    });
-    if (!validHover || !validHover.valid) {
-      throw new Error(`Expected valid hover at (10,12), got ${JSON.stringify(validHover)}`);
-    }
-    await waitFrames(page, 4);
-    const ghostValidPath = path.join(OUTPUT_DIR, 'build-ghost-valid.png');
-    await page.screenshot({ path: ghostValidPath });
-    console.log(`Captured ${ghostValidPath}`);
-
-    // 3. Invalid pale-cinnabar ghost preview + reason tooltip (造屋 hovering canal water cell col=8, row=12)
-    const invalidHover = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.previewCell(8, 12),
-    );
-    if (!invalidHover || invalidHover.valid || !invalidHover.reason) {
-      throw new Error(
-        `Expected invalid hover with reason at (8,12), got ${JSON.stringify(invalidHover)}`,
-      );
-    }
-    await waitFrames(page, 4);
-    const ghostInvalidPath = path.join(OUTPUT_DIR, 'build-ghost-invalid.png');
-    await page.screenshot({ path: ghostInvalidPath });
-    console.log(`Captured ${ghostInvalidPath}`);
-
-    // 4. Modal-open guard check: opening 以诗造景 hides preview & blocks build hotkeys
-    await page.click('.ink-btn-poem');
-    await waitFrames(page, 3);
-    await page.keyboard.press('Digit2');
-    const buildDuringModal = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getBuildState(),
-    );
-    if (!buildDuringModal || buildDuringModal.brush !== 'house' || buildDuringModal.hovered !== null) {
-      throw new Error(
-        `Modal guard failed: ${JSON.stringify(buildDuringModal)}`,
-      );
-    }
-    await page.keyboard.press('Escape');
-    await waitFrames(page, 3);
-
-    // 5. Place new house, bridge, peach tree, and lotus pond
-    const placementResults = await page.evaluate(() => {
-      const dbg = globalThis.__JIANGNAN_DEBUG__;
-      if (!dbg) return null;
-
-      // Place house at (10, 12) facing W
-      dbg.setBuildTool({ brush: 'house', facing: 'W' });
-      const placedHouse = dbg.applyCell(10, 12);
-
-      // Place bridge at (8, 14) facing E (adjacent to west stoneBank 7,14)
-      dbg.setBuildTool({ brush: 'bridge', facing: 'E' });
-      const placedBridge = dbg.applyCell(8, 14);
-
-      // Place peach tree at (10, 13)
-      dbg.setBuildTool({ brush: 'foliage', foliageVariant: 'peach' });
-      const placedPeach = dbg.applyCell(10, 13);
-
-      // Place lotus pond at (9, 11)
-      dbg.setBuildTool({ brush: 'foliage', foliageVariant: 'lotus' });
-      const placedLotus = dbg.applyCell(9, 11);
-
-      return { placedHouse, placedBridge, placedPeach, placedLotus };
-    });
-    console.log('Placement results:', JSON.stringify(placementResults));
-    if (
-      !placementResults?.placedHouse ||
-      !placementResults.placedBridge ||
-      !placementResults.placedPeach ||
-      !placementResults.placedLotus
-    ) {
-      throw new Error(
-        `One or more placements failed: ${JSON.stringify(placementResults)}`,
-      );
-    }
-
-    // Wait 480ms so the elastic pop-in animation finishes cleanly
-    await page.waitForTimeout(480);
-    await waitFrames(page, 4);
-
-    const afterPlaceStats = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
-    );
-    console.log('Stats after placement:', JSON.stringify(afterPlaceStats));
-    if (
-      !initialStats ||
-      !afterPlaceStats ||
-      afterPlaceStats.houseCount !== initialStats.houseCount + 1 ||
-      afterPlaceStats.bridgeCount !== initialStats.bridgeCount + 1 ||
-      afterPlaceStats.peachCount !== initialStats.peachCount + 1 ||
-      afterPlaceStats.lotusCount !== initialStats.lotusCount + 1
-    ) {
-      throw new Error(
-        `Placement counts mismatch: before=${JSON.stringify(initialStats)} after=${JSON.stringify(afterPlaceStats)}`,
-      );
-    }
-
-    // Capture finished placed result (with foliage sub-row visible!)
-    const placedResultPath = path.join(OUTPUT_DIR, 'build-placed-result.png');
-    await page.screenshot({ path: placedResultPath });
-    console.log(`Captured ${placedResultPath}`);
-
-    // 6. Verify Undo & Redo
-    const undoOk = await page.evaluate(() => globalThis.__JIANGNAN_DEBUG__?.undo());
-    const afterUndoStats = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
-    );
-    const afterUndoState = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getBuildState(),
-    );
-    if (
-      !undoOk ||
-      !afterUndoStats ||
-      afterUndoStats.lotusCount !== initialStats.lotusCount ||
-      !afterUndoState?.canRedo
-    ) {
-      throw new Error(
-        `Undo verification failed: stats=${JSON.stringify(afterUndoStats)} state=${JSON.stringify(afterUndoState)}`,
-      );
-    }
-
-    const redoOk = await page.evaluate(() => globalThis.__JIANGNAN_DEBUG__?.redo());
-    const afterRedoStats = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
-    );
-    if (
-      !redoOk ||
-      !afterRedoStats ||
-      afterRedoStats.lotusCount !== initialStats.lotusCount + 1
-    ) {
-      throw new Error(
-        `Redo verification failed: stats=${JSON.stringify(afterRedoStats)}`,
-      );
-    }
-
-    // 7. Verify localStorage persistence across reload + Night build-mode theme
-    await page.goto(`${BASE_URL}/?build=1&time=night&weather=clear`, {
+    await page.goto(`${BASE_URL}/?town=empty&build=1&time=day&weather=clear`, {
       waitUntil: 'domcontentloaded',
     });
     await waitForSceneReady(page);
-    const persistedStats = await page.evaluate(() =>
-      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
-    );
-    console.log('Persisted stats after reload:', JSON.stringify(persistedStats));
+
+    // Also test real persistence (non-?town URL) for house-on-islet storage reload
+    await page.goto(`${BASE_URL}/?build=1&time=day&weather=clear`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForSceneReady(page);
+
+    const isletResult = await page.evaluate(() => {
+      const dbg = globalThis.__JIANGNAN_DEBUG__;
+      if (!dbg) return null;
+
+      // Sculpt a new isolated 2-cell river islet in the north-west open water (col 5..6, row 2)
+      dbg.setBuildTool({ brush: 'terrain', terrainVariant: 'islet' });
+      const iso1 = dbg.applyCell(5, 2);
+      const iso2 = dbg.applyCell(6, 2);
+
+      // Hover with 'house' brush: should be valid and auto-show pagoda silhouette
+      dbg.setBuildTool({ brush: 'house', facing: 'S' });
+      const firstHover = dbg.previewCell(5, 2);
+      const placedPagoda = dbg.applyCell(5, 2);
+
+      // Hover second cell on the SAME connected islet: must be blocked with cinnabar warning
+      const secondHover = dbg.previewCell(6, 2);
+      const blockedSecond = dbg.applyCell(6, 2);
+
+      return {
+        iso1,
+        iso2,
+        firstHover,
+        placedPagoda,
+        secondHover,
+        blockedSecond,
+        stats: dbg.getTownStats(),
+      };
+    });
+    console.log('Islet auto-pagoda result:', JSON.stringify(isletResult));
     if (
-      !persistedStats ||
-      persistedStats.source !== 'storage' ||
-      persistedStats.houseCount !== initialStats.houseCount + 1 ||
-      persistedStats.bridgeCount !== initialStats.bridgeCount + 1 ||
-      persistedStats.peachCount !== initialStats.peachCount + 1 ||
-      persistedStats.lotusCount !== initialStats.lotusCount + 1
+      !isletResult?.iso1 ||
+      !isletResult.iso2 ||
+      !isletResult.firstHover?.valid ||
+      !isletResult.placedPagoda ||
+      isletResult.secondHover?.valid !== false ||
+      isletResult.secondHover?.reason !== '同座水洲仅宜立一座主塔' ||
+      isletResult.blockedSecond !== false ||
+      isletResult.stats.pagodaCount !== 2 ||
+      isletResult.stats.pagodaFromHouseCount !== 1
     ) {
       throw new Error(
-        `localStorage persistence failed: ${JSON.stringify(persistedStats)}`,
+        `Islet auto-pagoda verification failed: ${JSON.stringify(isletResult)}`,
       );
     }
 
-    const buildNightPath = path.join(OUTPUT_DIR, 'build-mode-night.png');
-    await page.screenshot({ path: buildNightPath });
-    console.log(`Captured ${buildNightPath}`);
+    // Verify localStorage reload preserves the house-on-islet pagoda cleanly with zero schema error
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForSceneReady(page);
+    const reloadedStats = await page.evaluate(() =>
+      globalThis.__JIANGNAN_DEBUG__?.getTownStats(),
+    );
+    console.log('Reloaded islet-pagoda stats:', JSON.stringify(reloadedStats));
+    if (
+      !reloadedStats ||
+      reloadedStats.source !== 'storage' ||
+      reloadedStats.recoveredFromError ||
+      reloadedStats.pagodaCount !== 2 ||
+      reloadedStats.pagodaFromHouseCount !== 1
+    ) {
+      throw new Error(
+        `Storage reload failed for house-on-islet: ${JSON.stringify(reloadedStats)}`,
+      );
+    }
+
+    await page.evaluate(() => {
+      // Frame the newly sculpted NW islet and its full 7-story octagonal pagoda + golden spire
+      // (cell 5,2 is at x = -21, z = -48)
+      globalThis.__JIANGNAN_DEBUG__?.setCameraView([-1.0, 17.0, -14.0], [-21.0, 10.5, -48.0], 46);
+    });
+    await waitFrames(page, 4);
+
+    const isletPath = path.join(OUTPUT_DIR, 'islet-auto-pagoda.png');
+    await page.screenshot({ path: isletPath });
+    console.log(`Captured ${isletPath}`);
+
+    // =========================================================================
+    // Shot 4: Custom dug east branch canal + centered 1-cell NS arch bridge
+    //         + centered 2-cell EW arch bridge + dynamic watercraft route overview
+    // =========================================================================
+    await page.evaluate((key) => globalThis.localStorage.removeItem(key), STORAGE_KEY);
+    await page.goto(`${BASE_URL}/?town=empty&build=1&time=day&weather=clear`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForSceneReady(page);
+
+    const branchResult = await page.evaluate(() => {
+      const dbg = globalThis.__JIANGNAN_DEBUG__;
+      if (!dbg) return null;
+
+      // Dig a 1-cell-wide east branch canal across east bank: cols 10..13 at row 12
+      dbg.setBuildTool({ brush: 'terrain', terrainVariant: 'water' });
+      dbg.applyCell(10, 12);
+      dbg.applyCell(11, 12);
+      dbg.applyCell(12, 12);
+      dbg.applyCell(13, 12);
+
+      // Place a 2-cell EW bridge on main canal at (8, 10) -> auto-centers across cols 8..9!
+      dbg.setBuildTool({ brush: 'bridge', facing: 'E' });
+      const mainBridge = dbg.applyCell(8, 10);
+
+      // Place a 1-cell NS bridge across the newly dug east branch at (11, 12) -> auto-rotates N-S & centers!
+      dbg.setBuildTool({ brush: 'bridge', facing: 'E' });
+      const branchBridge = dbg.applyCell(11, 12);
+
+      // Add a merged 2-cell longhouse overlooking the branch canal (cols 10..11, row 10 facing S)
+      dbg.setBuildTool({ brush: 'house', facing: 'S' });
+      dbg.applyCell(10, 10);
+      dbg.applyCell(11, 10);
+
+      // Add a merged 2-cell longhouse on the west bank (col 6, rows 11..12 facing E)
+      dbg.setBuildTool({ brush: 'house', facing: 'E' });
+      dbg.applyCell(6, 11);
+      dbg.applyCell(6, 12);
+
+      // Add a couple of willows
+      dbg.setBuildTool({ brush: 'foliage', foliageVariant: 'willow', facing: 'W' });
+      dbg.applyCell(10, 13);
+      dbg.applyCell(7, 13);
+
+      return {
+        mainBridge,
+        branchBridge,
+        stats: dbg.getTownStats(),
+      };
+    });
+    console.log('Branch canal & bridge result:', JSON.stringify(branchResult));
+    if (
+      !branchResult?.mainBridge ||
+      !branchResult.branchBridge ||
+      branchResult.stats.bridgeCount !== 2 ||
+      branchResult.stats.awningRouteCount < 2 ||
+      branchResult.stats.mergedLonghouseCount !== 2 ||
+      branchResult.stats.stairCount < 2
+    ) {
+      throw new Error(
+        `Branch canal verification failed: ${JSON.stringify(branchResult)}`,
+      );
+    }
+
+    await page.waitForTimeout(480);
+    await page.evaluate(() => {
+      // Overhead view showing main canal, centered 2-cell bridge, east dug branch,
+      // centered 1-cell N-S bridge, auto stairs, merged longhouses, and dynamic boats!
+      globalThis.__JIANGNAN_DEBUG__?.setCameraView([24.0, 34.0, 38.0], [6.0, 1.0, 6.0], 46);
+    });
+    await waitFrames(page, 6);
+
+    const branchPath = path.join(OUTPUT_DIR, 'branch-canal-bridge-boats.png');
+    await page.screenshot({ path: branchPath });
+    console.log(`Captured ${branchPath}`);
 
     await context.close();
 

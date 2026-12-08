@@ -13,10 +13,12 @@ import {
   GRID_ORIGIN_Z,
   GRID_ROWS,
   gridToWorld,
+  JiangnanCell,
   JiangnanWorld,
   WorldEditAction,
   worldToGrid,
 } from './grid';
+import { resolveBridgePlacement } from './resolver';
 
 export interface BuilderInputOptions {
   scene: THREE.Scene;
@@ -57,6 +59,7 @@ const GRID_PLANE_Y = STAGE_LAYOUT.houseTerraceY + 0.06;
 
 type GhostKind =
   | 'house'
+  | 'pagoda'
   | 'bridge'
   | 'willow'
   | 'peach'
@@ -138,9 +141,12 @@ function validatePreviewAction(
   return base;
 }
 
-function getGhostKind(selection: BuildToolSelection): GhostKind {
+function getGhostKind(
+  selection: BuildToolSelection,
+  cell: JiangnanCell,
+): GhostKind {
   if (selection.brush === 'house') {
-    return 'house';
+    return cell.terrain === 'islet' ? 'pagoda' : 'house';
   }
   if (selection.brush === 'bridge') {
     return 'bridge';
@@ -394,8 +400,49 @@ function createGhostPool(): {
   demolishGroup.add(crossLines);
   root.add(demolishGroup);
 
+  // 8. Seven-story octagonal pagoda silhouette (auto-shown when 'house' hovers an 'islet' cell)
+  const pagodaGroup = new THREE.Group();
+  const basePlinth = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.1, 3.4, 1.0, 8)),
+    fillMat,
+  );
+  basePlinth.position.y = 0.5;
+  pagodaGroup.add(basePlinth);
+
+  let tierY = 1.0;
+  for (let tier = 0; tier < 7; tier += 1) {
+    const t = tier / 6;
+    const bodyR = 2.15 * (1 - t * 0.42);
+    const bodyH = 1.75 * (1 - t * 0.24);
+    const body = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(bodyR * 0.94, bodyR, bodyH, 8)),
+      fillMat,
+    );
+    body.position.y = tierY + bodyH * 0.5;
+    pagodaGroup.add(body);
+
+    const eaveR = bodyR * 1.48;
+    const eave = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(eaveR, 0.52, 8)),
+      fillMat,
+    );
+    eave.position.y = tierY + bodyH + 0.16;
+    pagodaGroup.add(eave);
+
+    tierY += bodyH + 0.12;
+  }
+
+  const spire = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.28, 3.2, 8)),
+    fillMat,
+  );
+  spire.position.y = tierY + 1.65;
+  pagodaGroup.add(spire);
+  root.add(pagodaGroup);
+
   const variants: Record<GhostKind, THREE.Group> = {
     house: houseGroup,
+    pagoda: pagodaGroup,
     bridge: bridgeGroup,
     willow: willowGroup,
     peach: peachGroup,
@@ -501,9 +548,11 @@ export function createBuilderInput(
     const selection = getSelection();
     const action = buildActionForCell(selection, col, row, false);
     const validation = validatePreviewAction(world, action);
-    const kind = getGhostKind(selection);
+    const kind = getGhostKind(selection, cell);
 
-    const { x, z } = gridToWorld(world, col, row);
+    const { x: cellX, z: cellZ } = gridToWorld(world, col, row);
+    let x = cellX;
+    let z = cellZ;
     let baseY: number = STAGE_LAYOUT.houseTerraceY;
     if (cell.terrain === 'water') {
       baseY = STAGE_LAYOUT.waterY + 0.05;
@@ -514,8 +563,6 @@ export function createBuilderInput(
       baseY = STAGE_LAYOUT.waterY + 0.05;
     }
 
-    ghost.root.position.set(x, baseY, z);
-
     for (const [k, group] of Object.entries(ghost.variants) as Array<
       [GhostKind, THREE.Group]
     >) {
@@ -524,13 +571,21 @@ export function createBuilderInput(
 
     const activeVariant = ghost.variants[kind];
     if (kind === 'bridge') {
-      activeVariant.rotation.y =
-        selection.facing === 'N' || selection.facing === 'S' ? Math.PI / 2 : 0;
-    } else if (kind === 'house' || kind === 'willow') {
-      activeVariant.rotation.y = facingToRadians(selection.facing);
+      const est = resolveBridgePlacement(world, col, row, selection.facing);
+      x = est.x;
+      z = est.z;
+      activeVariant.rotation.y = est.rotY;
+      activeVariant.scale.set(est.spanCells === 1 ? 0.58 : 1, 1, est.spanCells === 1 ? 0.86 : 1);
     } else {
-      activeVariant.rotation.y = 0;
+      activeVariant.scale.set(1, 1, 1);
+      if (kind === 'house' || kind === 'willow') {
+        activeVariant.rotation.y = facingToRadians(selection.facing);
+      } else {
+        activeVariant.rotation.y = 0;
+      }
     }
+
+    ghost.root.position.set(x, baseY, z);
 
     const isNight = currentTheme === 'night';
     if (validation.ok) {

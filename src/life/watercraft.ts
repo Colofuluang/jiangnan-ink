@@ -7,135 +7,259 @@ import {
 } from '../models/boats';
 import { STAGE_LAYOUT } from '../scene/layout';
 import { TimeOfDay } from '../style/palette';
+import {
+  ResolvedAwningRoute,
+  ResolvedPaintedBoatRoute,
+  ResolvedWaterRoutes,
+  RoutePoint2D,
+} from '../world/resolver';
 
 export interface WatercraftController {
   group: THREE.Group;
+  setRoutes: (routes: ResolvedWaterRoutes) => void;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
   setGrowthFactor: (factor: number) => void;
   setFocusGlowBoost: (boost: number) => void;
   update: (elapsed: number) => void;
 }
 
-interface AwningCruise {
+interface CompiledPolyline {
+  points: readonly RoutePoint2D[];
+  cumLen: readonly number[];
+  totalLength: number;
+}
+
+interface ActiveAwningCruise {
   handle: AwningBoatHandle;
-  laneX: number;
-  startZ: number;
-  zMin: number;
-  zMax: number;
-  speed: number; // positive = southbound (+Z), negative = northbound (-Z)
-  phase: number;
+  route: ResolvedAwningRoute | null;
+  polyline: CompiledPolyline | null;
+}
+
+function compilePolyline(points: readonly RoutePoint2D[]): CompiledPolyline | null {
+  if (points.length < 2) {
+    return null;
+  }
+  const cumLen: number[] = [0];
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    total += Math.hypot(b.x - a.x, b.z - a.z);
+    cumLen.push(total);
+  }
+  if (total < 1.0) {
+    return null;
+  }
+  return { points, cumLen, totalLength: total };
+}
+
+function samplePolyline(
+  poly: CompiledPolyline,
+  distance: number,
+): { x: number; z: number; tx: number; tz: number } {
+  const d = Math.max(0, Math.min(poly.totalLength, distance));
+  const { points, cumLen } = poly;
+
+  let segIdx = 0;
+  for (let i = 1; i < cumLen.length; i += 1) {
+    if ((cumLen[i] ?? 0) >= d || i === cumLen.length - 1) {
+      segIdx = i - 1;
+      break;
+    }
+  }
+
+  const p0 = points[segIdx]!;
+  const p1 = points[segIdx + 1] ?? p0;
+  const d0 = cumLen[segIdx] ?? 0;
+  const d1 = cumLen[segIdx + 1] ?? d0;
+  const segLen = Math.max(0.0001, d1 - d0);
+  const t = Math.max(0, Math.min(1, (d - d0) / segLen));
+
+  const x = p0.x + (p1.x - p0.x) * t;
+  const z = p0.z + (p1.z - p0.z) * t;
+  const dx = p1.x - p0.x;
+  const dz = p1.z - p0.z;
+  const len = Math.max(0.0001, Math.hypot(dx, dz));
+
+  return { x, z, tx: dx / len, tz: dz / len };
 }
 
 export function createWatercraftSystem(
   scene: THREE.Scene,
   initialTime: TimeOfDay,
+  initialRoutes?: ResolvedWaterRoutes,
 ): WatercraftController {
   const group = new THREE.Group();
   group.name = 'jiangnan-watercraft';
 
-  // 1. Two low-profile awning boats (乌篷船, height ~1.40m) cruising cleanly through the arch bridge (3.3m+ headroom)
-  const wupengSouth = createAwningBoat(initialTime);
-  const wupengNorth = createAwningBoat(initialTime);
-  group.add(wupengSouth.group);
-  group.add(wupengNorth.group);
+  // Two low-profile awning boats (乌篷船, height ~1.40m) cruising cleanly through arch bridges
+  const wupengA = createAwningBoat(initialTime);
+  const wupengB = createAwningBoat(initialTime);
+  group.add(wupengA.group);
+  group.add(wupengB.group);
 
-  const awningCruises: AwningCruise[] = [
-    {
-      handle: wupengSouth,
-      laneX: -2.05,
-      startZ: 2.2, // At t=0, gracefully emerging south of the stone bridge arch
-      zMin: -34,
-      zMax: 34,
-      speed: 0.72,
-      phase: 0.3,
-    },
-    {
-      handle: wupengNorth,
-      laneX: 1.95,
-      startZ: -14.5, // At t=0, gliding northward toward the distant pagoda lake
-      zMin: -36,
-      zMax: 32,
-      speed: -0.64,
-      phase: 2.1,
-    },
-  ];
-
-  // 2. Hero Yangzhou painted pleasure boat (扬州画舫游船) cruising strictly on the wide south open canal
-  // Never crosses under the arch bridge (northmost prow stays >= 4.0m south of bridge face z = 2.0)
+  // Hero Yangzhou painted pleasure boat (扬州画舫游船) strictly on wide bridge-free open water
   const paintedBoat: PaintedBoatHandle = createYangzhouPaintedBoat(initialTime);
   group.add(paintedBoat.group);
 
-  const update = (elapsed: number): void => {
-    // Update low-profile awning boats gliding through the arch bridge
-    for (const cruise of awningCruises) {
-      const span = cruise.zMax - cruise.zMin;
-      const rawOffset = cruise.startZ - cruise.zMin + elapsed * cruise.speed;
-      const wrapped = ((rawOffset % span) + span) % span;
-      const z = cruise.zMin + wrapped;
+  const awningCruises: ActiveAwningCruise[] = [
+    { handle: wupengA, route: null, polyline: null },
+    { handle: wupengB, route: null, polyline: null },
+  ];
 
-      const swayX = Math.sin(elapsed * 0.65 + cruise.phase) * 0.14;
-      const bobY = Math.sin(elapsed * 1.85 + cruise.phase) * 0.025;
-      const rollZ = Math.sin(elapsed * 1.4 + cruise.phase) * 0.025;
-      const pitchX = Math.cos(elapsed * 1.15 + cruise.phase) * 0.014;
+  let paintedRoute: ResolvedPaintedBoatRoute | null = null;
+  let growthFactor = 1;
+  let lastElapsed = 0;
+
+  const applyVisibilityAndScale = (): void => {
+    const clamped = Math.max(0, Math.min(1, growthFactor));
+    const allowShow = clamped > 0.005;
+    const s = Math.max(0.001, clamped);
+
+    for (const cruise of awningCruises) {
+      const active = allowShow && cruise.route !== null && cruise.polyline !== null;
+      cruise.handle.group.visible = active;
+      cruise.handle.group.scale.set(s, s, s);
+    }
+
+    const paintedActive = allowShow && paintedRoute !== null;
+    paintedBoat.group.visible = paintedActive;
+    paintedBoat.group.scale.set(s, s, s);
+  };
+
+  const update = (elapsed: number): void => {
+    lastElapsed = elapsed;
+
+    // 1. Update low-profile awning boats along their dynamic canal centerlines
+    for (const cruise of awningCruises) {
+      if (!cruise.route || !cruise.polyline) {
+        cruise.handle.group.visible = false;
+        continue;
+      }
+
+      const { route, polyline } = cruise;
+      let dist: number;
+      let dirSign = 1;
+
+      if (route.mode === 'wrap') {
+        const raw =
+          route.startFraction * polyline.totalLength + elapsed * route.speed;
+        dist =
+          ((raw % polyline.totalLength) + polyline.totalLength) %
+          polyline.totalLength;
+      } else {
+        // Smooth cosine-eased ping-pong turnaround for branch/dead-end canals
+        const clampedStart = Math.max(0.05, Math.min(0.95, route.startFraction));
+        const startAngle = Math.acos(1 - 2 * clampedStart);
+        const angularSpeed = (route.speed / Math.max(4, polyline.totalLength)) * Math.PI;
+        const cycle = startAngle + elapsed * angularSpeed;
+        const progress = (1 - Math.cos(cycle)) * 0.5;
+        dist = progress * polyline.totalLength;
+        dirSign = Math.sin(cycle) >= 0 ? 1 : -1;
+      }
+
+      const sample = samplePolyline(polyline, dist);
+      const tx = sample.tx * dirSign;
+      const tz = sample.tz * dirSign;
+
+      // Subtle lateral water drift perpendicular to travel direction (kept small to respect bank margin)
+      const perpX = -tz;
+      const perpZ = tx;
+      const sway = Math.sin(elapsed * 0.65 + route.phase) * 0.12;
+      const bobY = Math.sin(elapsed * 1.85 + route.phase) * 0.025;
+      const rollZ = Math.sin(elapsed * 1.4 + route.phase) * 0.025;
+      const pitchX = Math.cos(elapsed * 1.15 + route.phase) * 0.014;
 
       cruise.handle.group.position.set(
-        cruise.laneX + swayX,
+        sample.x + perpX * sway,
         STAGE_LAYOUT.waterY + bobY,
-        z,
+        sample.z + perpZ * sway,
       );
-      // Local bow is -Z: heading +Z needs rotY = Math.PI, heading -Z needs rotY = 0
-      const baseHeading = cruise.speed > 0 ? Math.PI : 0;
-      const yawDrift = Math.cos(elapsed * 0.65 + cruise.phase) * 0.035;
+
+      // Local bow is -Z: heading (tx, tz) maps to rotY = atan2(-tx, -tz)
+      const baseHeading = Math.atan2(-tx, -tz);
+      const yawDrift = Math.cos(elapsed * 0.65 + route.phase) * 0.032;
       cruise.handle.group.rotation.set(pitchX, baseHeading + yawDrift, rollZ);
 
       // Gentle sculling oar motion
       cruise.handle.oarPivot.rotation.y =
-        Math.sin(elapsed * 2.4 + cruise.phase) * 0.24;
+        Math.sin(elapsed * 2.4 + route.phase) * 0.24;
       cruise.handle.oarPivot.rotation.z =
-        Math.cos(elapsed * 2.4 + cruise.phase) * 0.08;
+        Math.cos(elapsed * 2.4 + route.phase) * 0.08;
     }
 
-    // Update hero Yangzhou painted pleasure boat on the open south canal (z ∈ [10.4, 25.4])
-    // At t=0: cos(0) = 1 -> z = 10.4, x = 0.75, facing north-west-ish (rotY = 0.08) for crisp framing
-    const cruiseCycle = elapsed * 0.095;
-    const zProgress = (1 - Math.cos(cruiseCycle)) * 0.5; // 0 at t=0 -> 1 -> 0
-    const boatZ = 10.4 + zProgress * 15.0;
-    const boatX = 0.75 - Math.sin(cruiseCycle) * 0.62;
-    const bobY = Math.sin(elapsed * 1.35) * 0.028;
-    const rollZ = Math.sin(elapsed * 1.05) * 0.018;
-    const pitchX = Math.cos(elapsed * 0.9) * 0.01;
-    const headingYaw = 0.08 + Math.sin(cruiseCycle * 0.5) * 0.06;
+    // 2. Update Yangzhou painted pleasure boat strictly on wide bridge-free water
+    if (paintedRoute) {
+      const cruiseCycle = elapsed * 0.095;
+      const progress = (1 - Math.cos(cruiseCycle)) * 0.5;
+      const boatX =
+        paintedRoute.startX +
+        (paintedRoute.endX - paintedRoute.startX) * progress +
+        Math.sin(cruiseCycle) * paintedRoute.swayX;
+      const boatZ =
+        paintedRoute.startZ +
+        (paintedRoute.endZ - paintedRoute.startZ) * progress +
+        Math.sin(cruiseCycle) * paintedRoute.swayZ;
+      const bobY = Math.sin(elapsed * 1.35) * 0.028;
+      const rollZ = Math.sin(elapsed * 1.05) * 0.018;
+      const pitchX = Math.cos(elapsed * 0.9) * 0.01;
+      const headingYaw =
+        paintedRoute.baseHeading + Math.sin(cruiseCycle * 0.5) * 0.06;
 
-    paintedBoat.group.position.set(boatX, STAGE_LAYOUT.waterY + bobY, boatZ);
-    paintedBoat.group.rotation.set(pitchX, headingYaw, rollZ);
-    paintedBoat.oarPivot.rotation.y = Math.sin(elapsed * 1.75) * 0.22;
+      paintedBoat.group.position.set(boatX, STAGE_LAYOUT.waterY + bobY, boatZ);
+      paintedBoat.group.rotation.set(pitchX, headingYaw, rollZ);
+      paintedBoat.oarPivot.rotation.y = Math.sin(elapsed * 1.75) * 0.22;
+    }
+  };
+
+  const setRoutes = (routes: ResolvedWaterRoutes): void => {
+    for (let i = 0; i < awningCruises.length; i += 1) {
+      const slot = awningCruises[i];
+      if (!slot) {
+        continue;
+      }
+      const nextRoute = routes.awningRoutes[i] ?? null;
+      const compiled = nextRoute ? compilePolyline(nextRoute.points) : null;
+      slot.route = compiled ? nextRoute : null;
+      slot.polyline = compiled;
+    }
+
+    paintedRoute = routes.paintedBoatRoute;
+    applyVisibilityAndScale();
+    update(lastElapsed);
   };
 
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    wupengSouth.setTimeOfDay(timeOfDay);
-    wupengNorth.setTimeOfDay(timeOfDay);
+    wupengA.setTimeOfDay(timeOfDay);
+    wupengB.setTimeOfDay(timeOfDay);
     paintedBoat.setTimeOfDay(timeOfDay);
   };
 
   const setGrowthFactor = (factor: number): void => {
-    const clamped = Math.max(0, Math.min(1, factor));
-    const visible = clamped > 0.005;
-    const s = Math.max(0.001, clamped);
-    for (const boatHandle of [wupengSouth, wupengNorth, paintedBoat]) {
-      boatHandle.group.visible = visible;
-      boatHandle.group.scale.set(s, s, s);
-    }
+    growthFactor = Math.max(0, Math.min(1, factor));
+    applyVisibilityAndScale();
   };
 
   const setFocusGlowBoost = (boost: number): void => {
-    wupengSouth.setFocusGlowBoost(boost);
-    wupengNorth.setFocusGlowBoost(boost);
+    wupengA.setFocusGlowBoost(boost);
+    wupengB.setFocusGlowBoost(boost);
     paintedBoat.setFocusGlowBoost(boost);
   };
 
-  // Evaluate deterministic t=0 pose immediately for first-frame screenshot consistency
-  update(0);
+  if (initialRoutes) {
+    setRoutes(initialRoutes);
+  } else {
+    applyVisibilityAndScale();
+  }
+
   scene.add(group);
 
-  return { group, setTimeOfDay, setGrowthFactor, setFocusGlowBoost, update };
+  return {
+    group,
+    setRoutes,
+    setTimeOfDay,
+    setGrowthFactor,
+    setFocusGlowBoost,
+    update,
+  };
 }

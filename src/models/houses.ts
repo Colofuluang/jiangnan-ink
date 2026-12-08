@@ -489,13 +489,18 @@ export function buildJiangnanHouse(
   // 5. Ground-floor dark timber shopfront & plank doors (+Z canal elevation)
   const doorZoneW = span * 0.66;
   const doorH = 2.28;
-  const doorPlane = new THREE.Mesh(
-    new THREE.BoxGeometry(doorZoneW, doorH, 0.08),
-    mats.doorMat,
-  );
-  doorPlane.position.set(0, 0.42 + doorH * 0.5, halfDepth + 0.03);
-  doorPlane.receiveShadow = true;
-  house.add(doorPlane);
+  const doorBays = span > 12.5 ? Math.max(2, Math.round(span / 8.5)) : 1;
+  const singleDoorW = doorZoneW / doorBays;
+  for (let b = 0; b < doorBays; b += 1) {
+    const bx = -doorZoneW * 0.5 + (b + 0.5) * singleDoorW;
+    const doorPlane = new THREE.Mesh(
+      new THREE.BoxGeometry(singleDoorW - 0.02, doorH, 0.08),
+      mats.doorMat,
+    );
+    doorPlane.position.set(bx, 0.42 + doorH * 0.5, halfDepth + 0.03);
+    doorPlane.receiveShadow = true;
+    house.add(doorPlane);
+  }
 
   // Ground-floor dark timber frame posts & lintel
   const lintel = new THREE.Mesh(
@@ -505,13 +510,15 @@ export function buildJiangnanHouse(
   lintel.position.set(0, 0.42 + doorH + 0.06, halfDepth + 0.06);
   house.add(lintel);
 
-  for (const postDir of [-1, 1] as const) {
+  for (let i = 0; i <= doorBays; i += 1) {
+    const px = -doorZoneW * 0.5 + i * singleDoorW;
     const post = new THREE.Mesh(
       new THREE.BoxGeometry(0.16, doorH + 0.14, 0.16),
       mats.darkWoodMat,
     );
+    const edgeNudge = i === 0 ? -0.06 : i === doorBays ? 0.06 : 0;
     post.position.set(
-      postDir * (doorZoneW * 0.5 + 0.06),
+      px + edgeNudge,
       0.42 + doorH * 0.5,
       halfDepth + 0.06,
     );
@@ -552,7 +559,7 @@ export function buildJiangnanHouse(
     house.add(canopyBeam);
 
     // Timber corbel brackets supporting canopy
-    const bracketCount = 4;
+    const bracketCount = span > 12.5 ? Math.max(5, Math.round(canopySpan / 2.6) + 1) : 4;
     for (let i = 0; i < bracketCount; i += 1) {
       const bx =
         -canopySpan * 0.42 +
@@ -584,13 +591,18 @@ export function buildJiangnanHouse(
     const winW = span * 0.68;
     const winH = Math.min(1.42, eaveY - 3.32);
     const winCenterY = 3.26 + winH * 0.5;
+    const winBays = span > 12.5 ? Math.max(2, Math.round(span / 8.5)) : 1;
+    const singleWinW = winW / winBays;
 
-    const winPanel = new THREE.Mesh(
-      new THREE.BoxGeometry(winW, winH, 0.08),
-      mats.windowMat,
-    );
-    winPanel.position.set(0, winCenterY, halfDepth + 0.03);
-    house.add(winPanel);
+    for (let b = 0; b < winBays; b += 1) {
+      const bx = -winW * 0.5 + (b + 0.5) * singleWinW;
+      const winPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(singleWinW - 0.02, winH, 0.08),
+        mats.windowMat,
+      );
+      winPanel.position.set(bx, winCenterY, halfDepth + 0.03);
+      house.add(winPanel);
+    }
 
     // 3D projecting timber sill & header lintel
     const sill = new THREE.Mesh(
@@ -609,7 +621,7 @@ export function buildJiangnanHouse(
     house.add(header);
 
     // Vertical dark-timber mullions dividing the long window band
-    const mullions = 5;
+    const mullions = winBays === 1 ? 5 : winBays * 4 + 1;
     for (let i = 0; i < mullions; i += 1) {
       const mx = -winW * 0.5 + (i / (mullions - 1)) * winW;
       const mullion = new THREE.Mesh(

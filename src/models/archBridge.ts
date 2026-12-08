@@ -3,54 +3,106 @@ import { attachInkEdges, createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
 import { createStoneMasonryTexture } from '../style/textures';
 
-const BRIDGE_HALF_LEN = 10.2;
-const BRIDGE_WIDTH = 4.0;
-const BRIDGE_BODY_DEPTH = 3.84;
+interface ArchBridgeDimensions {
+  halfLen: number;
+  width: number;
+  bodyDepth: number;
+  archHalfSpan: number;
+  archSpringY: number;
+  archCrownY: number;
+  archRadius: number;
+  archCenterY: number;
+  archMaxAngle: number;
+  deckRise: number;
+  crownLen: number;
+  stepsPerSide: number;
+  postXs: readonly number[];
+}
 
-// Semicircular-segmental arch geometry: clear span 10.4, springing at y=0.20, crown at y=3.52
-const ARCH_HALF_SPAN = 5.2;
-const ARCH_SPRING_Y = 0.2;
-const ARCH_CROWN_Y = 3.52;
-const ARCH_RISE = ARCH_CROWN_Y - ARCH_SPRING_Y;
-const ARCH_RADIUS =
-  (ARCH_HALF_SPAN * ARCH_HALF_SPAN + ARCH_RISE * ARCH_RISE) / (2 * ARCH_RISE);
-const ARCH_CENTER_Y = ARCH_CROWN_Y - ARCH_RADIUS;
-const ARCH_MAX_ANGLE = Math.asin(ARCH_HALF_SPAN / ARCH_RADIUS);
+function getBridgeDimensions(spanCells: 1 | 2): ArchBridgeDimensions {
+  if (spanCells === 1) {
+    const archHalfSpan = 3.05;
+    const archSpringY = 0.2;
+    const archCrownY = 2.86;
+    const archRise = archCrownY - archSpringY;
+    const archRadius =
+      (archHalfSpan * archHalfSpan + archRise * archRise) / (2 * archRise);
+    return {
+      halfLen: 6.0,
+      width: 3.4,
+      bodyDepth: 3.24,
+      archHalfSpan,
+      archSpringY,
+      archCrownY,
+      archRadius,
+      archCenterY: archCrownY - archRadius,
+      archMaxAngle: Math.asin(archHalfSpan / archRadius),
+      deckRise: 2.18,
+      crownLen: 1.7,
+      stepsPerSide: 9,
+      postXs: [-5.6, -3.7, -1.85, 0.0, 1.85, 3.7, 5.6],
+    };
+  }
+
+  // Classic 2-cell (12m canal) bridge: 100% identical to Step 1~8
+  const archHalfSpan = 5.2;
+  const archSpringY = 0.2;
+  const archCrownY = 3.52;
+  const archRise = archCrownY - archSpringY;
+  const archRadius =
+    (archHalfSpan * archHalfSpan + archRise * archRise) / (2 * archRise);
+  return {
+    halfLen: 10.2,
+    width: 4.0,
+    bodyDepth: 3.84,
+    archHalfSpan,
+    archSpringY,
+    archCrownY,
+    archRadius,
+    archCenterY: archCrownY - archRadius,
+    archMaxAngle: Math.asin(archHalfSpan / archRadius),
+    deckRise: 2.86,
+    crownLen: 2.6,
+    stepsPerSide: 14,
+    postXs: [-9.8, -7.4, -5.0, -2.6, 0.0, 2.6, 5.0, 7.4, 9.8],
+  };
+}
 
 /**
  * Smooth classical Jiangnan arched bridge deck profile.
  */
-function getDeckY(x: number): number {
-  const t = Math.min(1, Math.abs(x) / BRIDGE_HALF_LEN);
-  const rise = 2.86 * Math.pow(Math.cos(t * Math.PI * 0.5), 1.45);
+function getDeckY(x: number, dim: ArchBridgeDimensions): number {
+  const t = Math.min(1, Math.abs(x) / dim.halfLen);
+  const rise = dim.deckRise * Math.pow(Math.cos(t * Math.PI * 0.5), 1.45);
   return STAGE_LAYOUT.bankTopY + rise;
 }
 
-function createBridgeShape(): THREE.Shape {
+function createBridgeShape(dim: ArchBridgeDimensions): THREE.Shape {
   const shape = new THREE.Shape();
   const baseY = STAGE_LAYOUT.riverBedY;
 
   // Trace counter-clockwise so ShapeGeometry front faces have +Z normals
-  shape.moveTo(-BRIDGE_HALF_LEN, baseY);
-  shape.lineTo(-ARCH_HALF_SPAN, baseY);
-  shape.lineTo(-ARCH_HALF_SPAN, ARCH_SPRING_Y);
+  shape.moveTo(-dim.halfLen, baseY);
+  shape.lineTo(-dim.archHalfSpan, baseY);
+  shape.lineTo(-dim.archHalfSpan, dim.archSpringY);
 
   const archSteps = 36;
   for (let i = 1; i <= archSteps; i += 1) {
-    const angle = -ARCH_MAX_ANGLE + (i / archSteps) * (ARCH_MAX_ANGLE * 2);
-    const ax = Math.sin(angle) * ARCH_RADIUS;
-    const ay = ARCH_CENTER_Y + Math.cos(angle) * ARCH_RADIUS;
+    const angle =
+      -dim.archMaxAngle + (i / archSteps) * (dim.archMaxAngle * 2);
+    const ax = Math.sin(angle) * dim.archRadius;
+    const ay = dim.archCenterY + Math.cos(angle) * dim.archRadius;
     shape.lineTo(ax, ay);
   }
 
-  shape.lineTo(ARCH_HALF_SPAN, baseY);
-  shape.lineTo(BRIDGE_HALF_LEN, baseY);
-  shape.lineTo(BRIDGE_HALF_LEN, getDeckY(BRIDGE_HALF_LEN));
+  shape.lineTo(dim.archHalfSpan, baseY);
+  shape.lineTo(dim.halfLen, baseY);
+  shape.lineTo(dim.halfLen, getDeckY(dim.halfLen, dim));
 
   const topSteps = 44;
   for (let i = 1; i <= topSteps; i += 1) {
-    const x = BRIDGE_HALF_LEN - (i / topSteps) * (BRIDGE_HALF_LEN * 2);
-    shape.lineTo(x, getDeckY(x));
+    const x = dim.halfLen - (i / topSteps) * (dim.halfLen * 2);
+    shape.lineTo(x, getDeckY(x, dim));
   }
 
   shape.closePath();
@@ -123,32 +175,40 @@ function createSolidExtrudedGroup(
 
 function createVoussoirRing(
   zPos: number,
+  dim: ArchBridgeDimensions,
   stoneMat: THREE.Material,
   keystoneMat: THREE.Material,
 ): THREE.Group {
   const ring = new THREE.Group();
-  const segments = 19;
-  const innerR = ARCH_RADIUS - 0.03;
-  const outerR = ARCH_RADIUS + 0.36;
-  const depth = 0.24;
+  const segments = dim.halfLen < 8 ? 15 : 19;
+  const innerR = dim.archRadius - 0.03;
+  const outerR = dim.archRadius + 0.34;
+  const depth = 0.22;
 
   for (let i = 0; i < segments; i += 1) {
-    const a0 = -ARCH_MAX_ANGLE + (i / segments) * (ARCH_MAX_ANGLE * 2);
-    const a1 = -ARCH_MAX_ANGLE + ((i + 1) / segments) * (ARCH_MAX_ANGLE * 2);
+    const a0 = -dim.archMaxAngle + (i / segments) * (dim.archMaxAngle * 2);
+    const a1 =
+      -dim.archMaxAngle + ((i + 1) / segments) * (dim.archMaxAngle * 2);
     const isKeystone = i === Math.floor(segments / 2);
     const localOuterR = isKeystone ? outerR + 0.1 : outerR;
     const localDepth = isKeystone ? depth + 0.08 : depth;
 
     const wedge = new THREE.Shape();
-    wedge.moveTo(Math.sin(a0) * innerR, ARCH_CENTER_Y + Math.cos(a0) * innerR);
-    wedge.lineTo(Math.sin(a1) * innerR, ARCH_CENTER_Y + Math.cos(a1) * innerR);
+    wedge.moveTo(
+      Math.sin(a0) * innerR,
+      dim.archCenterY + Math.cos(a0) * innerR,
+    );
+    wedge.lineTo(
+      Math.sin(a1) * innerR,
+      dim.archCenterY + Math.cos(a1) * innerR,
+    );
     wedge.lineTo(
       Math.sin(a1) * localOuterR,
-      ARCH_CENTER_Y + Math.cos(a1) * localOuterR,
+      dim.archCenterY + Math.cos(a1) * localOuterR,
     );
     wedge.lineTo(
       Math.sin(a0) * localOuterR,
-      ARCH_CENTER_Y + Math.cos(a0) * localOuterR,
+      dim.archCenterY + Math.cos(a0) * localOuterR,
     );
     wedge.closePath();
 
@@ -167,35 +227,34 @@ function createVoussoirRing(
 }
 
 function createBridgeSteps(
+  dim: ArchBridgeDimensions,
   treadMat: THREE.Material,
   crownMat: THREE.Material,
 ): THREE.Group {
   const group = new THREE.Group();
-  const treadWidth = BRIDGE_WIDTH - 0.56;
+  const treadWidth = dim.width - 0.56;
 
   // Flat-crowned central stone landing slab
-  const crownLen = 2.6;
   const crownSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(crownLen, 0.16, treadWidth),
+    new THREE.BoxGeometry(dim.crownLen, 0.16, treadWidth),
     crownMat,
   );
-  crownSlab.position.set(0, getDeckY(0) + 0.05, 0);
+  crownSlab.position.set(0, getDeckY(0, dim) + 0.05, 0);
   crownSlab.castShadow = true;
   crownSlab.receiveShadow = true;
   attachInkEdges(crownSlab, 26, 0.34);
   group.add(crownSlab);
 
   // Gentle stepped treads marching down both slopes
-  const stepsPerSide = 14;
-  const startX = crownLen * 0.5 + 0.18;
-  const endX = BRIDGE_HALF_LEN - 0.18;
+  const startX = dim.crownLen * 0.5 + 0.18;
+  const endX = dim.halfLen - 0.18;
   const span = endX - startX;
-  const stepLen = span / stepsPerSide;
+  const stepLen = span / dim.stepsPerSide;
 
   for (const dir of [-1, 1] as const) {
-    for (let i = 0; i < stepsPerSide; i += 1) {
+    for (let i = 0; i < dim.stepsPerSide; i += 1) {
       const cx = dir * (startX + (i + 0.5) * stepLen);
-      const topY = getDeckY(cx) + 0.06;
+      const topY = getDeckY(cx, dim) + 0.06;
       const tread = new THREE.Mesh(
         new THREE.BoxGeometry(stepLen + 0.08, 0.14, treadWidth),
         treadMat,
@@ -215,11 +274,12 @@ function createNewelPost(
   x: number,
   z: number,
   isCrownPost: boolean,
+  dim: ArchBridgeDimensions,
   postMat: THREE.Material,
   capMat: THREE.Material,
 ): THREE.Group {
   const postGroup = new THREE.Group();
-  const baseY = getDeckY(x) + 0.04;
+  const baseY = getDeckY(x, dim) + 0.04;
   const height = isCrownPost ? 1.18 : 1.04;
 
   // Square carved bluestone post shaft
@@ -259,31 +319,29 @@ function createNewelPost(
 
 function createBalustradeSide(
   zPos: number,
+  dim: ArchBridgeDimensions,
   postMat: THREE.Material,
   panelMat: THREE.Material,
   capMat: THREE.Material,
 ): THREE.Group {
   const sideGroup = new THREE.Group();
 
-  // 9 symmetrical newel posts (望柱) along each side
-  const postXs = [-9.8, -7.4, -5.0, -2.6, 0.0, 2.6, 5.0, 7.4, 9.8];
-
-  for (const px of postXs) {
+  for (const px of dim.postXs) {
     sideGroup.add(
-      createNewelPost(px, zPos, px === 0, postMat, capMat),
+      createNewelPost(px, zPos, px === 0, dim, postMat, capMat),
     );
   }
 
   // Sloped parapet panels + top handrail between adjacent posts
-  for (let i = 0; i < postXs.length - 1; i += 1) {
-    const x0 = postXs[i];
-    const x1 = postXs[i + 1];
+  for (let i = 0; i < dim.postXs.length - 1; i += 1) {
+    const x0 = dim.postXs[i];
+    const x1 = dim.postXs[i + 1];
     if (x0 === undefined || x1 === undefined) {
       continue;
     }
 
-    const y0 = getDeckY(x0) + 0.04;
-    const y1 = getDeckY(x1) + 0.04;
+    const y0 = getDeckY(x0, dim) + 0.04;
+    const y1 = getDeckY(x1, dim) + 0.04;
     const dx = x1 - x0;
     const dy = y1 - y0;
     const length = Math.hypot(dx, dy) - 0.14;
@@ -330,7 +388,7 @@ function createBalustradeSide(
 
   // Approach drum-stone flank blocks (桥头抱鼓石) anchoring the bridge onto the promenade
   for (const endDir of [-1, 1] as const) {
-    const blockX = endDir * (BRIDGE_HALF_LEN + 0.15);
+    const blockX = endDir * (dim.halfLen + 0.15);
     const block = new THREE.Mesh(
       new THREE.BoxGeometry(0.46, 0.62, 0.32),
       capMat,
@@ -378,14 +436,18 @@ export function createArchBridgeMaterials(): ArchBridgeMaterials {
   };
 }
 
-export function buildArchBridgeGroup(mats: ArchBridgeMaterials): THREE.Group {
+export function buildArchBridgeGroup(
+  mats: ArchBridgeMaterials,
+  spanCells: 1 | 2 = 2,
+): THREE.Group {
+  const dim = getBridgeDimensions(spanCells);
   const bridge = new THREE.Group();
   bridge.name = 'single-arch-bridge';
 
   // Main solid single-arch bridge masonry body
   const bodyGroup = createSolidExtrudedGroup(
-    createBridgeShape(),
-    BRIDGE_BODY_DEPTH,
+    createBridgeShape(dim),
+    dim.bodyDepth,
     mats.bodyMat,
     22,
     0.36,
@@ -395,27 +457,30 @@ export function buildArchBridgeGroup(mats: ArchBridgeMaterials): THREE.Group {
   // Carved voussoir arch rings on both elevations
   bridge.add(
     createVoussoirRing(
-      BRIDGE_BODY_DEPTH * 0.5 + 0.04,
+      dim.bodyDepth * 0.5 + 0.04,
+      dim,
       mats.lightStoneMat,
       mats.trimStoneMat,
     ),
   );
   bridge.add(
     createVoussoirRing(
-      -BRIDGE_BODY_DEPTH * 0.5 - 0.04,
+      -dim.bodyDepth * 0.5 - 0.04,
+      dim,
       mats.lightStoneMat,
       mats.trimStoneMat,
     ),
   );
 
   // Gentle stepped bluestone bridge deck
-  bridge.add(createBridgeSteps(mats.lightStoneMat, mats.trimStoneMat));
+  bridge.add(createBridgeSteps(dim, mats.lightStoneMat, mats.trimStoneMat));
 
   // Sloped balustrades and lotus-finial newel posts on both sides
-  const railZ = BRIDGE_WIDTH * 0.5 - 0.16;
+  const railZ = dim.width * 0.5 - 0.16;
   bridge.add(
     createBalustradeSide(
       railZ,
+      dim,
       mats.midStoneMat,
       mats.lightStoneMat,
       mats.trimStoneMat,
@@ -424,6 +489,7 @@ export function buildArchBridgeGroup(mats: ArchBridgeMaterials): THREE.Group {
   bridge.add(
     createBalustradeSide(
       -railZ,
+      dim,
       mats.midStoneMat,
       mats.lightStoneMat,
       mats.trimStoneMat,
@@ -435,7 +501,7 @@ export function buildArchBridgeGroup(mats: ArchBridgeMaterials): THREE.Group {
 
 export function createArchBridge(scene: THREE.Scene): THREE.Group {
   const mats = createArchBridgeMaterials();
-  const bridge = buildArchBridgeGroup(mats);
+  const bridge = buildArchBridgeGroup(mats, 2);
   bridge.position.set(0, 0, STAGE_LAYOUT.bridgeZ);
   scene.add(bridge);
   return bridge;

@@ -172,6 +172,7 @@ export function isStructureCompatibleWithTerrain(
     case 'none':
       return true;
     case 'house':
+      return terrain === 'stoneBank' || terrain === 'islet';
     case 'courtyardWall':
       return terrain === 'stoneBank';
     case 'pagoda':
@@ -183,6 +184,51 @@ export function isStructureCompatibleWithTerrain(
     case 'lotus':
       return terrain === 'water';
   }
+}
+
+/**
+ * Returns all 4-connected 'islet' cells belonging to the same river islet as (col, row).
+ */
+export function getConnectedIsletCells(
+  world: JiangnanWorld,
+  col: number,
+  row: number,
+): JiangnanCell[] {
+  const start = getCell(world, col, row);
+  if (!start || start.terrain !== 'islet') {
+    return [];
+  }
+
+  const visited = new Set<number>([getCellIndex(world, col, row)]);
+  const queue: JiangnanCell[] = [start];
+  const cluster: JiangnanCell[] = [];
+  const offsets: ReadonlyArray<readonly [number, number]> = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  while (queue.length > 0) {
+    const curr = queue.shift();
+    if (!curr) {
+      continue;
+    }
+    cluster.push(curr);
+    for (const [dc, dr] of offsets) {
+      const nb = getCell(world, curr.col + dc, curr.row + dr);
+      if (!nb || nb.terrain !== 'islet') {
+        continue;
+      }
+      const nIdx = getCellIndex(world, nb.col, nb.row);
+      if (!visited.has(nIdx)) {
+        visited.add(nIdx);
+        queue.push(nb);
+      }
+    }
+  }
+
+  return cluster;
 }
 
 function hasAdjacentTerrain(
@@ -266,6 +312,19 @@ export function canApply(
 
   if (cell.structure.type !== 'none') {
     return { ok: false, reason: '该格已有建筑或景物' };
+  }
+
+  if (
+    cell.terrain === 'islet' &&
+    (structure.type === 'house' || structure.type === 'pagoda')
+  ) {
+    const isletCluster = getConnectedIsletCells(world, action.col, action.row);
+    const hasMainTower = isletCluster.some(
+      (c) => c.structure.type === 'pagoda' || c.structure.type === 'house',
+    );
+    if (hasMainTower) {
+      return { ok: false, reason: '同座水洲仅宜立一座主塔' };
+    }
   }
 
   if (structure.type === 'archBridge') {
