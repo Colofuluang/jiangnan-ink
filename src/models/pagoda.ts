@@ -71,6 +71,7 @@ export function createPagodaMaterials(): PagodaMaterials {
     slateMat: createMatteMaterial({
       color: '#3a434a',
       roughness: 0.88,
+      seasonalRole: 'roof',
     }),
     goldMat: createMatteMaterial({
       color: '#dfb35a',
@@ -312,6 +313,7 @@ function createOctagonalFlyingEave(
     map: tileTex,
     roughness: 0.86,
     side: THREE.DoubleSide,
+    seasonalRole: 'roof',
   });
 
   const roofMesh = new THREE.Mesh(roofGeo, roofTopMat);

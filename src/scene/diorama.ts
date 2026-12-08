@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CELL_SIZE } from '../world/grid';
-import { TimeOfDay } from '../style/palette';
+import { Season, SEASON_PRESETS, TimeOfDay } from '../style/palette';
 import { createMatteMaterial } from './inkHelper';
 import { WORLD_FOOTPRINT } from './layout';
 
@@ -79,8 +79,15 @@ export function createDiorama(scene: THREE.Scene, initialTime: TimeOfDay) {
   wash.userData.groundingExclude = true;
   group.add(wash);
 
-  const apply = (time: TimeOfDay): void => {
-    paperMat.uniforms.uPaper!.value.set(PAPER_COLORS[time]);
+  const apply = (time: TimeOfDay, season: Season = 'spring'): void => {
+    const [pr, pg, pb] = SEASON_PRESETS[season].paperTint;
+    const paperColor = paperMat.uniforms.uPaper!.value as THREE.Color;
+    paperColor.set(PAPER_COLORS[time]);
+    paperColor.setRGB(
+      Math.min(1, paperColor.r * pr),
+      Math.min(1, paperColor.g * pg),
+      Math.min(1, paperColor.b * pb),
+    );
     washMat.uniforms.uShadow!.value.set(time === 'night' ? '#0b1427' : time === 'dusk' ? '#71616d' : '#6a7271');
     washMat.uniforms.uOpacity!.value = time === 'night' ? 0.42 : 0.25;
   };

@@ -259,8 +259,15 @@ export function createInstanceBatches(root: THREE.Group) {
     }
   };
 
+  const invalidate = (owner: THREE.Object3D): void => {
+    const state = owners.get(owner);
+    if (state) {
+      state.last.fill(NaN);
+    }
+  };
+
   return {
-    add, remove, sync,
+    add, remove, sync, invalidate,
     getStats: () => ({ batches: batches.size, instances: [...batches.values()].reduce((n, b) => n + b.used.size, 0), owners: owners.size }),
     dispose: (): void => {
       for (const owner of owners.keys()) remove(owner);

@@ -100,6 +100,7 @@ export function createSharedHouseMaterials(): SharedHouseMaterials {
     createMatteMaterial({
       color: v.capColor,
       roughness: 0.9,
+      seasonalRole: 'roof',
     }),
   );
 
@@ -234,6 +235,7 @@ function createTiledSlopeMaterial(
     color: slopeTint,
     map: tex,
     roughness: 0.88,
+    seasonalRole: 'roof',
   });
 
   // BoxGeometry material order: [+x, -x, +y (top roof surface), -y (soffit), +z, -z]

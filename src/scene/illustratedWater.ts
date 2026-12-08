@@ -3,7 +3,7 @@ import { buildShoreDistances } from './shoreDistance';
 import { CELL_SIZE, JiangnanWorld } from '../world/grid';
 import { ResolvedIsletCluster } from '../world/resolver';
 import { STAGE_LAYOUT } from './layout';
-import { TimeOfDay } from '../style/palette';
+import { Season, SEASON_PRESETS, TimeOfDay } from '../style/palette';
 import { GROUND_BOUNDS, GROUND_GLSL, GROUND_UNIFORMS } from './grounding';
 
 const DISTANCE_SPAN = CELL_SIZE * 3;
@@ -77,17 +77,26 @@ export function createIllustratedWater(initialTime: TimeOfDay) {
         #include <fog_fragment>
       }`,
   });
-  const setTimeOfDay = (time: TimeOfDay): void => {
+  const setTimeOfDay = (time: TimeOfDay, season: Season = 'spring'): void => {
     // Independent water pigments keep the dusk grade from neutralising cyan into grey.
     const colors = time === 'night'
       ? ['#294f67', '#527d8c', '#203d58', '#a8bec3']
       : time === 'dusk'
         ? ['#679f9e', '#a2c5bd', '#417d87', '#e5e5cf']
         : ['#78aaa4', '#b6d1bd', '#4b8387', '#edf1dc'];
-    uniforms.uWater.value.set(colors[0]!);
-    uniforms.uShallow.value.set(colors[1]!);
-    uniforms.uDeep.value.set(colors[2]!);
-    uniforms.uFoam.value.set(colors[3]!);
+    const [wr, wg, wb] = SEASON_PRESETS[season].waterTint;
+    const tintColor = (target: THREE.Color, hex: string): void => {
+      target.set(hex);
+      target.setRGB(
+        Math.min(1, target.r * wr),
+        Math.min(1, target.g * wg),
+        Math.min(1, target.b * wb),
+      );
+    };
+    tintColor(uniforms.uWater.value, colors[0]!);
+    tintColor(uniforms.uShallow.value, colors[1]!);
+    tintColor(uniforms.uDeep.value, colors[2]!);
+    tintColor(uniforms.uFoam.value, colors[3]!);
   };
   let terrainKey = '';
   const shoreStats = { updates: 0, lastUpdateMs: 0, segmentChecks: 0 };

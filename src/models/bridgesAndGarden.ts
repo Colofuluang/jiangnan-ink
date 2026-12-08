@@ -27,6 +27,7 @@ export interface SharedBridgeGardenMaterials {
   dockRopeMat: THREE.MeshStandardMaterial;
   stoneLanternStoneMat: THREE.MeshStandardMaterial;
   stoneLanternDarkMat: THREE.MeshStandardMaterial;
+  stoneLanternRoofMat: THREE.MeshStandardMaterial;
   stoneLanternChamberMat: THREE.MeshStandardMaterial;
 }
 
@@ -142,21 +143,22 @@ export function createSharedBridgeGardenMaterials(): SharedBridgeGardenMaterials
   const paifangPlaqueTex = createPaifangPlaqueTexture();
   return {
     bambooCulmMats: [
-      createMatteMaterial({ color: '#587155', roughness: 0.9 }),
-      createMatteMaterial({ color: '#637c5d', roughness: 0.9 }),
-      createMatteMaterial({ color: '#4d654b', roughness: 0.91 }),
+      createMatteMaterial({ color: '#587155', roughness: 0.9, seasonalRole: 'bamboo' }),
+      createMatteMaterial({ color: '#637c5d', roughness: 0.9, seasonalRole: 'bamboo' }),
+      createMatteMaterial({ color: '#4d654b', roughness: 0.91, seasonalRole: 'bamboo' }),
     ],
-    bambooNodeMat: createMatteMaterial({ color: '#3b4e3a', roughness: 0.93 }),
+    bambooNodeMat: createMatteMaterial({ color: '#3b4e3a', roughness: 0.93, seasonalRole: 'bamboo' }),
     bambooLeafTex,
     bambooLeafMat: createMatteMaterial({
       map: bambooLeafTex,
       alphaTest: 0.32,
       side: THREE.DoubleSide,
       roughness: 0.9,
+      seasonalRole: 'bamboo',
     }),
     taihuRockMat: createMatteMaterial({ color: '#75828a', roughness: 0.96 }),
     taihuCreviceMat: createMatteMaterial({ color: '#5f6c74', roughness: 0.97 }),
-    taihuMossMat: createMatteMaterial({ color: '#5b6e55', roughness: 0.96 }),
+    taihuMossMat: createMatteMaterial({ color: '#5b6e55', roughness: 0.96, seasonalRole: 'grass' }),
     paifangPlaqueTex,
     paifangPlaqueMat: createMatteMaterial({
       map: paifangPlaqueTex,
@@ -179,6 +181,11 @@ export function createSharedBridgeGardenMaterials(): SharedBridgeGardenMaterials
     stoneLanternDarkMat: createMatteMaterial({
       color: '#7d8484',
       roughness: 0.94,
+    }),
+    stoneLanternRoofMat: createMatteMaterial({
+      color: '#9da3a1',
+      roughness: 0.93,
+      seasonalRole: 'roof',
     }),
     stoneLanternChamberMat: createMatteMaterial({
       color: '#342e29',
@@ -652,6 +659,7 @@ function buildPaifang(
     color: view.slopeTint,
     roughness: 0.91,
     side: THREE.DoubleSide,
+    seasonalRole: 'roof',
   });
 
   // Pillar X positions: wide central bay (2.40m), narrow side bays (1.24m each)
@@ -1412,9 +1420,9 @@ function buildStoneLantern(
   // 5. Compact Chinese four-corner pyramidal stone roof & lotus-bud finial (收敛四角攒尖顶 + 宝珠)
   // Restrained eave width (0.68m total vs 1.56m Japanese umbrella), steep slender Chinese profile
   addBox(root, [0.68, 0.07, 0.68], [0, 2.33, 0], dark, 'stone-lantern-eave');
-  const lowerRoof = addCyl(root, 0.3, 0.48, 0.2, 4, [0, 2.46, 0], stone, 'stone-lantern-roof-low');
+  const lowerRoof = addCyl(root, 0.3, 0.48, 0.2, 4, [0, 2.46, 0], bgMats.stoneLanternRoofMat, 'stone-lantern-roof-low');
   lowerRoof.rotation.y = Math.PI / 4;
-  const upperRoof = addCyl(root, 0.09, 0.3, 0.24, 4, [0, 2.68, 0], stone, 'stone-lantern-roof-high');
+  const upperRoof = addCyl(root, 0.09, 0.3, 0.24, 4, [0, 2.68, 0], bgMats.stoneLanternRoofMat, 'stone-lantern-roof-high');
   upperRoof.rotation.y = Math.PI / 4;
 
   // 4 restrained upturned corner ridge tips (微翘角脊)

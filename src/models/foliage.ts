@@ -77,6 +77,7 @@ export function createSharedFoliageMaterials(): SharedFoliageMaterials {
       alphaTest: 0.32,
       side: THREE.DoubleSide,
       roughness: 0.92,
+      seasonalRole: 'willow',
     }),
     peachTex,
     peachBlossomMat: createMatteMaterial({
@@ -84,15 +85,16 @@ export function createSharedFoliageMaterials(): SharedFoliageMaterials {
       alphaTest: 0.34,
       side: THREE.DoubleSide,
       roughness: 0.9,
+      seasonalRole: 'peach',
     }),
     lotusPadMats: [
-      createMatteMaterial({ color: '#58745c', roughness: 0.92, side: THREE.DoubleSide }),
-      createMatteMaterial({ color: '#648166', roughness: 0.92, side: THREE.DoubleSide }),
-      createMatteMaterial({ color: '#4f6954', roughness: 0.94, side: THREE.DoubleSide }),
+      createMatteMaterial({ color: '#58745c', roughness: 0.92, side: THREE.DoubleSide, seasonalRole: 'lotusPad' }),
+      createMatteMaterial({ color: '#648166', roughness: 0.92, side: THREE.DoubleSide, seasonalRole: 'lotusPad' }),
+      createMatteMaterial({ color: '#4f6954', roughness: 0.94, side: THREE.DoubleSide, seasonalRole: 'lotusPad' }),
     ],
-    lotusOuterMat: createMatteMaterial({ color: '#e6b2bc', roughness: 0.85 }),
-    lotusInnerMat: createMatteMaterial({ color: '#f3d2d8', roughness: 0.85 }),
-    lotusPodMat: createMatteMaterial({ color: '#cbb168', roughness: 0.9 }),
+    lotusOuterMat: createMatteMaterial({ color: '#e6b2bc', roughness: 0.85, seasonalRole: 'lotusFlower' }),
+    lotusInnerMat: createMatteMaterial({ color: '#f3d2d8', roughness: 0.85, seasonalRole: 'lotusFlower' }),
+    lotusPodMat: createMatteMaterial({ color: '#cbb168', roughness: 0.9, seasonalRole: 'lotusFlower' }),
   };
 }
 
@@ -192,6 +194,7 @@ export function buildWeepingWillow(
       const jitterZ = (rng() - 0.5) * 0.34 * s;
 
       const curtainPivot = new THREE.Group();
+      curtainPivot.name = 'willow-curtain';
       curtainPivot.position.set(
         anchor.x + jitterX,
         anchor.y + 0.06 * s,
@@ -229,6 +232,7 @@ export function buildWeepingWillow(
   for (let i = 0; i < 4; i += 1) {
     const a = (i / 4) * Math.PI * 2 + 0.3;
     const pivot = new THREE.Group();
+    pivot.name = 'willow-curtain';
     pivot.position.set(
       p2.x + Math.cos(a) * 0.42 * s,
       p2.y + 0.72 * s,
@@ -373,6 +377,7 @@ export function buildLotusPatch(
     const padGeo = new THREE.CircleGeometry(padR, 14, 0, Math.PI * 1.9);
     const padMat = padMats[i % padMats.length] ?? padMats[0];
     const pad = new THREE.Mesh(padGeo, padMat);
+    pad.name = 'lotus-pad';
     pad.rotation.x = -Math.PI / 2;
     pad.rotation.z = rng() * Math.PI * 2;
     pad.position.set(px, (rng() - 0.5) * 0.01, pz);
@@ -388,6 +393,7 @@ export function buildLotusPatch(
     const a = rng() * Math.PI * 2;
     const dist = rng() * spec.radius * 0.72;
     const flower = new THREE.Group();
+    flower.name = 'lotus-flower';
     flower.position.set(Math.cos(a) * dist, 0.09, Math.sin(a) * dist);
 
     // Outer ring of 6 pale-pink petals

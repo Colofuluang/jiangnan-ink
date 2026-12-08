@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {
+  Season,
+  SEASON_PRESETS,
   TIME_PRESETS,
   TimeOfDay,
   WeatherType,
@@ -22,7 +24,7 @@ interface MountainBandSpec {
 
 export interface AtmosphereController {
   group: THREE.Group;
-  apply: (timeOfDay: TimeOfDay, weather: WeatherType) => void;
+  apply: (timeOfDay: TimeOfDay, weather: WeatherType, season?: Season) => void;
   setOrthographic: (enabled: boolean) => void;
   setMistDensity: (mistDensity: number | null, immediate?: boolean) => void;
   update: (dt: number) => void;
@@ -272,11 +274,21 @@ export function createAtmosphere(
     if (orthographic) targetFogDensity *= 0.12;
   };
 
-  const apply = (timeOfDay: TimeOfDay, weather: WeatherType): void => {
+  const apply = (
+    timeOfDay: TimeOfDay,
+    weather: WeatherType,
+    season: Season = 'spring',
+  ): void => {
     const preset = TIME_PRESETS[timeOfDay];
+    const [ftR, ftG, ftB] = SEASON_PRESETS[season].fogTint;
     const currentSpanScale = getWorldSpanScale().spanScale;
     bgColor.set(preset.fogColor);
-    fog.color.set(preset.fogColor);
+    bgColor.setRGB(
+      Math.min(1, bgColor.r * ftR),
+      Math.min(1, bgColor.g * ftG),
+      Math.min(1, bgColor.b * ftB),
+    );
+    fog.color.copy(bgColor);
     baseFogDensity =
       (weather === 'rain' ? preset.rainFogDensity : preset.fogDensity) /
       currentSpanScale;
@@ -284,10 +296,20 @@ export function createAtmosphere(
     fog.density = targetFogDensity;
 
     skyMat.map = skyTexCache[timeOfDay];
+    skyMat.color.setRGB(
+      Math.min(1, ftR),
+      Math.min(1, ftG),
+      Math.min(1, ftB),
+    );
     skyMat.needsUpdate = true;
 
     for (const entry of mountainEntries) {
       entry.material.map = mountainTexCache[timeOfDay][entry.layerIndex];
+      entry.material.color.setRGB(
+        Math.min(1, ftR),
+        Math.min(1, ftG),
+        Math.min(1, ftB),
+      );
       entry.material.needsUpdate = true;
     }
   };

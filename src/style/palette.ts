@@ -1,5 +1,23 @@
 export type TimeOfDay = 'day' | 'dusk' | 'night';
 export type WeatherType = 'clear' | 'rain';
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export const SEASONS: readonly Season[] = [
+  'spring',
+  'summer',
+  'autumn',
+  'winter',
+] as const;
+
+export type SeasonalRole =
+  | 'none'
+  | 'grass'
+  | 'roof'
+  | 'willow'
+  | 'peach'
+  | 'bamboo'
+  | 'lotusPad'
+  | 'lotusFlower';
 
 export const INK_PALETTE = {
   xuanPaper: '#f4efe6',
@@ -262,4 +280,274 @@ export function parseWeather(raw: string | null): WeatherType {
     return 'rain';
   }
   return 'clear';
+}
+
+export function parseSeason(raw: string | null): Season {
+  if (raw === 'summer' || raw === 'autumn' || raw === 'winter') {
+    return raw;
+  }
+  return 'spring';
+}
+
+export function hasSeasonDebugParam(raw: string | null): boolean {
+  return raw !== null && raw.trim().length > 0;
+}
+
+export interface SeasonGradeBias {
+  readonly tintMul: readonly [number, number, number];
+  readonly shadeMul: readonly [number, number, number];
+  readonly liftAdd: readonly [number, number, number];
+  readonly contrastMul: number;
+  readonly saturationMul: number;
+  readonly coolShadowMul: readonly [number, number, number];
+}
+
+export interface SeasonMaterialSpec {
+  readonly grassTarget: string;
+  readonly grassAltTarget: string;
+  readonly grassMix: number;
+  readonly willowTarget: string;
+  readonly willowMix: number;
+  readonly peachTarget: string;
+  readonly peachAltTarget: string;
+  readonly peachMix: number;
+  readonly bambooTarget: string;
+  readonly bambooMix: number;
+  readonly lotusPadTarget: string;
+  readonly lotusPadMix: number;
+  readonly lotusFlowerTint: readonly [number, number, number];
+  readonly roofSnow: number;
+}
+
+export interface SeasonMorphologySpec {
+  readonly peachClusterScale: number;
+  readonly willowCurtainScaleX: number;
+  readonly willowCurtainScaleY: number;
+  readonly lotusPadScale: number;
+  readonly lotusFlowerScale: number;
+}
+
+export interface SeasonPreset {
+  readonly id: Season;
+  readonly label: string;
+  readonly gradeBias: SeasonGradeBias;
+  readonly paperTint: readonly [number, number, number];
+  readonly fogTint: readonly [number, number, number];
+  readonly waterTint: readonly [number, number, number];
+  readonly material: SeasonMaterialSpec;
+  readonly morphology: SeasonMorphologySpec;
+}
+
+/**
+ * Four-season visual presets layered over day/dusk/night whole-page grades.
+ * Spring is strictly the identity mapping to guarantee zero regression vs Step 24.
+ */
+export const SEASON_PRESETS: Record<Season, SeasonPreset> = {
+  spring: {
+    id: 'spring',
+    label: '春',
+    gradeBias: {
+      tintMul: [1, 1, 1],
+      shadeMul: [1, 1, 1],
+      liftAdd: [0, 0, 0],
+      contrastMul: 1,
+      saturationMul: 1,
+      coolShadowMul: [1, 1, 1],
+    },
+    paperTint: [1, 1, 1],
+    fogTint: [1, 1, 1],
+    waterTint: [1, 1, 1],
+    material: {
+      grassTarget: '#a3b38d',
+      grassAltTarget: '#a3b38d',
+      grassMix: 0,
+      willowTarget: '#769562',
+      willowMix: 0,
+      peachTarget: '#e9b7c2',
+      peachAltTarget: '#e9b7c2',
+      peachMix: 0,
+      bambooTarget: '#587155',
+      bambooMix: 0,
+      lotusPadTarget: '#58745c',
+      lotusPadMix: 0,
+      lotusFlowerTint: [1, 1, 1],
+      roofSnow: 0,
+    },
+    morphology: {
+      peachClusterScale: 1,
+      willowCurtainScaleX: 1,
+      willowCurtainScaleY: 1,
+      lotusPadScale: 1,
+      lotusFlowerScale: 1,
+    },
+  },
+  summer: {
+    id: 'summer',
+    label: '夏',
+    gradeBias: {
+      tintMul: [0.99, 1.02, 0.98],
+      shadeMul: [0.95, 1.02, 1.01],
+      liftAdd: [0, 0.002, 0.001],
+      contrastMul: 1.02,
+      saturationMul: 1.08,
+      coolShadowMul: [0.97, 1.01, 1.01],
+    },
+    paperTint: [0.99, 1.005, 0.99],
+    fogTint: [0.98, 1.01, 0.99],
+    waterTint: [0.94, 1.04, 1.01],
+    material: {
+      grassTarget: '#5a784e',
+      grassAltTarget: '#678458',
+      grassMix: 0.46,
+      willowTarget: '#4f7646',
+      willowMix: 0.34,
+      peachTarget: '#5f8050',
+      peachAltTarget: '#6e8c5b',
+      peachMix: 0.86,
+      bambooTarget: '#44764c',
+      bambooMix: 0.38,
+      lotusPadTarget: '#466c49',
+      lotusPadMix: 0.3,
+      lotusFlowerTint: [1.05, 0.94, 0.97],
+      roofSnow: 0,
+    },
+    morphology: {
+      peachClusterScale: 1.08,
+      willowCurtainScaleX: 1.04,
+      willowCurtainScaleY: 1.05,
+      lotusPadScale: 1.14,
+      lotusFlowerScale: 1.28,
+    },
+  },
+  autumn: {
+    id: 'autumn',
+    label: '秋',
+    gradeBias: {
+      tintMul: [1.05, 0.99, 0.91],
+      shadeMul: [1.02, 0.97, 0.94],
+      liftAdd: [0.005, 0.003, 0],
+      contrastMul: 1.03,
+      saturationMul: 1.03,
+      coolShadowMul: [1.02, 0.99, 0.96],
+    },
+    paperTint: [1.01, 0.985, 0.945],
+    fogTint: [1.02, 0.985, 0.94],
+    waterTint: [0.99, 0.98, 0.96],
+    material: {
+      grassTarget: '#b89a67',
+      grassAltTarget: '#a58454',
+      grassMix: 0.64,
+      willowTarget: '#a98c51',
+      willowMix: 0.68,
+      // Restrained low-saturation Chinese painting maple crimson & warm ochre-gold (never neon)
+      peachTarget: '#9b4f3e',
+      peachAltTarget: '#bc8449',
+      peachMix: 0.9,
+      bambooTarget: '#5f7350',
+      bambooMix: 0.3,
+      lotusPadTarget: '#8b7652',
+      lotusPadMix: 0.72,
+      lotusFlowerTint: [0.92, 0.86, 0.82],
+      roofSnow: 0,
+    },
+    morphology: {
+      peachClusterScale: 0.96,
+      willowCurtainScaleX: 0.88,
+      willowCurtainScaleY: 0.92,
+      lotusPadScale: 0.76,
+      lotusFlowerScale: 0,
+    },
+  },
+  winter: {
+    id: 'winter',
+    label: '冬',
+    gradeBias: {
+      tintMul: [0.95, 0.98, 1.04],
+      shadeMul: [0.93, 0.98, 1.06],
+      liftAdd: [0.005, 0.008, 0.013],
+      contrastMul: 1.01,
+      saturationMul: 0.86,
+      coolShadowMul: [0.96, 0.99, 1.04],
+    },
+    paperTint: [0.965, 0.985, 1.02],
+    fogTint: [0.95, 0.98, 1.03],
+    waterTint: [0.89, 0.96, 1.05],
+    material: {
+      grassTarget: '#cfd9db',
+      grassAltTarget: '#a8b7b6',
+      grassMix: 0.72,
+      willowTarget: '#949c9e',
+      willowMix: 0.78,
+      peachTarget: '#ced7da',
+      peachAltTarget: '#b6c0c5',
+      peachMix: 0.88,
+      bambooTarget: '#4a645a',
+      bambooMix: 0.42,
+      lotusPadTarget: '#747b78',
+      lotusPadMix: 0.75,
+      lotusFlowerTint: [0.88, 0.9, 0.94],
+      roofSnow: 0.64,
+    },
+    morphology: {
+      peachClusterScale: 0.38,
+      willowCurtainScaleX: 0.64,
+      willowCurtainScaleY: 0.76,
+      lotusPadScale: 0.46,
+      lotusFlowerScale: 0,
+    },
+  },
+};
+
+export interface ComposedGrade {
+  readonly coolShadow: readonly [number, number, number];
+  readonly tint: readonly [number, number, number];
+  readonly shade: readonly [number, number, number];
+  readonly lift: readonly [number, number, number];
+  readonly contrast: number;
+  readonly saturation: number;
+  readonly hemiBlend: number;
+}
+
+/**
+ * Pure composition of whole-page day/dusk/night grade with weather and season bias.
+ * For spring, returns the exact Step 24 values with zero numerical drift.
+ */
+export function composeSeasonalGrade(
+  timeOfDay: TimeOfDay,
+  season: Season = 'spring',
+  weather: WeatherType = 'clear',
+): ComposedGrade {
+  const g = TIME_PRESETS[timeOfDay].grade;
+  const b = SEASON_PRESETS[season].gradeBias;
+  const isRain = weather === 'rain';
+  const rainTintMul = isRain ? 0.94 : 1.0;
+
+  // Attenuate seasonal lift slightly at night so cyan-indigo paper stays deep & crisp
+  const liftScale = timeOfDay === 'night' ? 0.45 : 1.0;
+
+  return {
+    coolShadow: [
+      g.coolShadow[0] * b.coolShadowMul[0],
+      g.coolShadow[1] * b.coolShadowMul[1],
+      g.coolShadow[2] * b.coolShadowMul[2],
+    ],
+    tint: [
+      g.tint[0] * rainTintMul * b.tintMul[0],
+      g.tint[1] * rainTintMul * b.tintMul[1],
+      g.tint[2] * (isRain ? 0.97 : 1.0) * b.tintMul[2],
+    ],
+    shade: [
+      g.shade[0] * b.shadeMul[0],
+      g.shade[1] * b.shadeMul[1],
+      g.shade[2] * (isRain ? 1.02 : 1.0) * b.shadeMul[2],
+    ],
+    lift: [
+      g.lift[0] * (isRain ? 1.08 : 1.0) + b.liftAdd[0] * liftScale,
+      g.lift[1] * (isRain ? 1.08 : 1.0) + b.liftAdd[1] * liftScale,
+      g.lift[2] * (isRain ? 1.1 : 1.0) + b.liftAdd[2] * liftScale,
+    ],
+    contrast: g.contrast * (isRain ? 0.96 : 1.0) * b.contrastMul,
+    saturation: g.saturation * (isRain ? 0.93 : 1.0) * b.saturationMul,
+    hemiBlend: g.hemiBlend,
+  };
 }

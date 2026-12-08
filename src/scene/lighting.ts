@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   FIXED_KEY_LIGHT_DIR,
+  Season,
   TIME_PRESETS,
   TimeOfDay,
   WeatherType,
@@ -16,7 +17,7 @@ import { applyStylizedGrade } from './inkHelper';
 
 export interface LightingController {
   group: THREE.Group;
-  apply: (timeOfDay: TimeOfDay, weather: WeatherType) => void;
+  apply: (timeOfDay: TimeOfDay, weather: WeatherType, season?: Season) => void;
 }
 
 export function createLighting(
@@ -66,7 +67,11 @@ export function createLighting(
   keyLight.castShadow = false;
   group.add(keyLight);
 
-  const apply = (timeOfDay: TimeOfDay, weather: WeatherType): void => {
+  const apply = (
+    timeOfDay: TimeOfDay,
+    weather: WeatherType,
+    season: Season = 'spring',
+  ): void => {
     const p = TIME_PRESETS[timeOfDay];
     const rainDim = weather === 'rain' ? 0.88 : 1.0;
 
@@ -82,7 +87,7 @@ export function createLighting(
       centerZ + keyDir.z * keyDistance,
     );
 
-    applyStylizedGrade(timeOfDay, weather);
+    applyStylizedGrade(timeOfDay, weather, season);
   };
 
   apply(initialTime, initialWeather);

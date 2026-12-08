@@ -36,7 +36,7 @@ import { createMatteMaterial } from '../scene/inkHelper';
 import { createIllustratedWater } from '../scene/illustratedWater';
 import { createLightHalos } from '../scene/lightHalos';
 import { WORLD_FOOTPRINT, STAGE_LAYOUT } from '../scene/layout';
-import { INK_PALETTE, TimeOfDay } from '../style/palette';
+import { INK_PALETTE, Season, SEASON_PRESETS, TimeOfDay } from '../style/palette';
 import { createSoftGlowTexture } from '../style/step3Textures';
 import {
   createBluestoneFlagstoneTexture,
@@ -75,6 +75,7 @@ export interface TownBuilderController {
   getGrowthProps: () => THREE.Group[];
   syncVisibilityAndEffects: () => void;
   applyTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  applySeason: (season: Season) => void;
   setPeachBlossom: (amount: number, immediate?: boolean) => void;
   update: (dt: number, elapsed: number) => void;
   dispose: () => void;
@@ -201,10 +202,10 @@ function createSharedTerrainMaterials(
   const isletWallTex = createStoneMasonryTexture(8, 1, true);
   const isletTopTex = createBluestoneFlagstoneTexture(3, 3);
 
-  const grassMat = createMatteMaterial({ map: grassTex, roughness: 0.98 });
+  const grassMat = createMatteMaterial({ map: grassTex, roughness: 0.98, seasonalRole: 'grass' });
   const grassVariantTints = ['#ffffff', '#f4f7ec', '#eaeed9', '#eef3e6'] as const;
   const grassVariantMats = grassVariantTints.map((tint) =>
-    createMatteMaterial({ map: grassTex, color: tint, roughness: 0.98 }),
+    createMatteMaterial({ map: grassTex, color: tint, roughness: 0.98, seasonalRole: 'grass' }),
   );
 
   const stoneStripMat = createMatteMaterial({
@@ -392,6 +393,7 @@ function collectSharedResources(
     bridgeGarden.dockRopeMat,
     bridgeGarden.stoneLanternStoneMat,
     bridgeGarden.stoneLanternDarkMat,
+    bridgeGarden.stoneLanternRoofMat,
     bridgeGarden.stoneLanternChamberMat,
   ]);
 
@@ -531,6 +533,7 @@ export function createTownBuilder(
   let currentWorld = initialWorld;
   let currentResolved: ResolvedJiangnanTown = resolveJiangnanTown(initialWorld);
   let currentTime: TimeOfDay = initialTime;
+  let currentSeason: Season = 'spring';
   let houseGlowBoost = 0;
   let pagodaGlowBoost = 0;
   let targetPeachAmount = 0.65;
@@ -589,7 +592,7 @@ export function createTownBuilder(
   };
 
   const applyWaterTheme = (): void => {
-    water.setTimeOfDay(currentTime);
+    water.setTimeOfDay(currentTime, currentSeason);
 
     if (currentTime === 'day') {
       terrainMats.bankGlowMat.opacity = 0;
@@ -608,7 +611,8 @@ export function createTownBuilder(
 
   const applyPeachClusters = (amount: number): void => {
     const clamped = THREE.MathUtils.clamp(amount, 0, 1);
-    const clusterScale = 0.28 + clamped * 0.98;
+    const morph = SEASON_PRESETS[currentSeason].morphology;
+    const clusterScale = (0.28 + clamped * 0.98) * morph.peachClusterScale;
     for (let i = 0; i < blossomClusters.length; i += 1) {
       const cluster = blossomClusters[i];
       if (!cluster) {
@@ -624,11 +628,43 @@ export function createTownBuilder(
     }
   };
 
+  const applySeasonalMorphology = (): void => {
+    const morph = SEASON_PRESETS[currentSeason].morphology;
+    applyPeachClusters(currentPeachAmount);
+
+    for (const willow of foliageController.willows) {
+      willow.traverse((obj) => {
+        if (obj.name === 'willow-curtain') {
+          obj.scale.set(morph.willowCurtainScaleX, morph.willowCurtainScaleY, morph.willowCurtainScaleX);
+        }
+      });
+    }
+
+    for (const patch of foliageController.lotusPatches) {
+      patch.traverse((obj) => {
+        if (obj.name === 'lotus-pad') {
+          obj.scale.setScalar(morph.lotusPadScale);
+          obj.updateMatrix();
+        } else if (obj.name === 'lotus-flower') {
+          obj.scale.setScalar(morph.lotusFlowerScale);
+        }
+      });
+      batches.invalidate(patch);
+    }
+  };
+
   const applyTimeOfDay = (timeOfDay: TimeOfDay): void => {
     currentTime = timeOfDay;
     applyWaterTheme();
     applyHouseGlow();
     applyPagodaGlow();
+  };
+
+  const applySeason = (season: Season): void => {
+    currentSeason = season;
+    applyWaterTheme();
+    applySeasonalMorphology();
+    batches.sync();
   };
 
   const setPeachBlossom = (amount: number, immediate = false): void => {
@@ -1180,7 +1216,7 @@ export function createTownBuilder(
     applyWaterTheme();
     applyHouseGlow();
     applyPagodaGlow();
-    applyPeachClusters(currentPeachAmount);
+    applySeasonalMorphology();
 
     batches.sync();
     halos.update();
@@ -1318,6 +1354,7 @@ export function createTownBuilder(
     getGrowthProps: () => growthProps,
     syncVisibilityAndEffects,
     applyTimeOfDay,
+    applySeason,
     setPeachBlossom,
     update,
     dispose,

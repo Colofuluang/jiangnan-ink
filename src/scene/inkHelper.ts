@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { GROUND_GLSL, GROUND_UNIFORMS } from './grounding';
 import {
+  composeSeasonalGrade,
   FIXED_KEY_LIGHT_DIR,
   INK_PALETTE,
+  Season,
+  SEASON_PRESETS,
+  SeasonalRole,
   TIME_PRESETS,
   TimeOfDay,
   WeatherType,
@@ -20,6 +24,7 @@ export interface MatteMaterialOptions {
   emissive?: THREE.ColorRepresentation;
   emissiveMap?: THREE.Texture;
   emissiveIntensity?: number;
+  seasonalRole?: SeasonalRole;
 }
 
 interface StylizedUniformBank {
@@ -33,6 +38,23 @@ interface StylizedUniformBank {
   uHemiBlend: { value: number };
 }
 
+interface SeasonUniformBank {
+  uSeasonGrassTarget: { value: THREE.Color };
+  uSeasonGrassAlt: { value: THREE.Color };
+  uSeasonGrassMix: { value: number };
+  uSeasonWillowTarget: { value: THREE.Color };
+  uSeasonWillowMix: { value: number };
+  uSeasonPeachTarget: { value: THREE.Color };
+  uSeasonPeachAlt: { value: THREE.Color };
+  uSeasonPeachMix: { value: number };
+  uSeasonBambooTarget: { value: THREE.Color };
+  uSeasonBambooMix: { value: number };
+  uSeasonLotusPadTarget: { value: THREE.Color };
+  uSeasonLotusPadMix: { value: number };
+  uSeasonLotusFlowerTint: { value: THREE.Vector3 };
+  uSeasonRoofSnow: { value: number };
+}
+
 const keyLightDirVec = new THREE.Vector3(
   FIXED_KEY_LIGHT_DIR[0],
   FIXED_KEY_LIGHT_DIR[1],
@@ -40,6 +62,7 @@ const keyLightDirVec = new THREE.Vector3(
 ).normalize();
 
 const initialGrade = TIME_PRESETS.day.grade;
+const initialSeasonMat = SEASON_PRESETS.spring.material;
 
 const STYLIZED_UNIFORMS: StylizedUniformBank = {
   uKeyLightDirWorld: { value: keyLightDirVec },
@@ -60,44 +83,246 @@ const STYLIZED_UNIFORMS: StylizedUniformBank = {
   uHemiBlend: { value: initialGrade.hemiBlend },
 };
 
+const SEASON_UNIFORMS: SeasonUniformBank = {
+  uSeasonGrassTarget: { value: new THREE.Color(initialSeasonMat.grassTarget) },
+  uSeasonGrassAlt: { value: new THREE.Color(initialSeasonMat.grassAltTarget) },
+  uSeasonGrassMix: { value: initialSeasonMat.grassMix },
+  uSeasonWillowTarget: { value: new THREE.Color(initialSeasonMat.willowTarget) },
+  uSeasonWillowMix: { value: initialSeasonMat.willowMix },
+  uSeasonPeachTarget: { value: new THREE.Color(initialSeasonMat.peachTarget) },
+  uSeasonPeachAlt: { value: new THREE.Color(initialSeasonMat.peachAltTarget) },
+  uSeasonPeachMix: { value: initialSeasonMat.peachMix },
+  uSeasonBambooTarget: { value: new THREE.Color(initialSeasonMat.bambooTarget) },
+  uSeasonBambooMix: { value: initialSeasonMat.bambooMix },
+  uSeasonLotusPadTarget: {
+    value: new THREE.Color(initialSeasonMat.lotusPadTarget),
+  },
+  uSeasonLotusPadMix: { value: initialSeasonMat.lotusPadMix },
+  uSeasonLotusFlowerTint: {
+    value: new THREE.Vector3(...initialSeasonMat.lotusFlowerTint),
+  },
+  uSeasonRoofSnow: { value: initialSeasonMat.roofSnow },
+};
+
 /**
- * Updates the shared whole-page color grade uniforms across all stylized Jiangnan materials.
+ * Updates the shared whole-page color grade and seasonal uniforms across all stylized Jiangnan materials.
  */
 export function applyStylizedGrade(
   timeOfDay: TimeOfDay,
   weather: WeatherType = 'clear',
+  season: Season = 'spring',
 ): void {
-  const g = TIME_PRESETS[timeOfDay].grade;
-  const isRain = weather === 'rain';
-  const rainTintMul = isRain ? 0.94 : 1.0;
+  const composed = composeSeasonalGrade(timeOfDay, season, weather);
 
   STYLIZED_UNIFORMS.uCoolShadowTint.value.set(
-    g.coolShadow[0],
-    g.coolShadow[1],
-    g.coolShadow[2],
+    composed.coolShadow[0],
+    composed.coolShadow[1],
+    composed.coolShadow[2],
   );
   STYLIZED_UNIFORMS.uGradeTint.value.set(
-    g.tint[0] * rainTintMul,
-    g.tint[1] * rainTintMul,
-    g.tint[2] * (isRain ? 0.97 : 1.0),
+    composed.tint[0],
+    composed.tint[1],
+    composed.tint[2],
   );
   STYLIZED_UNIFORMS.uGradeShade.value.set(
-    g.shade[0],
-    g.shade[1],
-    g.shade[2] * (isRain ? 1.02 : 1.0),
+    composed.shade[0],
+    composed.shade[1],
+    composed.shade[2],
   );
   STYLIZED_UNIFORMS.uGradeLift.value.set(
-    g.lift[0] * (isRain ? 1.08 : 1.0),
-    g.lift[1] * (isRain ? 1.08 : 1.0),
-    g.lift[2] * (isRain ? 1.1 : 1.0),
+    composed.lift[0],
+    composed.lift[1],
+    composed.lift[2],
   );
-  STYLIZED_UNIFORMS.uGradeContrast.value = g.contrast * (isRain ? 0.96 : 1.0);
-  STYLIZED_UNIFORMS.uGradeSaturation.value =
-    g.saturation * (isRain ? 0.93 : 1.0);
-  STYLIZED_UNIFORMS.uHemiBlend.value = g.hemiBlend;
+  STYLIZED_UNIFORMS.uGradeContrast.value = composed.contrast;
+  STYLIZED_UNIFORMS.uGradeSaturation.value = composed.saturation;
+  STYLIZED_UNIFORMS.uHemiBlend.value = composed.hemiBlend;
+
+  const s = SEASON_PRESETS[season].material;
+  SEASON_UNIFORMS.uSeasonGrassTarget.value.set(s.grassTarget);
+  SEASON_UNIFORMS.uSeasonGrassAlt.value.set(s.grassAltTarget);
+  SEASON_UNIFORMS.uSeasonGrassMix.value = s.grassMix;
+  SEASON_UNIFORMS.uSeasonWillowTarget.value.set(s.willowTarget);
+  SEASON_UNIFORMS.uSeasonWillowMix.value = s.willowMix;
+  SEASON_UNIFORMS.uSeasonPeachTarget.value.set(s.peachTarget);
+  SEASON_UNIFORMS.uSeasonPeachAlt.value.set(s.peachAltTarget);
+  SEASON_UNIFORMS.uSeasonPeachMix.value = s.peachMix;
+  SEASON_UNIFORMS.uSeasonBambooTarget.value.set(s.bambooTarget);
+  SEASON_UNIFORMS.uSeasonBambooMix.value = s.bambooMix;
+  SEASON_UNIFORMS.uSeasonLotusPadTarget.value.set(s.lotusPadTarget);
+  SEASON_UNIFORMS.uSeasonLotusPadMix.value = s.lotusPadMix;
+  SEASON_UNIFORMS.uSeasonLotusFlowerTint.value.set(
+    s.lotusFlowerTint[0],
+    s.lotusFlowerTint[1],
+    s.lotusFlowerTint[2],
+  );
+  SEASON_UNIFORMS.uSeasonRoofSnow.value = s.roofSnow;
 }
 
 const STYLIZED_SHADER_CACHE_KEY = 'jiangnan-stylized-diorama-v3-step11';
+
+function buildSeasonalRoleParsGlsl(role: SeasonalRole): string {
+  switch (role) {
+    case 'grass':
+      return /* glsl */ `
+uniform vec3 uSeasonGrassTarget;
+uniform vec3 uSeasonGrassAlt;
+uniform float uSeasonGrassMix;
+`;
+    case 'willow':
+      return /* glsl */ `
+uniform vec3 uSeasonWillowTarget;
+uniform float uSeasonWillowMix;
+`;
+    case 'peach':
+      return /* glsl */ `
+uniform vec3 uSeasonPeachTarget;
+uniform vec3 uSeasonPeachAlt;
+uniform float uSeasonPeachMix;
+`;
+    case 'bamboo':
+      return /* glsl */ `
+uniform vec3 uSeasonBambooTarget;
+uniform float uSeasonBambooMix;
+`;
+    case 'lotusPad':
+      return /* glsl */ `
+uniform vec3 uSeasonLotusPadTarget;
+uniform float uSeasonLotusPadMix;
+`;
+    case 'lotusFlower':
+      return /* glsl */ `
+uniform vec3 uSeasonLotusFlowerTint;
+`;
+    case 'roof':
+      return /* glsl */ `
+uniform float uSeasonRoofSnow;
+`;
+    case 'none':
+    default:
+      return '';
+  }
+}
+
+function buildSeasonalRoleAlbedoGlsl(role: SeasonalRole): string {
+  switch (role) {
+    case 'grass':
+      return /* glsl */ `
+  if ( uSeasonGrassMix > 0.001 ) {
+    float jGrassPatch = 0.5 + 0.5
+      * sin( vJiangnanWorld.x * 0.17 + sin( vJiangnanWorld.z * 0.13 ) * 1.4 )
+      * cos( vJiangnanWorld.z * 0.19 - cos( vJiangnanWorld.x * 0.11 ) );
+    vec3 jGrassTarget = mix( uSeasonGrassTarget, uSeasonGrassAlt, smoothstep( 0.25, 0.78, jGrassPatch ) );
+    float jGrassLuma = dot( jiangnanAlbedo, vec3( 0.2126, 0.7152, 0.0722 ) );
+    vec3 jGrassShaded = jGrassTarget * clamp( jGrassLuma / 0.40, 0.72, 1.24 );
+    jiangnanAlbedo = mix( jiangnanAlbedo, jGrassShaded, uSeasonGrassMix );
+  }
+`;
+    case 'willow':
+      return /* glsl */ `
+  if ( uSeasonWillowMix > 0.001 ) {
+    float jWillowLuma = dot( jiangnanAlbedo, vec3( 0.2126, 0.7152, 0.0722 ) );
+    vec3 jWillowShaded = uSeasonWillowTarget * clamp( jWillowLuma / 0.22, 0.68, 1.30 );
+    jiangnanAlbedo = mix( jiangnanAlbedo, jWillowShaded, uSeasonWillowMix );
+  }
+`;
+    case 'peach':
+      return /* glsl */ `
+  if ( uSeasonPeachMix > 0.001 ) {
+    float jPeachWave = 0.5 + 0.5 * sin( vJiangnanWorld.x * 0.27 + vJiangnanWorld.z * 0.31 );
+    vec3 jPeachTarget = mix( uSeasonPeachTarget, uSeasonPeachAlt, smoothstep( 0.20, 0.80, jPeachWave ) );
+    float jPeachLuma = dot( jiangnanAlbedo, vec3( 0.2126, 0.7152, 0.0722 ) );
+    // Keep dark twigs dark while shifting petal/leaf pigment
+    float jPetalMask = smoothstep( 0.08, 0.24, jPeachLuma );
+    vec3 jPeachShaded = jPeachTarget * clamp( jPeachLuma / 0.52, 0.68, 1.22 );
+    jiangnanAlbedo = mix( jiangnanAlbedo, jPeachShaded, uSeasonPeachMix * jPetalMask );
+  }
+`;
+    case 'bamboo':
+      return /* glsl */ `
+  if ( uSeasonBambooMix > 0.001 ) {
+    float jBambooLuma = dot( jiangnanAlbedo, vec3( 0.2126, 0.7152, 0.0722 ) );
+    vec3 jBambooShaded = uSeasonBambooTarget * clamp( jBambooLuma / 0.16, 0.72, 1.28 );
+    jiangnanAlbedo = mix( jiangnanAlbedo, jBambooShaded, uSeasonBambooMix );
+  }
+`;
+    case 'lotusPad':
+      return /* glsl */ `
+  if ( uSeasonLotusPadMix > 0.001 ) {
+    jiangnanAlbedo = mix( jiangnanAlbedo, uSeasonLotusPadTarget, uSeasonLotusPadMix );
+  }
+`;
+    case 'lotusFlower':
+      return /* glsl */ `
+  jiangnanAlbedo *= uSeasonLotusFlowerTint;
+`;
+    case 'roof':
+      return /* glsl */ `
+  if ( uSeasonRoofSnow > 0.001 ) {
+    vec3 jRoofWorldN = normalize( inverseTransformDirection( geometryNormal, viewMatrix ) );
+    float jRoofUp = smoothstep( 0.30, 0.72, jRoofWorldN.y );
+    // Preserve dark tile grooves while dusting tile crowns & eaves with thin winter snow
+    float jTileLuma = dot( jiangnanAlbedo, vec3( 0.2126, 0.7152, 0.0722 ) );
+    float jRibCrown = smoothstep( 0.032, 0.115, jTileLuma );
+    float jSnowDrift = 0.80 + 0.20 * sin( vJiangnanWorld.x * 0.41 + vJiangnanWorld.z * 0.37 ) * cos( vJiangnanWorld.z * 0.29 - vJiangnanWorld.x * 0.23 );
+    float jSnowAmt = clamp( jRoofUp * ( 0.26 + 0.74 * jRibCrown ) * jSnowDrift * uSeasonRoofSnow, 0.0, 0.66 );
+    vec3 jSnowAlbedo = vec3( 0.76, 0.81, 0.85 );
+    jiangnanAlbedo = mix( jiangnanAlbedo, jSnowAlbedo, jSnowAmt );
+  }
+`;
+    case 'none':
+    default:
+      return '';
+  }
+}
+
+function buildStylizedOutgoingGlsl(role: SeasonalRole): string {
+  const seasonalAlbedo = buildSeasonalRoleAlbedoGlsl(role);
+  return /* glsl */ `
+  float jiangnanKeyShadow = 1.0;
+  #if defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS > 0 )
+    if ( receiveShadow ) {
+      DirectionalLightShadow jShadowCfg = directionalLightShadows[ 0 ];
+      jiangnanKeyShadow = getShadow(
+        directionalShadowMap[ 0 ],
+        jShadowCfg.shadowMapSize,
+        jShadowCfg.shadowIntensity,
+        jShadowCfg.shadowBias,
+        jShadowCfg.shadowRadius,
+        vDirectionalShadowCoord[ 0 ]
+      );
+    }
+  #endif
+
+  float jiangnanGround = groundingDarkness(vJiangnanWorld, inverseTransformDirection(geometryNormal, viewMatrix).y);
+  jiangnanKeyShadow = min(jiangnanKeyShadow, 1.0 - jiangnanGround * 0.8);
+  vec3 jiangnanAlbedo = diffuseColor.rgb;
+  ${seasonalAlbedo}
+  vec3 jiangnanGraded = evalJiangnanStylizedSurface(
+    jiangnanAlbedo,
+    geometryNormal,
+    jiangnanKeyShadow
+  );
+
+  jiangnanGraded *= mix(vec3(1.0), vec3(0.79, 0.85, 0.94), jiangnanGround);
+
+  // Subtle warm waterfront point-light spill at dusk/night (view-space normal & light vector)
+  vec3 jiangnanWarmSpill = vec3( 0.0 );
+  #if ( NUM_POINT_LIGHTS > 0 )
+    PointLight jPtLight;
+    IncidentLight jPtInc;
+    for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+      jPtLight = pointLights[ i ];
+      getPointLightInfo( jPtLight, geometryPosition, jPtInc );
+      float jPtNdotL = max( dot( geometryNormal, jPtInc.direction ), 0.0 );
+      jiangnanWarmSpill += jiangnanAlbedo * jPtInc.color * ( jPtNdotL * 0.22 );
+    }
+  #endif
+
+  // Emissive (lattice windows, red eaves lanterns, pagoda & river lanterns) is added AFTER night grade darkening
+  vec3 outgoingLight = jiangnanGraded + jiangnanWarmSpill + totalEmissiveRadiance;
+`;
+}
 
 const STYLIZED_PARS_GLSL = /* glsl */ `
 uniform vec3 uKeyLightDirWorld;
@@ -162,57 +387,22 @@ vec3 evalJiangnanStylizedSurface(
 }
 `;
 
-const STYLIZED_OUTGOING_GLSL = /* glsl */ `
-  float jiangnanKeyShadow = 1.0;
-  #if defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS > 0 )
-    if ( receiveShadow ) {
-      DirectionalLightShadow jShadowCfg = directionalLightShadows[ 0 ];
-      jiangnanKeyShadow = getShadow(
-        directionalShadowMap[ 0 ],
-        jShadowCfg.shadowMapSize,
-        jShadowCfg.shadowIntensity,
-        jShadowCfg.shadowBias,
-        jShadowCfg.shadowRadius,
-        vDirectionalShadowCoord[ 0 ]
-      );
-    }
-  #endif
-
-  float jiangnanGround = groundingDarkness(vJiangnanWorld, inverseTransformDirection(geometryNormal, viewMatrix).y);
-  jiangnanKeyShadow = min(jiangnanKeyShadow, 1.0 - jiangnanGround * 0.8);
-  vec3 jiangnanGraded = evalJiangnanStylizedSurface(
-    diffuseColor.rgb,
-    geometryNormal,
-    jiangnanKeyShadow
-  );
-
-  jiangnanGraded *= mix(vec3(1.0), vec3(0.79, 0.85, 0.94), jiangnanGround);
-
-  // Subtle warm waterfront point-light spill at dusk/night (view-space normal & light vector)
-  vec3 jiangnanWarmSpill = vec3( 0.0 );
-  #if ( NUM_POINT_LIGHTS > 0 )
-    PointLight jPtLight;
-    IncidentLight jPtInc;
-    for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
-      jPtLight = pointLights[ i ];
-      getPointLightInfo( jPtLight, geometryPosition, jPtInc );
-      float jPtNdotL = max( dot( geometryNormal, jPtInc.direction ), 0.0 );
-      jiangnanWarmSpill += diffuseColor.rgb * jPtInc.color * ( jPtNdotL * 0.22 );
-    }
-  #endif
-
-  // Emissive (lattice windows, red eaves lanterns, pagoda & river lanterns) is added AFTER night grade darkening
-  vec3 outgoingLight = jiangnanGraded + jiangnanWarmSpill + totalEmissiveRadiance;
-`;
-
 /**
  * Original stylized gouache-and-ink diorama material factory:
  * replaces standard PBR diffuse/specular accumulation with 5-band stepped directional lighting,
- * cool blue-violet shadow pigment shift, and whole-page day/dusk/night color grading.
+ * cool blue-violet shadow pigment shift, and whole-page day/dusk/night + seasonal color grading.
  */
 export function createMatteMaterial(
   options: MatteMaterialOptions,
 ): THREE.MeshStandardMaterial {
+  const seasonalRole: SeasonalRole = options.seasonalRole ?? 'none';
+  const cacheKey =
+    seasonalRole === 'none'
+      ? STYLIZED_SHADER_CACHE_KEY
+      : `${STYLIZED_SHADER_CACHE_KEY}:${seasonalRole}`;
+  const seasonalParsGlsl = buildSeasonalRoleParsGlsl(seasonalRole);
+  const outgoingGlsl = buildStylizedOutgoingGlsl(seasonalRole);
+
   const mat = new THREE.MeshStandardMaterial({
     color: options.color ?? '#ffffff',
     map: options.map ?? null,
@@ -230,7 +420,7 @@ export function createMatteMaterial(
     emissiveIntensity: options.emissiveIntensity ?? 1.0,
   });
 
-  mat.customProgramCacheKey = (): string => STYLIZED_SHADER_CACHE_KEY;
+  mat.customProgramCacheKey = (): string => cacheKey;
 
   mat.onBeforeCompile = (shader): void => {
     Object.assign(shader.uniforms, GROUND_UNIFORMS);
@@ -249,15 +439,18 @@ export function createMatteMaterial(
     shader.uniforms.uGradeContrast = STYLIZED_UNIFORMS.uGradeContrast;
     shader.uniforms.uGradeSaturation = STYLIZED_UNIFORMS.uGradeSaturation;
     shader.uniforms.uHemiBlend = STYLIZED_UNIFORMS.uHemiBlend;
+    if (seasonalRole !== 'none') {
+      Object.assign(shader.uniforms, SEASON_UNIFORMS);
+    }
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\nvarying vec3 vJiangnanWorld;\n${GROUND_GLSL}\n${STYLIZED_PARS_GLSL}`,
+        `#include <common>\nvarying vec3 vJiangnanWorld;\n${GROUND_GLSL}\n${STYLIZED_PARS_GLSL}\n${seasonalParsGlsl}`,
       )
       .replace(
         'vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;',
-        STYLIZED_OUTGOING_GLSL,
+        outgoingGlsl,
       );
   };
 

@@ -41,8 +41,11 @@ import { createDiorama } from './scene/diorama';
 import { createGrounding } from './scene/grounding';
 import { createLighting } from './scene/lighting';
 import {
+  hasSeasonDebugParam,
+  parseSeason,
   parseTimeOfDay,
   parseWeather,
+  Season,
   TimeOfDay,
   WeatherType,
 } from './style/palette';
@@ -151,6 +154,8 @@ declare global {
         recoveredFromError: boolean;
       };
       getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
+      getSeason: () => Season;
+      setSeason: (next: Season) => void;
       getPeopleStats: () => PeopleBatchStats | null;
       getSceneryStats: () => {
         hits: readonly SceneHit[];
@@ -331,6 +336,9 @@ function bootstrap(): void {
   const peopleParam = parsePeopleParam(params.get('people'));
   const peopleCountParam = parsePeopleCountParam(params.get('peopleCount'));
   const seedParam = params.get('seed');
+  const rawSeasonParam = params.get('season');
+  const hasSeasonParam = hasSeasonDebugParam(rawSeasonParam);
+  let season: Season = parseSeason(rawSeasonParam);
   let timeOfDay: TimeOfDay = parseTimeOfDay(params.get('time'));
   let weather: WeatherType = parseWeather(params.get('weather'));
   let viewMode: ViewMode = camName === 'overview' ? 'overview' : 'bridge';
@@ -348,6 +356,7 @@ function bootstrap(): void {
     scenerySession.persistAllowed,
     townParam,
     peopleParam,
+    rawSeasonParam,
   );
   let scenerySave: ScenerySaveData = scenerySession.data;
   let activeSceneIds: ReadonlySet<SceneId> = new Set<SceneId>();
@@ -442,6 +451,12 @@ function bootstrap(): void {
     },
   );
   watercraft.setRoutes(townBuilder.getResolvedTown().waterRoutes);
+  if (season !== 'spring') {
+    atmosphere.apply(timeOfDay, weather, season);
+    diorama.apply(timeOfDay, season);
+    lighting.apply(timeOfDay, weather, season);
+    townBuilder.applySeason(season);
+  }
   grounding = createGrounding(renderer, townBuilder.rootGroup, watercraft.group);
   grounding.setTimeOfDay(timeOfDay);
 
@@ -663,7 +678,7 @@ function bootstrap(): void {
     worldHistory = nextHistory;
     townBuilder.rebuild(worldHistory.present, highlightCell);
     refreshSceneryState();
-    if (persist && townParam === null && peopleParam === null) {
+    if (persist && !hasSeasonParam && townParam === null && peopleParam === null) {
       saveWorld(worldHistory.present);
     }
   };
@@ -734,10 +749,11 @@ function bootstrap(): void {
   };
 
   const applyEnvironment = (): void => {
-    atmosphere.apply(timeOfDay, weather);
-    diorama.apply(timeOfDay);
-    lighting.apply(timeOfDay, weather);
+    atmosphere.apply(timeOfDay, weather, season);
+    diorama.apply(timeOfDay, season);
+    lighting.apply(timeOfDay, weather, season);
     townBuilder.applyTimeOfDay(timeOfDay);
+    townBuilder.applySeason(season);
     grounding?.setTimeOfDay(timeOfDay);
     watercraft.setTimeOfDay(timeOfDay);
     peopleController?.setTimeOfDay(timeOfDay);
@@ -942,7 +958,7 @@ function bootstrap(): void {
     if (base && finalWorld && finalWorld !== base) {
       worldHistory = pushHistory(worldHistory, finalWorld);
       refreshSceneryState();
-      if (townParam === null && peopleParam === null) {
+      if (!hasSeasonParam && townParam === null && peopleParam === null) {
         saveWorld(worldHistory.present);
       }
       grounding?.requestBake();
@@ -1190,6 +1206,11 @@ function bootstrap(): void {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
     }),
+    getSeason: () => season,
+    setSeason: (next: Season) => {
+      season = parseSeason(next);
+      applyEnvironment();
+    },
     getPeopleStats: () =>
       residentSystem
         ? residentSystem.getStats().batchStats

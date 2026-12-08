@@ -55,7 +55,7 @@ function patch(root: THREE.Group, name: string, at: (u: number, v: number) => Po
 }
 
 function tileMaterial(mats: ReturnType<typeof resolveHouseVariantView>): THREE.MeshStandardMaterial {
-  return createMatteMaterial({ map: mats.baseTileTex, color: mats.slopeTint, roughness: 0.91, side: THREE.DoubleSide });
+  return createMatteMaterial({ map: mats.baseTileTex, color: mats.slopeTint, roughness: 0.91, side: THREE.DoubleSide, seasonalRole: 'roof' });
 }
 
 /** 卷棚: smooth round crown, open flush ends, no hard main ridge. */
