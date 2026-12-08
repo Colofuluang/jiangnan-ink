@@ -13,6 +13,11 @@ export const INK_PALETTE = {
   canalWater: '#82a7a1',
   canalBed: '#536c69',
   cinnabar: '#b84438',
+  /** Traditional low-saturation mineral pigments for restrained architectural accents (Step 19). */
+  mineralAzurite: '#496b7d',   // 石青
+  mineralMalachite: '#557a67', // 石绿
+  mineralOchre: '#9e6744',     // 赭石
+  mineralCinnabar: '#a84237',  // 朱砂
 } as const;
 
 /**

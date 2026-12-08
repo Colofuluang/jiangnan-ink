@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
+import { INK_PALETTE } from '../style/palette';
 import { CELL_SIZE } from '../world/grid';
 import type { ResolvedJiangnanBuilding } from '../world/resolver';
 import {
@@ -177,14 +178,25 @@ function suspendedLantern(root: THREE.Group, x: number, y: number, z: number, ce
 function wineBanner(root: THREE.Group, mats: SharedHouseMaterials): void {
   const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 640;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#e8d8b3'; ctx.fillRect(0, 0, 256, 640);
-  ctx.strokeStyle = '#8d3e32'; ctx.lineWidth = 12; ctx.strokeRect(12, 12, 232, 616);
-  ctx.fillStyle = '#543d30'; ctx.textAlign = 'center'; ctx.font = 'bold 134px Songti SC, serif';
-  ctx.fillText('茶', 128, 205); ctx.fillText('酒', 128, 415);
-  ctx.font = '42px Songti SC, serif'; ctx.fillText('江 南', 128, 550);
+  ctx.fillStyle = '#ece2cc'; ctx.fillRect(0, 0, 256, 640);
+  // Restrained mineral pigment framing: ochre outer hem + azurite inner rule + cinnabar seal
+  ctx.fillStyle = INK_PALETTE.mineralCinnabar;
+  ctx.fillRect(0, 0, 256, 36);
+  ctx.fillRect(0, 604, 256, 36);
+  ctx.strokeStyle = INK_PALETTE.mineralOchre; ctx.lineWidth = 12; ctx.strokeRect(12, 42, 232, 556);
+  ctx.strokeStyle = INK_PALETTE.mineralAzurite; ctx.lineWidth = 4; ctx.strokeRect(24, 54, 208, 532);
+  ctx.fillStyle = '#3d2d25'; ctx.textAlign = 'center'; ctx.font = 'bold 132px Songti SC, serif';
+  ctx.fillText('茶', 128, 212); ctx.fillText('酒', 128, 412);
+  ctx.fillStyle = INK_PALETTE.mineralAzurite;
+  ctx.font = 'bold 42px Songti SC, serif'; ctx.fillText('江 南', 128, 540);
+  // Tiny cinnabar seal stamp
+  ctx.fillStyle = INK_PALETTE.mineralCinnabar;
+  ctx.fillRect(192, 496, 26, 26);
   const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
   const material = createMatteMaterial({ map: tex, side: THREE.DoubleSide, roughness: 1 });
+  const ochreMat = createMatteMaterial({ color: INK_PALETTE.mineralOchre, roughness: 0.9 });
   box(root, [0.1, 0.1, 1.25], [3.20, 4.55, 2.85], mats.darkWoodMat);
+  box(root, [0.74, 0.08, 0.08], [3.20, 4.49, 3.32], ochreMat, 'wine-banner-rod');
   box(root, [0.65, 1.65, 0.025], [3.20, 3.65, 3.32], material, 'vertical-wine-banner');
 }
 
@@ -201,13 +213,18 @@ export function buildJiangnanBuilding(spec: ResolvedJiangnanBuilding, shared: Sh
       break;
     }
     case 'operaStage': {
+      const cinnabarMat = createMatteMaterial({ color: INK_PALETTE.mineralCinnabar, roughness: 0.88 });
+      const azuriteMat = createMatteMaterial({ color: INK_PALETTE.mineralAzurite, roughness: 0.9 });
+      const malachiteMat = createMatteMaterial({ color: INK_PALETTE.mineralMalachite, roughness: 0.9 });
+      const ochreMat = createMatteMaterial({ color: INK_PALETTE.mineralOchre, roughness: 0.9 });
+
       box(root, [5.7, 0.55, 4.75], [0, 0.24, 0], mats.plinthMat, 'bluestone-stage-base');
-      box(root, [5.55, 0.16, 4.6], [0, 0.59, 0], mats.woodTrimMat);
-      box(root, [5.4, 2.75, 0.18], [0, 2.02, -1.95], mats.lacquerRedMat);
+      box(root, [5.55, 0.16, 4.6], [0, 0.59, 0], ochreMat, 'stage-ochre-deck');
+      box(root, [5.4, 2.75, 0.18], [0, 2.02, -1.95], cinnabarMat);
       box(root, [3.8, 2.35, 0.07], [0, 2.0, -1.83], mats.darkWoodMat);
       box(root, [1.4, 1.85, 0.08], [0, 2.12, -1.77], mats.windowMat, 'stage-lattice-window');
       for (const x of [-2.4, 2.4]) for (const z of [-1.7, 1.7]) {
-        const column = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.17, 3.32, 12), mats.lacquerRedMat);
+        const column = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.17, 3.32, 12), cinnabarMat);
         column.name = 'stage-column'; column.position.set(x, 2.31, z); column.castShadow = true; root.add(column);
         box(root, [0.43, 0.23, 0.43], [x, 0.76, z], mats.plinthMat);
       }
@@ -215,7 +232,13 @@ export function buildJiangnanBuilding(spec: ResolvedJiangnanBuilding, shared: Sh
         const rail = new THREE.Group(); beautyBench(rail, 3.5, 0, mats);
         rail.rotation.y = Math.PI / 2; rail.position.set(sign * 2.53, 0, 0); root.add(rail);
       }
-      for (const z of [-1.7, 1.7]) box(root, [5.0, 0.23, 0.23], [0, 3.89, z], mats.lacquerRedMat);
+      for (const z of [-1.7, 1.7]) box(root, [5.0, 0.23, 0.23], [0, 3.89, z], cinnabarMat);
+      // Restrained azurite (石青) & malachite (石绿) painted lintel accents (额枋彩画) under front eave
+      box(root, [2.1, 0.24, 0.28], [0, 3.63, 1.7], azuriteMat, 'stage-azurite-lintel');
+      for (const sx of [-1.55, 1.55] as const) {
+        box(root, [0.92, 0.2, 0.26], [sx, 3.63, 1.7], malachiteMat, 'stage-malachite-lintel');
+      }
+      box(root, [1.94, 0.06, 0.3], [0, 3.51, 1.7], ochreMat, 'stage-ochre-trim');
       stageRoof(root, mats);
       for (const x of [-2.4, 2.4]) suspendedLantern(root, x, 3.25, 1.72, 3.775, mats);
       break;

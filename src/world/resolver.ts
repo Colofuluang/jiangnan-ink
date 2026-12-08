@@ -28,6 +28,14 @@ export interface ResolvedBankEdge {
   readonly horizontal: boolean;
 }
 
+export interface ResolvedPavingStrip {
+  readonly kind: 'stone' | 'gravel';
+  readonly offsetX: number;
+  readonly offsetZ: number;
+  readonly width: number;
+  readonly depth: number;
+}
+
 export interface ResolvedBankCell {
   readonly col: number;
   readonly row: number;
@@ -37,6 +45,20 @@ export interface ResolvedBankCell {
   readonly surface: 'grass' | 'stone';
   readonly waterEdges: readonly ResolvedBankEdge[];
   readonly curbEdges: readonly ResolvedBankEdge[];
+  readonly pavingStrips: readonly ResolvedPavingStrip[];
+}
+
+export type LifePropKind = 'waterVat' | 'bambooFence' | 'dryingPole' | 'stoneBench';
+
+export interface ResolvedLifeProp {
+  readonly kind: LifePropKind;
+  readonly col: number;
+  readonly row: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly rotY: number;
+  readonly seed: number;
 }
 
 export interface ResolvedWatersideStair {
@@ -198,6 +220,7 @@ export interface ResolvedJiangnanTown {
   readonly courtyardWalls: readonly ResolvedCourtyardWall[];
   readonly pagodas: readonly ResolvedPagoda[];
   readonly foliage: readonly ResolvedFoliageItem[];
+  readonly props: readonly ResolvedLifeProp[];
   readonly waterRoutes: ResolvedWaterRoutes;
 }
 
@@ -689,47 +712,104 @@ function resolveBanksAndStairs(
   ];
 
   const paved = new Set<string>();
+  /** Directions from which a building faces INTO this lane cell (e.g. 'W' means a building to the west faces east into this cell). */
+  const laneFromDirs = new Map<string, Set<Facing>>();
+  /** Front threshold direction on a building's own cell so doorway meets the lane with zero gap. */
+  const buildingFrontDir = new Map<string, Facing>();
+  /** Bridgehead & dock bank cells + the direction of the water/bridge edge they connect to. */
+  const approachDirs = new Map<string, Set<Facing>>();
+  const paifangCells = new Map<string, Facing>();
+
+  const addDir = (map: Map<string, Set<Facing>>, key: string, dir: Facing): void => {
+    let set = map.get(key);
+    if (!set) {
+      set = new Set<Facing>();
+      map.set(key, set);
+    }
+    set.add(dir);
+  };
+  const oppositeFacing = (f: Facing): Facing =>
+    f === 'E' ? 'W' : f === 'W' ? 'E' : f === 'S' ? 'N' : 'S';
+
   for (const cell of world.cells) {
     if (cell.structure.type === 'paifang' && cell.terrain === 'stoneBank') {
-      paved.add(cellKey(cell.col, cell.row));
+      const k = cellKey(cell.col, cell.row);
+      paved.add(k);
+      paifangCells.set(k, cell.structure.facing ?? 'S');
     }
     if ((cell.structure.type === 'house' || isJiangnanBuilding(cell.structure.type)) && cell.terrain === 'stoneBank') {
       // Occupied footprints and the next front-facing cell form the street; back gardens stay soft.
-      paved.add(cellKey(cell.col, cell.row));
+      const kSelf = cellKey(cell.col, cell.row);
+      paved.add(kSelf);
       const facing = cell.structure.facing ?? (isJiangnanBuilding(cell.structure.type) ? 'S' : 'E');
+      buildingFrontDir.set(kSelf, facing);
       const dc = facing === 'E' ? 1 : facing === 'W' ? -1 : 0;
       const dr = facing === 'S' ? 1 : facing === 'N' ? -1 : 0;
+      const fromDir = oppositeFacing(facing);
       if (cell.structure.type === 'teahouse') {
         for (const p of getStructureFootprint(cell.col, cell.row, cell.structure)) {
-          paved.add(cellKey(p.col, p.row)); paved.add(cellKey(p.col + dc, p.row + dr));
+          const pk = cellKey(p.col, p.row);
+          const fk = cellKey(p.col + dc, p.row + dr);
+          paved.add(pk);
+          paved.add(fk);
+          buildingFrontDir.set(pk, facing);
+          addDir(laneFromDirs, fk, fromDir);
         }
       }
       const halfSpan = cell.structure.spanCells === 2 ? 1 : 0;
       for (let along = -halfSpan; along <= halfSpan; along++) {
-        paved.add(cellKey(cell.col + dc + (dr ? along : 0), cell.row + dr + (dc ? along : 0)));
+        const fk = cellKey(cell.col + dc + (dr ? along : 0), cell.row + dr + (dc ? along : 0));
+        paved.add(fk);
+        addDir(laneFromDirs, fk, fromDir);
       }
     }
   }
   for (const key of bridgeCellKeys) {
     const { col, row } = parseKey(key);
-    for (const [dc, dr] of CARDINAL_DIRS) paved.add(cellKey(col + dc, row + dr));
+    for (const [dc, dr] of CARDINAL_DIRS) {
+      const bk = cellKey(col + dc, row + dr);
+      paved.add(bk);
+      const toBridge: Facing = dc === 1 ? 'W' : dc === -1 ? 'E' : dr === 1 ? 'N' : 'S';
+      addDir(approachDirs, bk, toBridge);
+    }
   }
   for (const cell of world.cells) {
     const st = cell.structure.type;
     if (st === 'zigzagBridge' || st === 'flatBridge') {
       const ctx = resolveFootBridgeContext(world, cell.col, cell.row, cell.structure.facing ?? 'S');
       if (ctx.orientation === 'EW') {
-        paved.add(cellKey(cell.col - 1, cell.row));
-        paved.add(cellKey(cell.col + 1, cell.row));
+        const lk = cellKey(cell.col - 1, cell.row);
+        const rk = cellKey(cell.col + 1, cell.row);
+        paved.add(lk);
+        paved.add(rk);
+        addDir(approachDirs, lk, 'E');
+        addDir(approachDirs, rk, 'W');
       } else {
-        paved.add(cellKey(cell.col, cell.row - 1));
-        paved.add(cellKey(cell.col, cell.row + 1));
+        const nk = cellKey(cell.col, cell.row - 1);
+        const sk = cellKey(cell.col, cell.row + 1);
+        paved.add(nk);
+        paved.add(sk);
+        addDir(approachDirs, nk, 'S');
+        addDir(approachDirs, sk, 'N');
       }
     } else if (st === 'dock') {
       const dockCtx = resolveDockContext(world, cell.col, cell.row, cell.structure.facing ?? 'S');
-      paved.add(cellKey(dockCtx.bankCol, dockCtx.bankRow));
+      const dk = cellKey(dockCtx.bankCol, dockCtx.bankRow);
+      paved.add(dk);
+      const toDock: Facing =
+        cell.col > dockCtx.bankCol
+          ? 'E'
+          : cell.col < dockCtx.bankCol
+            ? 'W'
+            : cell.row > dockCtx.bankRow
+              ? 'S'
+              : 'N';
+      addDir(approachDirs, dk, toDock);
     }
   }
+
+  const isGardenFeature = (st: CellStructure['type']): boolean =>
+    st === 'pavilion' || st === 'taihuRock' || st === 'stoneLantern' || st === 'bamboo';
 
   for (const cell of world.cells) {
     if (cell.terrain !== 'stoneBank') {
@@ -749,15 +829,143 @@ function resolveBanksAndStairs(
       }
     }
 
+    const k = cellKey(cell.col, cell.row);
+    const strips: ResolvedPavingStrip[] = [];
+    const half = CELL_SIZE * 0.5;
+
+    // 1. Narrow waterside embankment bluestone coping band (1.35m along each water edge)
+    //    Replaces full 6x6 waterfront "parking lot" slabs while keeping embankment edge crisp.
+    for (const edge of waterEdges) {
+      const bandW = 1.35;
+      if (edge.horizontal) {
+        strips.push({
+          kind: 'stone',
+          offsetX: 0,
+          offsetZ: edge.dr * (half - bandW * 0.5),
+          width: CELL_SIZE,
+          depth: bandW,
+        });
+      } else {
+        strips.push({
+          kind: 'stone',
+          offsetX: edge.dc * (half - bandW * 0.5),
+          offsetZ: 0,
+          width: bandW,
+          depth: CELL_SIZE,
+        });
+      }
+    }
+
+    // 2. Bridgehead & dock stone approach aprons (2.8m wide, flush to bridge/dock edge, zero gap)
+    const approaches = approachDirs.get(k);
+    if (approaches) {
+      const hasEW = approaches.has('E') || approaches.has('W');
+      const hasNS = approaches.has('N') || approaches.has('S');
+      if (hasEW) {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: 0, width: CELL_SIZE, depth: 2.8 });
+      }
+      if (hasNS) {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: 0, width: 2.8, depth: CELL_SIZE });
+      }
+    }
+
+    // 3. Paifang archway passage strip (2.6m wide aligned with street passage)
+    const pfFacing = paifangCells.get(k);
+    if (pfFacing) {
+      if (pfFacing === 'E' || pfFacing === 'W') {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: 0, width: CELL_SIZE, depth: 2.6 });
+      } else {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: 0, width: 2.6, depth: CELL_SIZE });
+      }
+    }
+
+    // 4. Narrow house-front bluestone lane strip (~2.3m = ~38% of 6m cell, hugging building side)
+    const fromDirs = laneFromDirs.get(k);
+    if (fromDirs && cell.structure.type === 'none') {
+      const laneW = 2.3;
+      if (fromDirs.has('W') && fromDirs.has('E')) {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: 0, width: 2.6, depth: CELL_SIZE });
+      } else if (fromDirs.has('W')) {
+        strips.push({ kind: 'stone', offsetX: -(half - laneW * 0.5), offsetZ: 0, width: laneW, depth: CELL_SIZE });
+      } else if (fromDirs.has('E')) {
+        strips.push({ kind: 'stone', offsetX: half - laneW * 0.5, offsetZ: 0, width: laneW, depth: CELL_SIZE });
+      }
+      if (fromDirs.has('N') && fromDirs.has('S')) {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: 0, width: CELL_SIZE, depth: 2.6 });
+      } else if (fromDirs.has('N')) {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: -(half - laneW * 0.5), width: CELL_SIZE, depth: laneW });
+      } else if (fromDirs.has('S')) {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: half - laneW * 0.5, width: CELL_SIZE, depth: laneW });
+      }
+    }
+
+    // 5. House doorway threshold margin (1.15m on front edge ONLY — houses sit on grass/earth, NOT a 6x6 stone platform!)
+    const frontDir = buildingFrontDir.get(k);
+    if (frontDir) {
+      const threshW = 1.15;
+      if (frontDir === 'E') {
+        strips.push({ kind: 'stone', offsetX: half - threshW * 0.5, offsetZ: 0, width: threshW, depth: CELL_SIZE });
+      } else if (frontDir === 'W') {
+        strips.push({ kind: 'stone', offsetX: -(half - threshW * 0.5), offsetZ: 0, width: threshW, depth: CELL_SIZE });
+      } else if (frontDir === 'S') {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: half - threshW * 0.5, width: CELL_SIZE, depth: threshW });
+      } else {
+        strips.push({ kind: 'stone', offsetX: 0, offsetZ: -(half - threshW * 0.5), width: CELL_SIZE, depth: threshW });
+      }
+    }
+
+    // 6. Connected crushed-gravel garden footpaths (碎石小径, 1.35m wide)
+    //    Connects center cleanly toward adjacent garden features & lanes (no abrupt floating rectangles).
+    if (cell.structure.type === 'none' && !approaches && !pfFacing) {
+      const pathW = 1.35;
+      const gardenArms: Array<readonly [number, number]> = [];
+      let hasGardenAdj = false;
+      for (const [dc, dr] of CARDINAL_DIRS) {
+        const nb = getCell(world, cell.col + dc, cell.row + dr);
+        if (!nb || nb.terrain !== 'stoneBank') continue;
+        const nbKey = cellKey(nb.col, nb.row);
+        if (isGardenFeature(nb.structure.type)) {
+          hasGardenAdj = true;
+          gardenArms.push([dc, dr]);
+        } else if (paved.has(nbKey) && nb.structure.type === 'none') {
+          gardenArms.push([dc, dr]);
+        }
+      }
+      if (hasGardenAdj && gardenArms.length > 0) {
+        // Central gravel hub + half-cell arms toward each connected garden/lane edge
+        strips.push({ kind: 'gravel', offsetX: 0, offsetZ: 0, width: pathW, depth: pathW });
+        for (const [dc, dr] of gardenArms) {
+          if (dc !== 0) {
+            strips.push({
+              kind: 'gravel',
+              offsetX: dc * (half * 0.5),
+              offsetZ: 0,
+              width: half,
+              depth: pathW,
+            });
+          } else {
+            strips.push({
+              kind: 'gravel',
+              offsetX: 0,
+              offsetZ: dr * (half * 0.5),
+              width: pathW,
+              depth: half,
+            });
+          }
+        }
+      }
+    }
+
     banks.push({
       col: cell.col,
       row: cell.row,
       x,
       z,
       isWaterfront,
-      surface: isWaterfront || paved.has(cellKey(cell.col, cell.row)) ? 'stone' : 'grass',
+      surface: isWaterfront || paved.has(k) ? 'stone' : 'grass',
       waterEdges,
       curbEdges,
+      pavingStrips: strips,
     });
   }
 
@@ -2258,6 +2466,7 @@ export function resolveJiangnanTown(
     });
   }
   const foliage = resolveFoliage(world, isletByCellKey);
+  const props = resolveLifeProps(world, banks, stairs, bridgeCellKeys);
   const waterRoutes = resolveWaterRoutes(world, bridgeCellKeys, dockBerths);
 
   return {
@@ -2271,6 +2480,165 @@ export function resolveJiangnanTown(
     courtyardWalls,
     pagodas,
     foliage,
+    props,
     waterRoutes,
   };
+}
+
+/**
+ * Deterministic sparse placement of everyday Jiangnan life props (Step 19 R4):
+ * waterVat (水缸), bambooFence (竹篱), dryingPole (晾衣竿), stoneBench (石凳).
+ * Strictly avoids building footprints, doorways, bridgeheads, docks, stairs & water edges.
+ */
+function resolveLifeProps(
+  world: JiangnanWorld,
+  banks: readonly ResolvedBankCell[],
+  stairs: readonly ResolvedWatersideStair[],
+  bridgeCellKeys: Set<string>,
+): ResolvedLifeProp[] {
+  const props: ResolvedLifeProp[] = [];
+  const occupiedFootprints = new Set<string>();
+  const blockedCells = new Set<string>();
+
+  for (const s of stairs) {
+    blockedCells.add(cellKey(s.col, s.row));
+  }
+  for (const key of bridgeCellKeys) {
+    const { col, row } = parseKey(key);
+    for (const [dc, dr] of CARDINAL_DIRS) {
+      blockedCells.add(cellKey(col + dc, row + dr));
+    }
+  }
+  for (const cell of world.cells) {
+    const st = cell.structure.type;
+    if (st !== 'none') {
+      for (const p of getStructureFootprint(cell.col, cell.row, cell.structure)) {
+        occupiedFootprints.add(cellKey(p.col, p.row));
+      }
+    }
+    if (st === 'zigzagBridge' || st === 'flatBridge') {
+      const ctx = resolveFootBridgeContext(world, cell.col, cell.row, cell.structure.facing ?? 'S');
+      if (ctx.orientation === 'EW') {
+        blockedCells.add(cellKey(cell.col - 1, cell.row));
+        blockedCells.add(cellKey(cell.col + 1, cell.row));
+      } else {
+        blockedCells.add(cellKey(cell.col, cell.row - 1));
+        blockedCells.add(cellKey(cell.col, cell.row + 1));
+      }
+    } else if (st === 'dock') {
+      const dockCtx = resolveDockContext(world, cell.col, cell.row, cell.structure.facing ?? 'S');
+      blockedCells.add(cellKey(dockCtx.bankCol, dockCtx.bankRow));
+    } else if (st === 'paifang') {
+      blockedCells.add(cellKey(cell.col, cell.row));
+    }
+  }
+
+  for (const bank of banks) {
+    const k = cellKey(bank.col, bank.row);
+    if (occupiedFootprints.has(k) || blockedCells.has(k)) {
+      continue;
+    }
+
+    // Check neighboring buildings (houses / teahouse / operaStage / courtyardWall) & gardens
+    let houseDir: readonly [number, number] | null = null;
+    let isDoorwayFront = false;
+    let hasGardenNeighbor = false;
+    for (const [dc, dr] of CARDINAL_DIRS) {
+      const nb = getCell(world, bank.col + dc, bank.row + dr);
+      if (!nb) continue;
+      const st = nb.structure.type;
+      if (st === 'house' || st === 'teahouse' || st === 'operaStage' || st === 'courtyardWall') {
+        if (!houseDir) houseDir = [dc, dr];
+        const f = nb.structure.facing ?? 'E';
+        const fdc = f === 'E' ? 1 : f === 'W' ? -1 : 0;
+        const fdr = f === 'S' ? 1 : f === 'N' ? -1 : 0;
+        if (nb.col + fdc === bank.col && nb.row + fdr === bank.row) {
+          isDoorwayFront = true;
+        }
+      } else if (st === 'pavilion' || st === 'taihuRock' || st === 'stoneLantern' || st === 'bamboo' || st === 'willow' || st === 'peach') {
+        hasGardenNeighbor = true;
+      }
+    }
+
+    // Only scatter props near inhabited lanes or garden yards (leave bare remote empty cells quiet)
+    if (!houseDir && !hasGardenNeighbor) {
+      continue;
+    }
+
+    const h = cellHash(bank.col * 3 + 7, bank.row * 5 + 13);
+    const threshold = houseDir ? 0.42 : 0.28;
+    if (h > threshold) {
+      continue;
+    }
+
+    const sub = cellHash(bank.col * 11 + 29, bank.row * 17 + 41);
+    let kind: LifePropKind;
+    if (isDoorwayFront) {
+      // Along house front lane: tuck small waterVat or stoneBench to the corner so doorway stays open
+      kind = sub < 0.58 ? 'waterVat' : 'stoneBench';
+    } else if (houseDir) {
+      // Side/back yard beside house: dryingPole, waterVat, bambooFence, or stoneBench
+      kind =
+        sub < 0.3
+          ? 'dryingPole'
+          : sub < 0.58
+            ? 'waterVat'
+            : sub < 0.82
+              ? 'bambooFence'
+              : 'stoneBench';
+    } else {
+      // Garden yard edge: stoneBench or bambooFence
+      kind = sub < 0.55 ? 'stoneBench' : 'bambooFence';
+    }
+
+    // Compute local offset inside cell: keep clear of water edges (>= 1.25m) & central doorway
+    let ox = (cellHash(bank.col + 53, bank.row + 71) - 0.5) * 2.2;
+    let oz = (cellHash(bank.col + 89, bank.row + 19) - 0.5) * 2.2;
+    let rotY = Math.floor(sub * 4) * (Math.PI / 2);
+
+    if (houseDir) {
+      const [hdc, hdr] = houseDir;
+      if (isDoorwayFront) {
+        // Tuck near the building corner, leaving central doorway (0) completely unobstructed
+        const cornerSign = sub < 0.5 ? -1 : 1;
+        ox = hdc !== 0 ? hdc * 1.95 : cornerSign * 1.85;
+        oz = hdr !== 0 ? hdr * 1.95 : cornerSign * 1.85;
+        rotY = hdc !== 0 ? Math.PI / 2 : 0;
+      } else {
+        ox = hdc !== 0 ? hdc * 1.35 : ox * 0.7;
+        oz = hdr !== 0 ? hdr * 1.35 : oz * 0.7;
+        rotY = hdc !== 0 ? Math.PI / 2 : 0;
+      }
+    }
+
+    // Strictly push away from any water edge so zero props overhang water
+    let waterBlocked = false;
+    for (const edge of bank.waterEdges) {
+      if (edge.dc > 0 && ox > 0.9) ox = -0.9;
+      if (edge.dc < 0 && ox < -0.9) ox = 0.9;
+      if (edge.dr > 0 && oz > 0.9) oz = -0.9;
+      if (edge.dr < 0 && oz < -0.9) oz = 0.9;
+    }
+    // If surrounded on opposite sides by water (narrow 1-cell spit), skip large props
+    if (bank.waterEdges.length >= 2 && (kind === 'dryingPole' || kind === 'bambooFence')) {
+      waterBlocked = true;
+    }
+    if (waterBlocked) {
+      continue;
+    }
+
+    const topY = bank.isWaterfront ? STAGE_LAYOUT.bankTopY : STAGE_LAYOUT.houseTerraceY;
+    props.push({
+      kind,
+      col: bank.col,
+      row: bank.row,
+      x: bank.x + ox,
+      y: topY,
+      z: bank.z + oz,
+      rotY,
+      seed: Math.floor(h * 100000),
+    });
+  }
+
+  return props;
 }

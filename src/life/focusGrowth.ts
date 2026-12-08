@@ -10,6 +10,7 @@ export interface FocusGrowthTargets {
   pagodas: PagodaController[];
   foliage: FoliageController;
   bridgeDocks?: THREE.Group[];
+  props?: THREE.Group[];
   watercraft: WatercraftController;
   lanterns: RiverLanternsController;
   onVisualsApplied?: () => void;
@@ -95,6 +96,7 @@ export function createFocusGrowthController(
   let sortedHouses: THREE.Group[] = [];
   let sortedWalls: THREE.Group[] = [];
   let sortedBridgeDocks: THREE.Group[] = [];
+  let sortedProps: THREE.Group[] = [];
 
   const syncSortedLists = (): void => {
     sortedHouses = [...currentTargets.houses.houseItems].sort(
@@ -108,6 +110,11 @@ export function createFocusGrowthController(
         Math.hypot(b.position.x, b.position.z),
     );
     sortedBridgeDocks = [...(currentTargets.bridgeDocks ?? [])].sort(
+      (a, b) =>
+        Math.hypot(a.position.x, a.position.z) -
+        Math.hypot(b.position.x, b.position.z),
+    );
+    sortedProps = [...(currentTargets.props ?? [])].sort(
       (a, b) =>
         Math.hypot(a.position.x, a.position.z) -
         Math.hypot(b.position.x, b.position.z),
@@ -157,6 +164,18 @@ export function createFocusGrowthController(
     const pagodaT = stageRange(p, 0.42, 0.64);
     for (const pagoda of pagodas) {
       applyGroundedScale(pagoda.group, pagodaT, 0.88);
+    }
+
+    // 2b. Everyday courtyard/lane life props (0.48 -> 0.72, hidden in tranquil focus state)
+    const propCount = Math.max(1, sortedProps.length);
+    for (let i = 0; i < sortedProps.length; i += 1) {
+      const prop = sortedProps[i];
+      if (!prop) {
+        continue;
+      }
+      const start = 0.48 + (i / propCount) * 0.14;
+      const t = stageRange(p, start, start + 0.1);
+      applyGroundedScale(prop, t, 0.75);
     }
 
     // 3. Weeping willows, peach blossoms & lotus patches (0.54 -> 0.78)

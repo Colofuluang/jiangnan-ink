@@ -79,7 +79,7 @@ export function createInstanceBatches(root: THREE.Group) {
   const textureKey = (t: THREE.Texture | null): string => t ? `${t.source.uuid}:${t.repeat.toArray()}:${t.offset.toArray()}:${t.rotation}:${t.wrapS}:${t.wrapT}:${t.colorSpace}` : '-';
   const materialKey = (m: THREE.MeshStandardMaterial): string => [
     textureKey(m.map), textureKey(m.emissiveMap), m.emissive.getHex(), m.side,
-    m.alphaTest, m.roughness, m.metalness, m.depthWrite, m.customProgramCacheKey(),
+    m.alphaTest, m.roughness, m.metalness, m.depthWrite, m.polygonOffset ? m.polygonOffsetFactor : 0, m.customProgramCacheKey(),
   ].join('|');
 
   const newMesh = (geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number): THREE.InstancedMesh => {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
+import { INK_PALETTE } from '../style/palette';
 import { CELL_SIZE } from '../world/grid';
 import type { ResolvedBridgeGardenItem } from '../world/resolver';
 import type { ArchBridgeMaterials } from './archBridge';
@@ -16,9 +17,12 @@ export interface SharedBridgeGardenMaterials {
   bambooLeafTex: THREE.CanvasTexture;
   bambooLeafMat: THREE.MeshStandardMaterial;
   taihuRockMat: THREE.MeshStandardMaterial;
+  taihuCreviceMat: THREE.MeshStandardMaterial;
   taihuMossMat: THREE.MeshStandardMaterial;
   paifangPlaqueTex: THREE.CanvasTexture;
   paifangPlaqueMat: THREE.MeshStandardMaterial;
+  paifangMalachiteMat: THREE.MeshStandardMaterial;
+  paifangOchreMat: THREE.MeshStandardMaterial;
   dockTimberMat: THREE.MeshStandardMaterial;
   dockRopeMat: THREE.MeshStandardMaterial;
   stoneLanternStoneMat: THREE.MeshStandardMaterial;
@@ -107,19 +111,26 @@ function createPaifangPlaqueTexture(): THREE.CanvasTexture {
   canvas.width = 512;
   canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#c4c8c3';
+  // Restrained azurite (石青) lacquered plaque ground with ochre (赭石) border & cinnabar seal
+  ctx.fillStyle = '#385261';
   ctx.fillRect(0, 0, 512, 192);
-  ctx.strokeStyle = '#6d7576';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(12, 12, 488, 168);
-  ctx.strokeStyle = '#8b9292';
+  ctx.strokeStyle = INK_PALETTE.mineralOchre;
+  ctx.lineWidth = 12;
+  ctx.strokeRect(10, 10, 492, 172);
+  ctx.strokeStyle = '#c9b489';
   ctx.lineWidth = 3;
   ctx.strokeRect(24, 24, 464, 144);
-  ctx.fillStyle = '#2d3336';
+  ctx.fillStyle = '#f2ead9';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 88px Songti SC, STSong, serif';
-  ctx.fillText('清 风 坊', 256, 100);
+  ctx.fillText('清 风 坊', 248, 100);
+  // Subtle cinnabar (朱砂) seal stamp on the left side of the plaque
+  ctx.fillStyle = INK_PALETTE.mineralCinnabar;
+  ctx.fillRect(46, 72, 24, 48);
+  ctx.strokeStyle = '#f2ead9';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(49, 75, 18, 42);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -143,12 +154,21 @@ export function createSharedBridgeGardenMaterials(): SharedBridgeGardenMaterials
       side: THREE.DoubleSide,
       roughness: 0.9,
     }),
-    taihuRockMat: createMatteMaterial({ color: '#a5aba6', roughness: 0.95 }),
+    taihuRockMat: createMatteMaterial({ color: '#75828a', roughness: 0.96 }),
+    taihuCreviceMat: createMatteMaterial({ color: '#5f6c74', roughness: 0.97 }),
     taihuMossMat: createMatteMaterial({ color: '#5b6e55', roughness: 0.96 }),
     paifangPlaqueTex,
     paifangPlaqueMat: createMatteMaterial({
       map: paifangPlaqueTex,
-      roughness: 0.93,
+      roughness: 0.91,
+    }),
+    paifangMalachiteMat: createMatteMaterial({
+      color: INK_PALETTE.mineralMalachite,
+      roughness: 0.9,
+    }),
+    paifangOchreMat: createMatteMaterial({
+      color: INK_PALETTE.mineralOchre,
+      roughness: 0.9,
     }),
     dockTimberMat: createMatteMaterial({ color: '#5e4b3c', roughness: 0.92 }),
     dockRopeMat: createMatteMaterial({ color: '#a89678', roughness: 0.95 }),
@@ -685,16 +705,17 @@ function buildPaifang(
   // Central bay architraves (大额枋 / 小额枋) & bluestone plaque (匾额)
   addBox(root, [2.62, 0.28, 0.34], [0, 3.22, 0], bridgeMats.lightStoneMat);
   addBox(root, [2.62, 0.22, 0.3], [0, 4.04, 0], bridgeMats.lightStoneMat);
-  // Decorative carved side panels flanking the plaque
+  // Decorative carved side panels flanking the plaque with restrained mineral accents
   for (const sx of [-0.94, 0.94] as const) {
     addBox(root, [0.32, 0.56, 0.18], [sx, 3.63, 0], bridgeMats.bodyMat);
+    addBox(root, [0.22, 0.42, 0.21], [sx, 3.63, 0], bgMats.paifangMalachiteMat, 'paifang-accent-panel');
   }
-  // Central bluestone plaque with classical calligraphy texture on front & back
+  // Central bluestone plaque with azurite-lacquered calligraphy texture on front & back
   addBox(
     root,
     [1.56, 0.58, 0.14],
     [0, 3.63, 0],
-    bridgeMats.lightStoneMat,
+    bgMats.paifangOchreMat,
     'paifang-plaque-frame',
   );
   for (const sz of [-1, 1] as const) {
@@ -712,12 +733,13 @@ function buildPaifang(
     addBox(root, [0.18, 0.18, 0.48], [bx, 4.24, 0], bridgeMats.lightStoneMat);
   }
 
-  // Side bay architraves & carved transom panels
+  // Side bay architraves & carved transom panels with subtle malachite inset
   for (const sign of [-1, 1] as const) {
     const cx = sign * 1.82;
     addBox(root, [1.28, 0.22, 0.28], [cx, 2.66, 0], bridgeMats.lightStoneMat);
     addBox(root, [1.28, 0.18, 0.26], [cx, 3.24, 0], bridgeMats.lightStoneMat);
     addBox(root, [1.06, 0.38, 0.14], [cx, 2.95, 0], bridgeMats.bodyMat);
+    addBox(root, [0.84, 0.2, 0.17], [cx, 2.95, 0], bgMats.paifangMalachiteMat, 'paifang-side-accent');
     for (const ox of [-0.36, 0.36] as const) {
       addBox(root, [0.16, 0.16, 0.4], [cx + ox, 3.4, 0], bridgeMats.lightStoneMat);
     }
@@ -1041,53 +1063,103 @@ function buildBambooGrove(
 }
 
 /**
- * Sculpted Taihu limestone geometry helper:
- * carves layered horizontal strata, weathered ridges & crisp rock planes ("皱")
- * without smooth-donut or spiky-urchin artifacts.
+ * Sculpted angular limestone rib loft for Taihu scholar rocks ("皱"):
+ * lofts a craggy, stratified 7-sided faceted stone column along a 3D spine with
+ * non-indexed flat-faceted normals so every fold catches crisp cel-shaded planes.
  */
-function sculptLimestone(
-  geometry: THREE.BufferGeometry,
+function createCraggyLimestoneStrut(
+  spine: readonly Point[],
+  radii: readonly [number, number][],
   seed: number,
-  amp: number,
-  scaleX: number,
-  scaleY: number,
-  scaleZ: number,
+  radialSegs = 7,
 ): THREE.BufferGeometry {
-  const geo = geometry.index ? geometry.toNonIndexed() : geometry;
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const v = new THREE.Vector3();
-  const p1 = (seed % 97) * 0.13;
-  const p2 = ((seed >> 4) % 89) * 0.17;
-  const p3 = ((seed >> 8) % 73) * 0.19;
+  const curve = new THREE.CatmullRomCurve3(
+    spine.map((p) => new THREE.Vector3(...p)),
+  );
+  const rings = Math.max(8, spine.length * 4);
+  const p1 = (seed % 97) * 0.17;
+  const p2 = ((seed >> 4) % 83) * 0.23;
 
-  for (let i = 0; i < pos.count; i += 1) {
-    v.fromBufferAttribute(pos, i);
-    const nx = v.x;
-    const ny = v.y;
-    const nz = v.z;
-    // Layered limestone strata & weathered hollows (皱)
-    const strata = Math.sin(ny * 4.8 + nx * 1.4 + p1) * 0.32;
-    const ridge =
-      Math.cos(nx * 2.9 + nz * 2.4 + p2) * Math.sin(ny * 2.2 - nz * 2.1 + p3);
-    const crag = Math.sin(nx * 5.2 - ny * 3.6 + nz * 4.4 + p1) * 0.24;
-    // Scholar-rock asymmetric taper: slender waist, slightly wider upper shoulder
-    const waist = 1 + 0.18 * ny - 0.16 * Math.exp(-ny * ny * 2.2);
-    const disp = 1 + amp * (ridge * 0.56 + strata * 0.26 + crag * 0.18);
-    v.set(
-      nx * scaleX * waist * disp,
-      ny * scaleY * (1 + amp * strata * 0.45),
-      nz * scaleZ * waist * disp,
-    );
-    pos.setXYZ(i, v.x, v.y, v.z);
+  const ringPts: THREE.Vector3[][] = [];
+  const upRef = new THREE.Vector3(0, 0, 1);
+  const altRef = new THREE.Vector3(1, 0, 0);
+
+  for (let r = 0; r <= rings; r += 1) {
+    const t = r / rings;
+    const center = curve.getPoint(t);
+    const tangent = curve.getTangent(t).normalize();
+    const ref = Math.abs(tangent.dot(upRef)) > 0.88 ? altRef : upRef;
+    const binormal = new THREE.Vector3().crossVectors(tangent, ref).normalize();
+    const normal = new THREE.Vector3().crossVectors(binormal, tangent).normalize();
+
+    // Interpolate elliptical cross-section (rx along normal, rz flattened along Z for clear holes)
+    const idxF = t * (radii.length - 1);
+    const i0 = Math.floor(idxF);
+    const i1 = Math.min(radii.length - 1, i0 + 1);
+    const frac = idxF - i0;
+    const baseRx = radii[i0]![0] * (1 - frac) + radii[i1]![0] * frac;
+    const baseRz = radii[i0]![1] * (1 - frac) + radii[i1]![1] * frac;
+    // Slight pinch at ends so joints blend seamlessly
+    const endTaper = r === 0 || r === rings ? 0.78 : 1.0;
+
+    const ring: THREE.Vector3[] = [];
+    for (let s = 0; s < radialSegs; s += 1) {
+      const a = (s / radialSegs) * Math.PI * 2 + (r % 2) * 0.18;
+      // Sharp limestone strata & angular crag creases ("皱")
+      const strata = Math.sin(center.y * 6.5 + Math.cos(a * 2) * 1.1 + p1) * 0.22;
+      const crag = Math.cos(a * 3.0 + t * 7.2 + p2) * 0.18;
+      const ridge = Math.sin(a * 2.0 - center.y * 4.2 + p2) * 0.14;
+      const mult = Math.max(0.55, (1 + strata + crag + ridge) * endTaper);
+
+      const offset = new THREE.Vector3()
+        .addScaledVector(normal, Math.cos(a) * baseRx * mult)
+        .addScaledVector(binormal, Math.sin(a) * baseRz * mult);
+      ring.push(center.clone().add(offset));
+    }
+    ringPts.push(ring);
   }
+
+  const positions: number[] = [];
+  const pushTri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3): void => {
+    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  };
+
+  for (let r = 0; r < rings; r += 1) {
+    const cur = ringPts[r]!;
+    const nxt = ringPts[r + 1]!;
+    for (let s = 0; s < radialSegs; s += 1) {
+      const sn = (s + 1) % radialSegs;
+      const a = cur[s]!;
+      const b = cur[sn]!;
+      const c = nxt[s]!;
+      const d = nxt[sn]!;
+      pushTri(a, c, b);
+      pushTri(b, c, d);
+    }
+  }
+
+  // Cap both ends cleanly
+  const startCenter = curve.getPoint(0);
+  const endCenter = curve.getPoint(1);
+  const firstRing = ringPts[0]!;
+  const lastRing = ringPts[rings]!;
+  for (let s = 0; s < radialSegs; s += 1) {
+    const sn = (s + 1) % radialSegs;
+    pushTri(startCenter, firstRing[s]!, firstRing[sn]!);
+    pushTri(endCenter, lastRing[sn]!, lastRing[s]!);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.computeVertexNormals();
   return geo;
 }
 
 /**
- * 6. 太湖石假山 (taihuRock)
- * Multi-layer staggered scholar-garden Taihu limestone rockery on a mossy stone plinth:
- * stacked weathered boulders framing an organic through-aperture ("瘦皱漏透").
+ * 6. 太湖石假山 (taihuRock) — Step 19 R3 rework
+ * Slender, vertical, cool blue-grey sculpted Taihu scholar peak ("瘦、皱、漏、透")
+ * resting on a mossy octagonal stone plinth, with 4 genuinely see-through apertures
+ * framed by craggy faceted limestone ribs (zero round "snowman" blobs).
  */
 function buildTaihuRockery(
   root: THREE.Group,
@@ -1098,78 +1170,185 @@ function buildTaihuRockery(
   // Mossy octagonal garden stone plinth (青苔石座)
   addCyl(
     root,
-    1.78,
-    1.9,
-    0.22,
+    1.56,
+    1.68,
+    0.2,
     8,
-    [0, 0.11, 0],
+    [0, 0.1, 0],
     bridgeMats.lightStoneMat,
     'taihu-plinth',
   );
   addCyl(
     root,
-    1.58,
-    1.7,
-    0.12,
+    1.38,
+    1.48,
+    0.1,
     8,
-    [0, 0.25, 0],
+    [0, 0.24, 0],
     bgMats.taihuMossMat,
     'taihu-moss-bed',
   );
 
-  const addRock = (
+  const addStrut = (
     name: string,
-    radius: number,
-    detail: number,
-    seedOffset: number,
-    amp: number,
-    scale: Point,
-    at: Point,
-    rot: Point,
+    spine: readonly Point[],
+    radii: readonly [number, number][],
+    seedOff: number,
     mat: THREE.Material = bgMats.taihuRockMat,
   ): void => {
-    const geo = sculptLimestone(
-      new THREE.IcosahedronGeometry(radius, detail),
-      seed + seedOffset,
-      amp,
-      scale[0],
-      scale[1],
-      scale[2],
-    );
+    const geo = createCraggyLimestoneStrut(spine, radii, seed + seedOff, 7);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = name;
-    mesh.position.set(...at);
-    mesh.rotation.set(...rot);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     root.add(mesh);
   };
 
-  // Grounded base boulders (基石) anchoring the rockery to the mossy plinth
-  addRock('taihu-base-l', 0.62, 2, 11, 0.22, [1.25, 0.68, 0.96], [-0.52, 0.52, 0.14], [0.08, 0.4, 0.12]);
-  addRock('taihu-base-r', 0.56, 2, 23, 0.22, [1.18, 0.64, 0.92], [0.58, 0.48, -0.06], [-0.06, -0.5, -0.1]);
+  // 1. Left slender craggy root-pillar rising into the overhanging cloud-shoulder
+  //    (frames left wall of Hole 1 & Hole 2; compact height ~3.35m fits frame cleanly)
+  addStrut(
+    'taihu-left-rib',
+    [
+      [-0.72, 0.24, 0.08],
+      [-0.62, 0.88, 0.04],
+      [-0.88, 1.56, -0.02],
+      [-0.92, 2.22, 0.02],
+      [-0.52, 2.74, -0.02],
+      [-0.18, 3.24, 0.0],
+    ],
+    [
+      [0.38, 0.3],
+      [0.28, 0.23],
+      [0.31, 0.24],
+      [0.33, 0.24],
+      [0.3, 0.22],
+      [0.16, 0.14],
+    ],
+    11,
+  );
 
-  // Two asymmetric craggy upright stone piers framing a natural rock cavern ("漏/透")
-  addRock('taihu-pier-l', 0.46, 2, 37, 0.24, [0.84, 2.05, 0.78], [-0.5, 1.38, 0.04], [0.06, 0.22, -0.16]);
-  addRock('taihu-pier-r', 0.42, 2, 53, 0.24, [0.78, 1.72, 0.74], [0.46, 1.22, -0.08], [-0.08, -0.35, 0.2]);
+  // 2. Right slender craggy root-pillar curving into upper-right overhang
+  //    (frames right wall of Hole 1 & Hole 3)
+  addStrut(
+    'taihu-right-rib',
+    [
+      [0.62, 0.24, -0.06],
+      [0.52, 0.86, -0.04],
+      [0.82, 1.48, 0.02],
+      [0.76, 2.08, -0.02],
+      [0.34, 2.58, 0.02],
+      [0.06, 3.06, -0.02],
+    ],
+    [
+      [0.36, 0.28],
+      [0.26, 0.22],
+      [0.29, 0.23],
+      [0.28, 0.22],
+      [0.26, 0.21],
+      [0.18, 0.15],
+    ],
+    29,
+  );
 
-  // Overhanging upper cloud-head capstone & slender tall main peak ("瘦" + "云头顶石")
-  addRock('taihu-bridge-cap', 0.56, 2, 71, 0.24, [1.46, 0.74, 0.82], [-0.04, 2.26, -0.02], [0.1, 0.18, -0.1]);
-  addRock('taihu-main-peak', 0.44, 2, 89, 0.25, [0.88, 1.56, 0.72], [-0.26, 2.78, -0.04], [0.08, 0.52, 0.14]);
+  // 3. Lower cross-arch bridge solidly joining left & right pillars (divides Hole 1 from Holes 2 & 3)
+  addStrut(
+    'taihu-mid-bridge',
+    [
+      [-0.84, 1.54, 0.0],
+      [-0.28, 1.62, 0.03],
+      [0.28, 1.5, -0.02],
+      [0.8, 1.54, 0.02],
+    ],
+    [
+      [0.24, 0.22],
+      [0.25, 0.22],
+      [0.24, 0.21],
+      [0.24, 0.21],
+    ],
+    47,
+    bgMats.taihuCreviceMat,
+  );
 
-  // Secondary staggered flanking peak (次峰) & low foreground reclining slab (卧石)
-  addRock('taihu-side-peak', 0.44, 2, 107, 0.23, [0.92, 1.42, 0.76], [0.96, 1.02, 0.26], [0.06, -0.62, -0.22]);
-  addRock('taihu-reclining', 0.48, 2, 131, 0.2, [1.32, 0.56, 0.86], [-0.88, 0.5, 0.52], [0.12, 0.7, 0.08]);
+  // 4. Central vertical divider spine separating Hole 2 (upper-left) and Hole 3 (upper-right)
+  addStrut(
+    'taihu-center-spine',
+    [
+      [-0.06, 1.56, 0.02],
+      [0.04, 2.02, -0.02],
+      [-0.08, 2.48, 0.02],
+      [-0.36, 2.82, 0.0],
+    ],
+    [
+      [0.23, 0.21],
+      [0.2, 0.18],
+      [0.24, 0.21],
+      [0.21, 0.18],
+    ],
+    67,
+  );
 
-  // Subtle moss cushions tucked into the base crevices
-  addRock('taihu-moss-a', 0.34, 1, 149, 0.15, [1.22, 0.45, 0.96], [0.14, 0.36, 0.66], [0, 0.3, 0], bgMats.taihuMossMat);
-  addRock('taihu-moss-b', 0.26, 1, 167, 0.15, [1.1, 0.42, 0.9], [-0.46, 0.92, 0.42], [0.1, -0.4, 0], bgMats.taihuMossMat);
+  // 5. Upper cloud-head crest arch forming Hole 4 (crown eye) & tapering summit peak
+  addStrut(
+    'taihu-crown-crest',
+    [
+      [0.36, 2.52, 0.02],
+      [0.1, 2.74, 0.0],
+      [-0.16, 3.22, -0.02],
+      [-0.34, 3.46, 0.0],
+    ],
+    [
+      [0.24, 0.21],
+      [0.23, 0.2],
+      [0.24, 0.19],
+      [0.12, 0.11],
+    ],
+    89,
+  );
+
+  // 6. Grounded angular base root shelf & slender low companion rock (次峰)
+  addStrut(
+    'taihu-base-shelf',
+    [
+      [-1.06, 0.34, 0.2],
+      [-0.64, 0.44, 0.12],
+      [-0.24, 0.32, 0.06],
+    ],
+    [
+      [0.22, 0.24],
+      [0.3, 0.27],
+      [0.2, 0.21],
+    ],
+    107,
+    bgMats.taihuCreviceMat,
+  );
+  addStrut(
+    'taihu-companion-peak',
+    [
+      [0.98, 0.24, 0.22],
+      [1.06, 0.74, 0.2],
+      [0.92, 1.24, 0.16],
+    ],
+    [
+      [0.26, 0.23],
+      [0.21, 0.19],
+      [0.12, 0.11],
+    ],
+    131,
+  );
+
+  // Small moss accents tucked cleanly at the stone feet (non-blocking)
+  addCyl(root, 0.26, 0.34, 0.14, 7, [-0.88, 0.32, 0.34], bgMats.taihuMossMat, 'taihu-moss-a');
+  addCyl(root, 0.22, 0.28, 0.12, 7, [0.76, 0.31, 0.32], bgMats.taihuMossMat, 'taihu-moss-b');
 }
 
 /**
- * 7. 青石灯笼 (stoneLantern)
- * Hexagonal Jiangnan carved garden stone lantern:
- * daytime dark chamber (halo = 0), dusk/night warm amber glow wired to lightHalos & focusGrowth.
+ * 7. 中式青石灯 (stoneLantern) — Step 19 R2 rework
+ * Slender classical Chinese garden stone lantern:
+ * Square Sumeru plinth (须弥座/方墩) + waisted square pillar (束腰灯柱) +
+ * square hollowed lantern chamber with begonia/square window frames (方形开窗灯室) +
+ * compact upturned 4-corner pyramidal stone roof & lotus-bud finial (收敛攒尖顶 + 宝珠).
+ * Strictly zero umbrella canopy and zero circular lantern chamber; daytime dark chamber
+ * (halo = 0), dusk/night warm amber glow wired to lightHalos & focusGrowth.
  */
 function buildStoneLantern(
   root: THREE.Group,
@@ -1178,73 +1357,88 @@ function buildStoneLantern(
   const stone = bgMats.stoneLanternStoneMat;
   const dark = bgMats.stoneLanternDarkMat;
 
-  // Hexagonal stepped Sumeru base (六角基座)
-  addCyl(root, 0.64, 0.7, 0.2, 6, [0, 0.1, 0], dark, 'stone-lantern-base');
-  addCyl(root, 0.44, 0.56, 0.18, 6, [0, 0.29, 0], stone);
+  // 1. Square stepped Sumeru plinth (方形须弥座/方墩)
+  addBox(root, [0.76, 0.16, 0.76], [0, 0.08, 0], dark, 'stone-lantern-base');
+  addBox(root, [0.56, 0.14, 0.56], [0, 0.23, 0], stone, 'stone-lantern-sumeru-waist');
+  addBox(root, [0.66, 0.1, 0.66], [0, 0.35, 0], dark, 'stone-lantern-sumeru-cap');
+  addBox(root, [0.42, 0.08, 0.42], [0, 0.44, 0], stone);
 
-  // Tapered hexagonal stone shaft & collar (石柱)
-  addCyl(root, 0.17, 0.2, 0.92, 6, [0, 0.84, 0], stone, 'stone-lantern-shaft');
-  addCyl(root, 0.23, 0.23, 0.08, 6, [0, 0.84, 0], dark);
+  // 2. Slender waisted square stone pillar (束腰方灯柱)
+  addBox(root, [0.24, 0.42, 0.24], [0, 0.69, 0], stone, 'stone-lantern-shaft-low');
+  addBox(root, [0.26, 0.05, 0.26], [0, 0.91, 0], dark);
+  addBox(root, [0.18, 0.26, 0.18], [0, 1.06, 0], dark, 'stone-lantern-waist');
+  addBox(root, [0.26, 0.05, 0.26], [0, 1.21, 0], dark);
+  addBox(root, [0.24, 0.34, 0.24], [0, 1.4, 0], stone, 'stone-lantern-shaft-high');
 
-  // Flared hexagonal lotus platform (中台)
-  addCyl(root, 0.5, 0.24, 0.16, 6, [0, 1.38, 0], dark);
-  addCyl(root, 0.54, 0.52, 0.16, 6, [0, 1.54, 0], stone);
+  // 3. Square lotus-bracket lantern tray (方灯台)
+  addBox(root, [0.38, 0.09, 0.38], [0, 1.61, 0], dark);
+  addBox(root, [0.54, 0.1, 0.54], [0, 1.705, 0], stone, 'stone-lantern-tray');
 
-  // Hollowed-out lantern chamber (镂空灯室: emitting core + 6 carved stone mullions)
-  addCyl(
+  // 4. Square hollowed lantern chamber with begonia/square window cutouts (方形开窗灯室)
+  // Emitting square core (strictly BoxGeometry, never round cylinder)
+  addBox(
     root,
-    0.24,
-    0.24,
-    0.44,
-    6,
-    [0, 1.86, 0],
+    [0.27, 0.46, 0.27],
+    [0, 2.02, 0],
     bgMats.stoneLanternChamberMat,
     'stone-lantern-chamber',
   );
-  for (let i = 0; i < 6; i += 1) {
-    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-    const mullion = addBox(
-      root,
-      [0.068, 0.48, 0.068],
-      [Math.cos(a) * 0.34, 1.86, Math.sin(a) * 0.34],
-      stone,
-      'stone-lantern-mullion',
-    );
-    mullion.rotation.y = -a;
+  // 4 square corner mullions
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      addBox(
+        root,
+        [0.075, 0.54, 0.075],
+        [sx * 0.19, 2.025, sz * 0.19],
+        stone,
+        'stone-lantern-mullion',
+      );
+    }
+  }
+  // 4-sided window sill/lintel frames + subtle begonia-corner brackets (海棠窗内折角)
+  for (const side of [0, 1, 2, 3] as const) {
+    const faceGroup = new THREE.Group();
+    faceGroup.rotation.y = (side * Math.PI) / 2;
+    root.add(faceGroup);
+    addBox(faceGroup, [0.38, 0.055, 0.06], [0, 1.78, 0.19], dark);
+    addBox(faceGroup, [0.38, 0.055, 0.06], [0, 2.27, 0.19], dark);
+    for (const cx of [-0.125, 0.125] as const) {
+      for (const cy of [1.835, 2.215] as const) {
+        addBox(faceGroup, [0.055, 0.055, 0.055], [cx, cy, 0.19], stone);
+      }
+    }
   }
 
-  // Hexagonal upturned stone canopy roof & carved lotus-bud finial (六角翘角石顶 + 宝珠)
-  addCyl(root, 0.74, 0.78, 0.09, 6, [0, 2.14, 0], dark);
-  const roof = new THREE.Mesh(
-    new THREE.ConeGeometry(0.76, 0.4, 6),
-    stone,
-  );
-  roof.name = 'stone-lantern-roof';
-  roof.position.y = 2.38;
-  roof.castShadow = true;
-  roof.receiveShadow = true;
-  root.add(roof);
+  // 5. Compact Chinese four-corner pyramidal stone roof & lotus-bud finial (收敛四角攒尖顶 + 宝珠)
+  // Restrained eave width (0.68m total vs 1.56m Japanese umbrella), steep slender Chinese profile
+  addBox(root, [0.68, 0.07, 0.68], [0, 2.33, 0], dark, 'stone-lantern-eave');
+  const lowerRoof = addCyl(root, 0.3, 0.48, 0.2, 4, [0, 2.46, 0], stone, 'stone-lantern-roof-low');
+  lowerRoof.rotation.y = Math.PI / 4;
+  const upperRoof = addCyl(root, 0.09, 0.3, 0.24, 4, [0, 2.68, 0], stone, 'stone-lantern-roof-high');
+  upperRoof.rotation.y = Math.PI / 4;
 
-  // Six subtle upturned corner ridge beads on the hexagonal canopy
-  for (let i = 0; i < 6; i += 1) {
-    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-    addBox(
-      root,
-      [0.12, 0.09, 0.12],
-      [Math.cos(a) * 0.72, 2.21, Math.sin(a) * 0.72],
-      dark,
-    );
+  // 4 restrained upturned corner ridge tips (微翘角脊)
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      addBox(
+        root,
+        [0.09, 0.08, 0.09],
+        [sx * 0.33, 2.39, sz * 0.33],
+        dark,
+        'stone-lantern-corner-tip',
+      );
+    }
   }
 
-  const finialBase = addCyl(root, 0.11, 0.18, 0.1, 6, [0, 2.58, 0], dark);
-  finialBase.name = 'stone-lantern-finial';
-  const finialOrb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.11, 10, 8),
-    stone,
-  );
-  finialOrb.position.y = 2.69;
+  // Slender lotus-bud finial (仰莲宝珠刹)
+  addBox(root, [0.15, 0.07, 0.15], [0, 2.83, 0], dark, 'stone-lantern-finial');
+  const finialOrb = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), stone);
+  finialOrb.name = 'stone-lantern-finial-orb';
+  finialOrb.scale.set(1, 1.24, 1);
+  finialOrb.position.y = 2.95;
   finialOrb.castShadow = true;
   root.add(finialOrb);
+  addBox(root, [0.04, 0.06, 0.04], [0, 3.06, 0], dark);
 }
 
 export function buildBridgeGardenItem(

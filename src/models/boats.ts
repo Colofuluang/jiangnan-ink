@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createMatteMaterial } from '../scene/inkHelper';
-import { TimeOfDay } from '../style/palette';
+import { INK_PALETTE, TimeOfDay } from '../style/palette';
 import {
   createSoftGlowTexture,
   createWoodLatticeEmissiveTexture,
@@ -288,7 +288,10 @@ export function createYangzhouPaintedBoat(
   boat.name = 'yangzhou-painted-boat';
 
   const darkWoodMat = createMatteMaterial({ color: '#3b2921', roughness: 0.88 });
-  const lacquerRedMat = createMatteMaterial({ color: '#7b3229', roughness: 0.82 });
+  const lacquerRedMat = createMatteMaterial({ color: INK_PALETTE.mineralCinnabar, roughness: 0.84 });
+  const azuriteRailMat = createMatteMaterial({ color: INK_PALETTE.mineralAzurite, roughness: 0.88 });
+  const malachiteRailMat = createMatteMaterial({ color: INK_PALETTE.mineralMalachite, roughness: 0.88 });
+  const ochreTrimMat = createMatteMaterial({ color: INK_PALETTE.mineralOchre, roughness: 0.88 });
   const deckWoodMat = createMatteMaterial({ color: '#785e47', roughness: 0.9 });
   const trimGoldMat = createMatteMaterial({
     color: '#cfa456',
@@ -371,11 +374,11 @@ export function createYangzhouPaintedBoat(
   hullMesh.receiveShadow = true;
   boat.add(hullMesh);
 
-  // Flush ochre-gold gunwale trim strips hugging only the straight midship section
+  // Flush ochre gunwale trim strips hugging only the straight midship section
   for (const side of [-1, 1] as const) {
     const trim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.05, 0.07, 3.6),
-      trimGoldMat,
+      new THREE.BoxGeometry(0.055, 0.08, 3.6),
+      ochreTrimMat,
     );
     trim.position.set(side * 1.12, 0.56, 0.0);
     boat.add(trim);
@@ -424,14 +427,30 @@ export function createYangzhouPaintedBoat(
     }
   }
 
-  // Carved balustrade rails on sides of front pavilion
+  // Carved balustrade rails on sides of front pavilion with restrained azurite & malachite accents
   for (const sx of [-1, 1] as const) {
     const rail = new THREE.Mesh(
       new THREE.BoxGeometry(0.06, 0.38, pavHalfL * 2 - 0.12),
-      darkWoodMat,
+      azuriteRailMat,
     );
+    rail.name = 'painted-boat-azurite-rail';
     rail.position.set(sx * pavHalfW, pavDeckY + 0.22, pavCenterZ);
     pavGroup.add(rail);
+
+    const railCap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.09, 0.06, pavHalfL * 2 - 0.06),
+      ochreTrimMat,
+    );
+    railCap.position.set(sx * pavHalfW, pavDeckY + 0.43, pavCenterZ);
+    pavGroup.add(railCap);
+
+    const railInset = new THREE.Mesh(
+      new THREE.BoxGeometry(0.075, 0.14, pavHalfL * 1.15),
+      malachiteRailMat,
+    );
+    railInset.name = 'painted-boat-malachite-panel';
+    railInset.position.set(sx * pavHalfW, pavDeckY + 0.22, pavCenterZ);
+    pavGroup.add(railInset);
   }
 
   // Front pavilion upturned pyramidal-hipped tiled roof (四角翘角飞檐顶)

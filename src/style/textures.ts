@@ -1,23 +1,159 @@
 import * as THREE from 'three';
 
-/** Low-chroma mugwort/moss pigment, with soft deterministic washes instead of turf speckles. */
+/** Low-chroma mugwort/moss pigment with low-frequency washes and sparse wildflower/moss dots (Step 19). */
 export function createMossTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
+  canvas.width = canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#a4b19a';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#9eae94';
+  ctx.fillRect(0, 0, 512, 512);
   const rng = createRng(13013);
-  for (let i = 0; i < 90; i++) {
-    const x = rng() * 256, y = rng() * 256, radius = 10 + rng() * 38;
-    const wash = ctx.createRadialGradient(x, y, 0, x, y, radius);
-    wash.addColorStop(0, i % 2 ? 'rgba(89,112,96,0.10)' : 'rgba(224,226,198,0.13)');
-    wash.addColorStop(1, 'rgba(164,177,154,0)');
-    ctx.fillStyle = wash; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+
+  // Seamless toroidal draw helper so tile edges never show seams
+  const drawWrappedCircle = (
+    cx: number,
+    cy: number,
+    radius: number,
+    innerColor: string,
+    outerColor: string,
+  ): void => {
+    for (const ox of [-512, 0, 512]) {
+      for (const oy of [-512, 0, 512]) {
+        const x = cx + ox;
+        const y = cy + oy;
+        if (x + radius < 0 || x - radius > 512 || y + radius < 0 || y - radius > 512) {
+          continue;
+        }
+        const wash = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        wash.addColorStop(0, innerColor);
+        wash.addColorStop(1, outerColor);
+        ctx.fillStyle = wash;
+        ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      }
+    }
+  };
+
+  // 1. Low-frequency mottled earth/moss/sunlit-sage washes (eliminates flat-painted look)
+  for (let i = 0; i < 42; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    const radius = 44 + rng() * 88;
+    const pick = i % 3;
+    const inner =
+      pick === 0
+        ? 'rgba(79, 104, 86, 0.16)' // deeper damp moss
+        : pick === 1
+          ? 'rgba(214, 212, 178, 0.16)' // warm sunlit grass patch
+          : 'rgba(130, 140, 112, 0.14)'; // muted mugwort earth
+    drawWrappedCircle(x, y, radius, inner, 'rgba(158, 174, 148, 0)');
   }
+
+  // 2. Medium-scale soft moss clumps
+  for (let i = 0; i < 70; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    const radius = 12 + rng() * 26;
+    const inner =
+      i % 2 === 0 ? 'rgba(69, 94, 74, 0.15)' : 'rgba(196, 204, 172, 0.13)';
+    drawWrappedCircle(x, y, radius, inner, 'rgba(158, 174, 148, 0)');
+  }
+
+  // 3. Sparse delicate moss flecks & tiny low-saturation wildflowers (pale cream & soft ochre)
+  for (let i = 0; i < 95; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    const r = 1.4 + rng() * 2.2;
+    ctx.fillStyle =
+      i % 4 === 0
+        ? 'rgba(72, 96, 76, 0.34)'
+        : 'rgba(84, 110, 86, 0.24)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 28; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    const r = 1.6 + rng() * 1.6;
+    ctx.fillStyle =
+      i % 3 === 0
+        ? 'rgba(232, 212, 162, 0.52)' // soft warm buttercup/ochre blossom dot
+        : 'rgba(244, 239, 224, 0.54)'; // tiny Xuan-white wildflower dot
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Procedural Jiangnan crushed-gravel & earth garden footpath texture (碎石小径, Step 19).
+ */
+export function createGravelPathTexture(
+  repeatX = 1,
+  repeatY = 1,
+): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createRng(190421);
+
+  // Soft weathered stone-gravel earth base (blends gently with moss & bluestone)
+  ctx.fillStyle = '#b4b1a4';
+  ctx.fillRect(0, 0, size, size);
+
+  // Soft moisture & worn-path washes
+  for (let i = 0; i < 36; i += 1) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const rad = 28 + rng() * 64;
+    const wash = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+    wash.addColorStop(
+      0,
+      i % 2 === 0 ? 'rgba(118, 122, 114, 0.16)' : 'rgba(214, 212, 198, 0.16)',
+    );
+    wash.addColorStop(1, 'rgba(180, 177, 164, 0)');
+    ctx.fillStyle = wash;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine rounded river-pebble & gravel speckles
+  const pebbleTones = ['#949894', '#a7a69c', '#828889', '#c2bfb2', '#7c8284', '#9e9d93'];
+  for (let i = 0; i < 520; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const rx = 2.4 + rng() * 5.2;
+    const ry = 1.8 + rng() * 3.8;
+    const rot = rng() * Math.PI;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = pebbleTones[Math.floor(rng() * pebbleTones.length)] ?? '#9a9890';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(52, 49, 47, 0.16)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
   return texture;
 }
 

@@ -40,6 +40,7 @@ import { INK_PALETTE, TimeOfDay } from '../style/palette';
 import { createSoftGlowTexture } from '../style/step3Textures';
 import {
   createBluestoneFlagstoneTexture,
+  createGravelPathTexture,
   createStoneMasonryTexture,
   createMossTexture,
 } from '../style/textures';
@@ -48,6 +49,7 @@ import { createInstanceBatches } from './instanceBatches';
 import {
   GridCoord,
   ResolvedJiangnanTown,
+  ResolvedLifeProp,
   ResolvedWatersideStair,
   resolveJiangnanTown,
 } from './resolver';
@@ -70,6 +72,7 @@ export interface TownBuilderController {
   getPagodaControllers: () => PagodaController[];
   getFoliageController: () => FoliageController;
   getGrowthBridgeDocks: () => THREE.Group[];
+  getGrowthProps: () => THREE.Group[];
   syncVisibilityAndEffects: () => void;
   applyTimeOfDay: (timeOfDay: TimeOfDay) => void;
   setPeachBlossom: (amount: number, immediate?: boolean) => void;
@@ -80,6 +83,19 @@ export interface TownBuilderController {
 interface SharedTerrainMaterials {
   grassTex: THREE.CanvasTexture;
   grassMat: THREE.MeshStandardMaterial;
+  grassVariantMats: readonly THREE.MeshStandardMaterial[];
+  stoneStripMat: THREE.MeshStandardMaterial;
+  gravelPathTex: THREE.CanvasTexture;
+  gravelPathMat: THREE.MeshStandardMaterial;
+  propCeramicMat: THREE.MeshStandardMaterial;
+  propCeramicRimMat: THREE.MeshStandardMaterial;
+  propWaterSurfaceMat: THREE.MeshStandardMaterial;
+  propBambooMat: THREE.MeshStandardMaterial;
+  propBambooDarkMat: THREE.MeshStandardMaterial;
+  propClothCreamMat: THREE.MeshStandardMaterial;
+  propClothIndigoMat: THREE.MeshStandardMaterial;
+  propClothOchreMat: THREE.MeshStandardMaterial;
+  propStoneBenchMat: THREE.MeshStandardMaterial;
   bedMat: THREE.MeshStandardMaterial;
   waterMat: THREE.ShaderMaterial;
   reflectionMat: THREE.MeshBasicMaterial;
@@ -177,15 +193,54 @@ function createSharedTerrainMaterials(
   waterMat: THREE.ShaderMaterial,
 ): SharedTerrainMaterials {
   const glowTex = createSoftGlowTexture();
+  const grassTex = createMossTexture();
+  const gravelPathTex = createGravelPathTexture(1, 1);
   const embankmentWallTex = createStoneMasonryTexture(2, 1, true);
   const promenadeTex = createBluestoneFlagstoneTexture(2, 2);
   const housePlotTex = createBluestoneFlagstoneTexture(2, 2);
   const isletWallTex = createStoneMasonryTexture(8, 1, true);
   const isletTopTex = createBluestoneFlagstoneTexture(3, 3);
 
+  const grassMat = createMatteMaterial({ map: grassTex, roughness: 0.98 });
+  const grassVariantTints = ['#ffffff', '#f4f7ec', '#eaeed9', '#eef3e6'] as const;
+  const grassVariantMats = grassVariantTints.map((tint) =>
+    createMatteMaterial({ map: grassTex, color: tint, roughness: 0.98 }),
+  );
+
+  const stoneStripMat = createMatteMaterial({
+    map: promenadeTex,
+    color: '#e5e7e2',
+    roughness: 0.93,
+  });
+  stoneStripMat.polygonOffset = true;
+  stoneStripMat.polygonOffsetFactor = -2;
+  stoneStripMat.polygonOffsetUnits = -2;
+
+  const gravelPathMat = createMatteMaterial({
+    map: gravelPathTex,
+    color: '#ebe6da',
+    roughness: 0.97,
+  });
+  gravelPathMat.polygonOffset = true;
+  gravelPathMat.polygonOffsetFactor = -1;
+  gravelPathMat.polygonOffsetUnits = -1;
+
   return {
-    grassTex: createMossTexture(),
-    grassMat: createMatteMaterial({ roughness: 0.98 }),
+    grassTex,
+    grassMat,
+    grassVariantMats,
+    stoneStripMat,
+    gravelPathTex,
+    gravelPathMat,
+    propCeramicMat: createMatteMaterial({ color: '#6b4d3e', roughness: 0.88 }),
+    propCeramicRimMat: createMatteMaterial({ color: '#4d372c', roughness: 0.9 }),
+    propWaterSurfaceMat: createMatteMaterial({ color: '#5f8782', roughness: 0.72 }),
+    propBambooMat: createMatteMaterial({ color: '#788965', roughness: 0.93 }),
+    propBambooDarkMat: createMatteMaterial({ color: '#5b694e', roughness: 0.94 }),
+    propClothCreamMat: createMatteMaterial({ color: '#ece5d6', roughness: 0.95 }),
+    propClothIndigoMat: createMatteMaterial({ color: '#587182', roughness: 0.94 }),
+    propClothOchreMat: createMatteMaterial({ color: '#a57958', roughness: 0.94 }),
+    propStoneBenchMat: createMatteMaterial({ color: '#8f9799', roughness: 0.94 }),
     bedMat: createMatteMaterial({
       color: INK_PALETTE.canalBed,
       roughness: 0.98,
@@ -264,6 +319,18 @@ function collectSharedResources(
 } {
   const materials = new Set<THREE.Material>([
     terrain.grassMat,
+    ...terrain.grassVariantMats,
+    terrain.stoneStripMat,
+    terrain.gravelPathMat,
+    terrain.propCeramicMat,
+    terrain.propCeramicRimMat,
+    terrain.propWaterSurfaceMat,
+    terrain.propBambooMat,
+    terrain.propBambooDarkMat,
+    terrain.propClothCreamMat,
+    terrain.propClothIndigoMat,
+    terrain.propClothOchreMat,
+    terrain.propStoneBenchMat,
     terrain.bedMat,
     terrain.waterMat,
     terrain.reflectionMat,
@@ -316,8 +383,11 @@ function collectSharedResources(
     bridgeGarden.bambooNodeMat,
     bridgeGarden.bambooLeafMat,
     bridgeGarden.taihuRockMat,
+    bridgeGarden.taihuCreviceMat,
     bridgeGarden.taihuMossMat,
     bridgeGarden.paifangPlaqueMat,
+    bridgeGarden.paifangMalachiteMat,
+    bridgeGarden.paifangOchreMat,
     bridgeGarden.dockTimberMat,
     bridgeGarden.dockRopeMat,
     bridgeGarden.stoneLanternStoneMat,
@@ -327,6 +397,7 @@ function collectSharedResources(
 
   const textures = new Set<THREE.Texture>([
     terrain.grassTex,
+    terrain.gravelPathTex,
     terrain.glowTex,
     terrain.embankmentWallTex,
     terrain.promenadeTex,
@@ -472,7 +543,8 @@ export function createTownBuilder(
   const housesGroup = new THREE.Group(); housesGroup.name = 'jiangnan-waterfront-houses';
   const pagodasGroup = new THREE.Group(); pagodasGroup.name = 'jiangnan-pagodas';
   const foliageGroup = new THREE.Group(); foliageGroup.name = 'jiangnan-foliage';
-  dynamicGroup.add(terrainGroup, bridgesGroup, housesGroup, pagodasGroup, foliageGroup);
+  const propsGroup = new THREE.Group(); propsGroup.name = 'jiangnan-life-props';
+  dynamicGroup.add(terrainGroup, bridgesGroup, housesGroup, pagodasGroup, foliageGroup, propsGroup);
   rootGroup.add(dynamicGroup);
   let bankReflectionSpots: BankReflectionSpot[] = [];
   let warmLights: THREE.PointLight[] = [];
@@ -485,6 +557,7 @@ export function createTownBuilder(
   let pagodaControllers: PagodaController[] = [];
   let foliageController: FoliageController;
   let growthBridgeDocks: THREE.Group[] = [];
+  let growthProps: THREE.Group[] = [];
 
   const applyHouseGlow = (): void => {
     const baseWin =
@@ -611,6 +684,7 @@ export function createTownBuilder(
     popAnimations = [];
     pagodaControllers = [];
     growthBridgeDocks = [];
+    growthProps = [];
     bridgeCount = 0;
 
     const registerPopForCells = (
@@ -641,21 +715,38 @@ export function createTownBuilder(
     const bankHeight = bankTopY - riverBedY;
     const plotHeight = houseTerraceY - riverBedY;
 
-    // 1. Bluestone bank slabs, masonry embankments, coping stones & curbs
+    // 1. Mottled moss/grass bank slabs + narrow bluestone lane strips & gravel footpaths (Step 19 R4)
     for (const bank of resolved.banks) {
       const bankGroup = reuse(`bank:${bank.col},${bank.row}`, bank, () => {
         const bankGroup = new THREE.Group();
         const topY = bank.isWaterfront ? bankTopY : houseTerraceY;
         const height = bank.isWaterfront ? bankHeight : plotHeight;
-        const slabMat = bank.surface === 'grass' ? terrainMats.grassMat : bank.isWaterfront ? terrainMats.promenadeMat : terrainMats.housePlotMat;
-
+        // Every bank cell rests on seamless mottled mugwort/moss grass (zero checkerboard cell seams)
         const slab = new THREE.Mesh(
           new THREE.BoxGeometry(cellSize, height, cellSize),
-          slabMat,
+          terrainMats.grassMat,
         );
         slab.position.set(bank.x, riverBedY + height * 0.5, bank.z);
         slab.receiveShadow = true;
         bankGroup.add(slab);
+
+        // Flush narrow bluestone lane bands & crushed-gravel footpaths (raised slightly + polygonOffset -> zero Z-fighting)
+        for (const strip of bank.pavingStrips) {
+          const isStone = strip.kind === 'stone';
+          const stripThick = isStone ? 0.042 : 0.028;
+          const stripMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(strip.width, stripThick, strip.depth),
+            isStone ? terrainMats.stoneStripMat : terrainMats.gravelPathMat,
+          );
+          stripMesh.name = isStone ? 'lane-bluestone-strip' : 'garden-gravel-path';
+          stripMesh.position.set(
+            bank.x + strip.offsetX,
+            topY + (isStone ? 0.008 : 0.004),
+            bank.z + strip.offsetZ,
+          );
+          stripMesh.receiveShadow = true;
+          bankGroup.add(stripMesh);
+        }
 
         for (const dir of bank.waterEdges) {
           const wallThick = 0.44;
@@ -963,6 +1054,71 @@ export function createTownBuilder(
       }
     }
 
+    // 8b. Step 19 R4: Instanced everyday Jiangnan life props (waterVat, bambooFence, dryingPole, stoneBench)
+    const buildLifeProp = (prop: ResolvedLifeProp): THREE.Group => {
+      const g = new THREE.Group();
+      g.name = `life-prop-${prop.kind}`;
+      g.position.set(prop.x, prop.y, prop.z);
+      g.rotation.y = prop.rotY;
+
+      const addPrim = (
+        geo: THREE.BufferGeometry,
+        mat: THREE.Material,
+        px: number,
+        py: number,
+        pz: number,
+      ): THREE.Mesh => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(px, py, pz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        g.add(m);
+        return m;
+      };
+
+      if (prop.kind === 'waterVat') {
+        // Traditional Jiangnan rainwater stoneware vat (水缸)
+        addPrim(new THREE.CylinderGeometry(0.32, 0.24, 0.58, 10), terrainMats.propCeramicMat, 0, 0.29, 0);
+        addPrim(new THREE.CylinderGeometry(0.35, 0.33, 0.09, 10), terrainMats.propCeramicRimMat, 0, 0.61, 0);
+        addPrim(new THREE.CylinderGeometry(0.28, 0.28, 0.04, 10), terrainMats.propWaterSurfaceMat, 0, 0.56, 0);
+      } else if (prop.kind === 'bambooFence') {
+        // Low Jiangnan courtyard bamboo fence (竹篱)
+        const len = 1.95;
+        const stakes = 6;
+        for (let i = 0; i < stakes; i += 1) {
+          const sx = -len * 0.5 + (len * i) / (stakes - 1);
+          addPrim(new THREE.CylinderGeometry(0.032, 0.036, 0.84, 6), terrainMats.propBambooMat, sx, 0.42, 0);
+        }
+        addPrim(new THREE.BoxGeometry(len + 0.14, 0.055, 0.055), terrainMats.propBambooDarkMat, 0, 0.28, 0.035);
+        addPrim(new THREE.BoxGeometry(len + 0.14, 0.055, 0.055), terrainMats.propBambooDarkMat, 0, 0.66, 0.035);
+      } else if (prop.kind === 'dryingPole') {
+        // Courtyard bamboo drying pole with muted Xuan/indigo/ochre cloth (晾衣竿)
+        const span = 1.6;
+        for (const sx of [-span * 0.5, span * 0.5] as const) {
+          addPrim(new THREE.CylinderGeometry(0.03, 0.038, 1.78, 6), terrainMats.propBambooDarkMat, sx, 0.89, 0);
+          addPrim(new THREE.BoxGeometry(0.2, 0.08, 0.2), terrainMats.propStoneBenchMat, sx, 0.04, 0);
+        }
+        addPrim(new THREE.BoxGeometry(span + 0.34, 0.045, 0.045), terrainMats.propBambooMat, 0, 1.72, 0);
+        const clothA = prop.seed % 2 === 0 ? terrainMats.propClothCreamMat : terrainMats.propClothIndigoMat;
+        const clothB = prop.seed % 3 === 0 ? terrainMats.propClothOchreMat : terrainMats.propClothCreamMat;
+        addPrim(new THREE.BoxGeometry(0.54, 0.72, 0.05), clothA, -0.34, 1.34, 0);
+        addPrim(new THREE.BoxGeometry(0.46, 0.62, 0.05), clothB, 0.32, 1.39, 0);
+      } else {
+        // Bluestone courtyard/lane bench (石凳)
+        addPrim(new THREE.BoxGeometry(1.26, 0.1, 0.42), terrainMats.propStoneBenchMat, 0, 0.44, 0);
+        for (const sx of [-0.42, 0.42] as const) {
+          addPrim(new THREE.BoxGeometry(0.18, 0.39, 0.34), terrainMats.copingMat, sx, 0.195, 0);
+        }
+      }
+      return g;
+    };
+
+    for (const prop of resolved.props) {
+      const obj = reuse(`prop:${prop.col},${prop.row}:${prop.kind}`, prop, () => buildLifeProp(prop));
+      growthProps.push(obj);
+      propsGroup.add(obj);
+    }
+
     // Restrained warm waterfront point lights derived from waterfront houses (capped at 6)
     const maxWarmLights = 6;
     const stride = Math.max(
@@ -1159,6 +1315,7 @@ export function createTownBuilder(
     getPagodaControllers: () => pagodaControllers,
     getFoliageController: () => foliageController,
     getGrowthBridgeDocks: () => growthBridgeDocks,
+    getGrowthProps: () => growthProps,
     syncVisibilityAndEffects,
     applyTimeOfDay,
     setPeachBlossom,
