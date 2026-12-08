@@ -13,6 +13,17 @@ import { createFocusGrowthController } from './life/focusGrowth';
 import { createRiverLanternSystem } from './life/lanterns';
 import { createRainSystem } from './life/rain';
 import { createWatercraftSystem } from './life/watercraft';
+import {
+  buildShowcaseStaticPeople,
+  buildStressStaticPeople,
+  buildTownStaticPeople,
+  createPeopleBatchRenderer,
+  MAX_RESIDENT_COUNT,
+  parsePeopleCountParam,
+  parsePeopleParam,
+  PeopleBatchController,
+  PeopleBatchStats,
+} from './models/people';
 import { createAtmosphere } from './scene/atmosphere';
 import {
   CameraPresetName,
@@ -100,6 +111,8 @@ declare global {
         recoveredFromError: boolean;
       };
       getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
+      getPeopleStats: () => PeopleBatchStats | null;
+      setStaticPeopleCount: (count: number) => PeopleBatchStats | null;
       getOrthoFramingState: () => ReturnType<ReturnType<typeof createCameraRig>['getOrthoFramingState']>;
       getBuildState: () => {
         buildMode: boolean;
@@ -247,6 +260,8 @@ function bootstrap(): void {
         ? 'build'
         : 'bridge';
   const townParam = parseTownParam(params.get('town'));
+  const peopleParam = parsePeopleParam(params.get('people'));
+  const peopleCountParam = parsePeopleCountParam(params.get('peopleCount'));
   const seedParam = params.get('seed');
   let timeOfDay: TimeOfDay = parseTimeOfDay(params.get('time'));
   let weather: WeatherType = parseWeather(params.get('weather'));
@@ -329,6 +344,72 @@ function bootstrap(): void {
   grounding = createGrounding(renderer, townBuilder.rootGroup, watercraft.group);
   grounding.setTimeOfDay(timeOfDay);
 
+  // Step 20: Session-only static Q-version Jiangnan people (?people=static), zero localStorage writes
+  let peopleController: PeopleBatchController | null = null;
+  const boatDeckLocalOffset = new THREE.Vector3(0, 0.28, 1.38);
+  const boatDeckWorldPos = new THREE.Vector3();
+  const boatDeckEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  const syncBoatmenToWatercraft = (): void => {
+    if (!peopleController) {
+      return;
+    }
+    const list = peopleController.getResidents();
+    for (let i = 0; i < list.length; i += 1) {
+      const resident = list[i];
+      if (!resident || resident.boatSlot === undefined) {
+        continue;
+      }
+      const boatObj = watercraft.group.children[resident.boatSlot];
+      if (!boatObj || !boatObj.visible) {
+        continue;
+      }
+      boatObj.updateMatrixWorld();
+      boatDeckWorldPos.copy(boatDeckLocalOffset).applyMatrix4(boatObj.matrixWorld);
+      boatDeckEuler.setFromQuaternion(boatObj.quaternion, 'YXZ');
+      peopleController.updatePose(i, {
+        x: boatDeckWorldPos.x,
+        y: boatDeckWorldPos.y,
+        z: boatDeckWorldPos.z,
+        yaw: boatDeckEuler.y + Math.PI,
+      });
+    }
+  };
+
+  const populateStaticPeople = (explicitCount?: number | null): void => {
+    if (!peopleController) {
+      return;
+    }
+    const countOverride = explicitCount !== undefined ? explicitCount : peopleCountParam;
+    if (countOverride !== null) {
+      peopleController.setResidents(
+        buildStressStaticPeople(
+          worldHistory.present,
+          townBuilder.getResolvedTown(),
+          countOverride,
+          timeOfDay,
+        ),
+      );
+    } else if (townParam === 'showcase') {
+      peopleController.setResidents(buildShowcaseStaticPeople(worldHistory.present));
+    } else {
+      peopleController.setResidents(
+        buildTownStaticPeople(
+          worldHistory.present,
+          townBuilder.getResolvedTown(),
+          timeOfDay,
+        ),
+      );
+    }
+    syncBoatmenToWatercraft();
+  };
+
+  if (peopleParam === 'static') {
+    peopleController = createPeopleBatchRenderer(MAX_RESIDENT_COUNT, timeOfDay);
+    scene.add(peopleController.rootGroup);
+    populateStaticPeople();
+  }
+
   // Step 16: Grouped 5-brush + 21-style selection & procedural placement audio
   const buildSelection: BuildToolSelection = {
     brush: 'house',
@@ -347,7 +428,7 @@ function bootstrap(): void {
   ): void => {
     worldHistory = nextHistory;
     townBuilder.rebuild(worldHistory.present, highlightCell);
-    if (persist && townParam === null) {
+    if (persist && townParam === null && peopleParam === null) {
       saveWorld(worldHistory.present);
     }
   };
@@ -416,6 +497,7 @@ function bootstrap(): void {
     townBuilder.applyTimeOfDay(timeOfDay);
     grounding?.setTimeOfDay(timeOfDay);
     watercraft.setTimeOfDay(timeOfDay);
+    peopleController?.setTimeOfDay(timeOfDay);
     rain.setState(weather, timeOfDay);
     lanterns.setTimeOfDay(timeOfDay);
     ambientAudio.setWeather(weather);
@@ -582,7 +664,7 @@ function bootstrap(): void {
     strokeWorkingWorld = null;
     if (base && finalWorld && finalWorld !== base) {
       worldHistory = pushHistory(worldHistory, finalWorld);
-      if (townParam === null) {
+      if (townParam === null && peopleParam === null) {
         saveWorld(worldHistory.present);
       }
       grounding?.requestBake();
@@ -766,6 +848,16 @@ function bootstrap(): void {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
     }),
+    getPeopleStats: () => (peopleController ? peopleController.getStats() : null),
+    setStaticPeopleCount: (count: number) => {
+      if (!peopleController) {
+        peopleController = createPeopleBatchRenderer(MAX_RESIDENT_COUNT, timeOfDay);
+        scene.add(peopleController.rootGroup);
+      }
+      populateStaticPeople(count);
+      renderer.render(scene, cameraRig.camera);
+      return peopleController.getStats();
+    },
     getTownStats: () => {
       const w = townBuilder.getWorld();
       const resolved = townBuilder.getResolvedTown();
@@ -995,6 +1087,7 @@ function bootstrap(): void {
     focusGrowth?.update(dt);
     townBuilder.update(dt, elapsed);
     watercraft.update(elapsed);
+    syncBoatmenToWatercraft();
     rain.update(dt);
     lanterns.update(dt, elapsed);
 
@@ -1019,6 +1112,7 @@ function bootstrap(): void {
     controlBar.dispose();
     grounding?.dispose();
     townBuilder.dispose();
+    peopleController?.dispose();
     atmosphere.dispose();
     rain.dispose();
     lanterns.dispose();
