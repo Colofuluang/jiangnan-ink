@@ -51,3 +51,31 @@ export {
   validateAutonomyPayload,
 } from './storage';
 export type { LoadAutonomyResult, StorageLike } from './storage';
+
+export {
+  advanceDropFocusOnDecision,
+  advanceGroundLureOnDecision,
+  buildAutonomyFocusSummary,
+  computeInterventionScoreBonus,
+  createArtisanDropFocus,
+  createGroundLure,
+  doesDecisionAdoptLure,
+  getAutonomyFocusStageLabel,
+  GROUND_LURE_ORDER,
+  GROUND_LURE_SPECS,
+  isElegantInspirationStructure,
+  matchLureStructureStrength,
+  resolveArtisanDropCell,
+  resolveLurePlacementCell,
+  tickDropFocus,
+  tickGroundLure,
+} from './intervention';
+export type {
+  ArtisanDropFocus,
+  AutonomyStepContext,
+  FocusAutonomySummary,
+  GroundLureKind,
+  GroundLureSpec,
+  GroundLureState,
+  ResolvedDropCell,
+} from './intervention';

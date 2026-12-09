@@ -6,7 +6,28 @@ import {
   createChronicleEntryFromDecision,
   prependChronicleEntry,
 } from '../autonomy/chronicle';
+import {
+  advanceDropFocusOnDecision,
+  advanceGroundLureOnDecision,
+  ArtisanDropFocus,
+  buildAutonomyFocusSummary,
+  createArtisanDropFocus,
+  createGroundLure,
+  FocusAutonomySummary,
+  getAutonomyFocusStageLabel,
+  GROUND_LURE_SPECS,
+  GroundLureKind,
+  GroundLureState,
+  ResolvedDropCell,
+  tickDropFocus,
+  tickGroundLure,
+} from '../autonomy/intervention';
 import { createAutonomyState, runAutonomySteps, stepAutonomy } from '../autonomy/planner';
+import {
+  AutonomyInteractionController,
+  AutonomyInteractionVisualState,
+  createAutonomyInteraction,
+} from './autonomyInteraction';
 import { loadAutonomyState, saveAutonomyState } from '../autonomy/storage';
 import {
   ARTISAN_SPECS,
@@ -46,6 +67,7 @@ import {
   gridToWorld,
   JiangnanWorld,
   StructureType,
+  worldToGrid,
 } from '../world/grid';
 
 export { createAutonomyState, parseAutonomyPreviewParams, runAutonomySteps };
@@ -55,6 +77,8 @@ export type ConstructionPhase = 'idle' | 'survey' | 'stake' | 'frame' | 'unveil'
 export interface AutonomyRuntimeOptions {
   readonly scene: THREE.Scene;
   readonly container: HTMLElement;
+  readonly domElement: HTMLCanvasElement;
+  readonly getCamera: () => THREE.PerspectiveCamera | THREE.OrthographicCamera;
   readonly initialTimeOfDay: TimeOfDay;
   readonly persistAllowed: boolean;
   readonly fastMode: boolean;
@@ -95,6 +119,13 @@ export interface AutonomyRuntimeSnapshot {
   readonly latestChronicle: AutonomyChronicleEntry | null;
   readonly scaffoldStats: ScaffoldBatchStats;
   readonly audioEnabled: boolean;
+  readonly inspirationActive: boolean;
+  readonly focusSessionDecisionCount: number;
+  readonly carryingArtisan: ArtisanRole | null;
+  readonly armedLureKind: GroundLureKind | null;
+  readonly activeLure: GroundLureState | null;
+  readonly dropFocus: ArtisanDropFocus | null;
+  readonly interactionVisual: AutonomyInteractionVisualState;
 }
 
 export interface AutonomyRuntimeController {
@@ -104,6 +135,11 @@ export interface AutonomyRuntimeController {
   getChronicleEntries: () => readonly AutonomyChronicleEntry[];
   setActive: (active: boolean) => void;
   setTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  setFocusInspiration: (active: boolean, resetSession?: boolean) => void;
+  getFocusSessionSummary: (focusMinutes: number) => FocusAutonomySummary;
+  getFocusStageLabel: (progress: number) => string;
+  isPointerClaimed: () => boolean;
+  cancelTransientInteraction: () => void;
   update: (dt: number, elapsed: number, isPageVisible: boolean) => void;
   resetWaterway: (nextWaterway?: WaterwayArchetype, nextSeed?: number) => void;
   /** Deterministic helper for visual inspection / tests (zero localStorage writes in fast/preview mode). */
@@ -111,6 +147,12 @@ export interface AutonomyRuntimeController {
   setChronicleCollapsed: (collapsed: boolean) => void;
   openChronicleConfirm: (kind: 'reset' | 'stamp' | null) => void;
   selectChronicleEntry: (index: number) => AutonomyChronicleEntry | null;
+  pickupArtisanForTest: (role: ArtisanRole) => boolean;
+  hoverDropCellForTest: (col: number, row: number) => ResolvedDropCell | null;
+  dropArtisanAtCellForTest: (col: number, row: number) => ResolvedDropCell | null;
+  placeLureAtCellForTest: (kind: GroundLureKind, col: number, row: number) => ResolvedDropCell;
+  clearLure: () => void;
+  getArtisanCell: (role: ArtisanRole) => { col: number; row: number } | null;
   dispose: () => void;
 }
 
@@ -244,29 +286,53 @@ function collectBankAnchors(
 function buildStatusLine(
   phase: ConstructionPhase,
   task: ActiveConstructionTask | null,
+  extra: {
+    carryingArtisan: ArtisanRole | null;
+    armedLureKind: GroundLureKind | null;
+    activeLure: GroundLureState | null;
+    inspirationActive: boolean;
+    customNotice: string | null;
+  },
 ): string {
+  if (extra.carryingArtisan) {
+    const label = ARTISAN_SPECS[extra.carryingArtisan]?.label ?? '匠人';
+    return `已拎起${label} · 点击心仪水岸投放（落水自动归岸，右键/Esc 取消）`;
+  }
+  if (extra.armedLureKind) {
+    const spec = GROUND_LURE_SPECS[extra.armedLureKind];
+    return `点地落下「${spec.label}」· ${spec.hint}（右键/Esc 取消）`;
+  }
+  if (extra.customNotice) {
+    return extra.customNotice;
+  }
+  const inspirePrefix = extra.inspirationActive ? '灵感态 · ' : '';
+  const lureSuffix = extra.activeLure
+    ? ` · ${GROUND_LURE_SPECS[extra.activeLure.kind].label}生效中`
+    : '';
   if (!task || phase === 'idle') {
-    return '四匠沿岸漫步相地，静候下一处营造机缘';
+    return extra.inspirationActive
+      ? `灵感态 · 四匠沉静从容相地，偏择雅筑佳构${lureSuffix}`
+      : `四匠沿岸漫步相地，点选匠人可轻拎投放${lureSuffix}`;
   }
   const artisanLabel = ARTISAN_SPECS[task.decision.artisan]?.label ?? '匠人';
   if (phase === 'survey') {
     return task.arrived
-      ? `${artisanLabel}驻足相地定界 · ${task.decision.reason}`
-      : `${artisanLabel}正沿水巷赶赴工地 · ${task.decision.reason}`;
+      ? `${inspirePrefix}${artisanLabel}驻足相地定界 · ${task.decision.reason}${lureSuffix}`
+      : `${inspirePrefix}${artisanLabel}正沿水巷赶赴工地 · ${task.decision.reason}${lureSuffix}`;
   }
   if (phase === 'stake') {
-    return `${artisanLabel}打下杉木桩、拉绳定基`;
+    return `${inspirePrefix}${artisanLabel}打下杉木桩、拉绳定基${lureSuffix}`;
   }
   if (phase === 'frame') {
     if (task.decision.kind === 'renovate') {
-      return `${artisanLabel}搭竹架拆旧翻新营造中`;
+      return `${inspirePrefix}${artisanLabel}搭竹架拆旧翻新营造中${lureSuffix}`;
     }
     if (task.decision.kind === 'retireToGarden') {
-      return `${artisanLabel}退屋还园、整理竹石庭隅中`;
+      return `${inspirePrefix}${artisanLabel}退屋还园、整理竹石庭隅中${lureSuffix}`;
     }
-    return `${artisanLabel}搭杉木竹架、挥臂营造中`;
+    return `${inspirePrefix}${artisanLabel}搭杉木竹架、挥臂营造中${lureSuffix}`;
   }
-  return `${artisanLabel}揭架落成，新景渐入画卷`;
+  return `${inspirePrefix}${artisanLabel}揭架落成，新景渐入画卷`;
 }
 
 function normalizeAngleDelta(target: number, current: number): number {
@@ -295,6 +361,12 @@ export function createAutonomyRuntime(
   let idleElapsed = 0;
   let activeTask: ActiveConstructionTask | null = null;
   let resetCounter = 0;
+  let activeLure: GroundLureState | null = null;
+  let dropFocus: ArtisanDropFocus | null = null;
+  let inspirationActive = false;
+  let focusSessionDecisions: AutonomyDecision[] = [];
+  let customNotice: string | null = null;
+  let customNoticeTimer = 0;
 
   // Initialize isolated autonomy state
   const previewParams = parseAutonomyPreviewParams(options.previewSearch);
@@ -387,6 +459,13 @@ export function createAutonomyRuntime(
     seed: state.seed + task.decision.step * 37,
   });
 
+  const showNotice = (text: string, duration = 3.6): void => {
+    customNotice = text;
+    customNoticeTimer = duration;
+  };
+
+  let interaction: AutonomyInteractionController | null = null;
+
   const syncChronicleUI = (): void => {
     if (disposed) return;
     chronicleUI.syncState({
@@ -394,10 +473,32 @@ export function createAutonomyRuntime(
       timeOfDay,
       waterwayLabel: getWaterwayLabel(state.waterway),
       step: state.step,
-      statusText: buildStatusLine(activeTask?.phase ?? 'idle', activeTask),
+      statusText: buildStatusLine(activeTask?.phase ?? 'idle', activeTask, {
+        carryingArtisan: interaction?.getCarryingArtisan() ?? null,
+        armedLureKind: interaction?.getArmedLureKind() ?? null,
+        activeLure,
+        inspirationActive,
+        customNotice,
+      }),
       audioEnabled: autonomyAudio.isEnabled(),
+      inspirationActive,
+      armedLureKind: interaction?.getArmedLureKind() ?? null,
+      activeLureKind: activeLure?.kind ?? null,
       entries: chronicleEntries,
     });
+  };
+
+  const syncArtisanVisibilityNow = (): void => {
+    const carried = interaction?.getCarryingArtisan() ?? null;
+    for (const agent of artisans) {
+      artisanPeople.updatePose(agent.slotIndex, {
+        x: agent.x,
+        y: agent.y,
+        z: agent.z,
+        yaw: agent.yaw,
+        visible: active && agent.role !== carried,
+      });
+    }
   };
 
   const resetWaterway = (
@@ -421,6 +522,12 @@ export function createAutonomyRuntime(
     });
     activeTask = null;
     idleElapsed = 0;
+    activeLure = null;
+    dropFocus = null;
+    customNotice = null;
+    customNoticeTimer = 0;
+    interaction?.cancelTransient();
+    interaction?.setArmedLureKind(null);
     scaffoldController.clear();
     bankAnchors = collectBankAnchors(state.world);
     artisans.forEach((agent, idx) => {
@@ -448,8 +555,17 @@ export function createAutonomyRuntime(
       timeOfDay,
       waterwayLabel: getWaterwayLabel(state.waterway),
       step: state.step,
-      statusText: buildStatusLine('idle', null),
+      statusText: buildStatusLine('idle', null, {
+        carryingArtisan: null,
+        armedLureKind: null,
+        activeLure: null,
+        inspirationActive: false,
+        customNotice: null,
+      }),
       audioEnabled: autonomyAudio.isEnabled(),
+      inspirationActive: false,
+      armedLureKind: null,
+      activeLureKind: null,
       entries: chronicleEntries,
     },
     {
@@ -469,9 +585,88 @@ export function createAutonomyRuntime(
         autonomyAudio.setEnabled(nextEnabled);
         syncChronicleUI();
       },
+      onSelectLureKind: (kind) => {
+        interaction?.setArmedLureKind(kind);
+        syncChronicleUI();
+      },
+      onClearLure: () => {
+        activeLure = null;
+        showNotice('已撤除地面营造引子', 2.4);
+        syncChronicleUI();
+      },
       isGlobalShortcutBlocked: options.isGlobalShortcutBlocked,
     },
   );
+
+  interaction = createAutonomyInteraction({
+    scene,
+    domElement: options.domElement,
+    getCamera: options.getCamera,
+    getWorld: () => state.world,
+    getArtisans: () =>
+      artisans.map((a) => ({ role: a.role, x: a.x, y: a.y, z: a.z })),
+    getActiveLure: () => activeLure,
+    isInteractionBlocked: options.isGlobalShortcutBlocked,
+    onPickupArtisan: (role) => {
+      // Safety guard: if this artisan is mid-construction (not yet unveiled), clear transient scaffold so zero orphans remain.
+      if (
+        activeTask &&
+        activeTask.decision.artisan === role &&
+        activeTask.phase !== 'unveil'
+      ) {
+        activeTask = null;
+        idleElapsed = 0;
+        scaffoldController.clear();
+      }
+      customNotice = null;
+      syncArtisanVisibilityNow();
+      syncChronicleUI();
+    },
+    onCancelPickup: () => {
+      syncArtisanVisibilityNow();
+      syncChronicleUI();
+    },
+    onDropArtisan: (role, target) => {
+      const agent = artisans.find((a) => a.role === role);
+      if (agent) {
+        const wp = gridToWorld(state.world, target.col, target.row);
+        const y = getSiteBaseY(state.world, target.col, target.row);
+        agent.x = wp.x;
+        agent.y = y;
+        agent.z = wp.z;
+        agent.patrolTargetX = wp.x;
+        agent.patrolTargetZ = wp.z;
+        agent.patrolDwell = 1.4;
+      }
+      dropFocus = createArtisanDropFocus(role, target.col, target.row);
+      idleElapsed = 99; // prompt next survey promptly around the dropped spot
+      autonomyAudio.playWorkTap(role);
+      const label = ARTISAN_SPECS[role]?.label ?? '匠人';
+      showNotice(
+        target.snappedToShore
+          ? `${label}已优雅归岸，正于近旁优先相地`
+          : `${label}轻落水岸，正于周边优先相地`,
+        3.4,
+      );
+      syncArtisanVisibilityNow();
+      syncChronicleUI();
+    },
+    onPlaceLure: (kind, target) => {
+      activeLure = createGroundLure(kind, target.col, target.row, state.step);
+      autonomyAudio.playWorkTap('gardener');
+      const spec = GROUND_LURE_SPECS[kind];
+      showNotice(`已落「${spec.label}」，周边匠人将顺势采纳`, 3.4);
+      syncChronicleUI();
+    },
+    onClearLure: () => {
+      activeLure = null;
+      showNotice('已撤除地面营造引子', 2.4);
+      syncChronicleUI();
+    },
+    onArmedLureChange: () => {
+      syncChronicleUI();
+    },
+  });
 
   const pickNextPatrolAnchor = (agent: ArtisanAgent, elapsed: number): void => {
     if (bankAnchors.length === 0) return;
@@ -485,8 +680,19 @@ export function createAutonomyRuntime(
   };
 
   const updateArtisanPoses = (stepDt: number, elapsed: number): void => {
-    const walkSpeed = fastMode ? 14.0 : 2.6;
+    const walkSpeed = fastMode ? 14.0 : inspirationActive ? 2.15 : 2.6;
+    const carried = interaction?.getCarryingArtisan() ?? null;
     for (const agent of artisans) {
+      if (agent.role === carried) {
+        artisanPeople.updatePose(agent.slotIndex, {
+          x: agent.x,
+          y: agent.y,
+          z: agent.z,
+          yaw: agent.yaw,
+          visible: false,
+        });
+        continue;
+      }
       const isActiveBuilder =
         activeTask !== null && activeTask.decision.artisan === agent.role;
       let action: ArtisanAction = 'idle';
@@ -580,18 +786,39 @@ export function createAutonomyRuntime(
   };
 
   const stepPhaseMachine = (stepDt: number, elapsed: number): void => {
-    const idleDur = fastMode ? 0.14 : 1.35;
-    const surveyDur = fastMode ? 0.18 : 1.2;
-    const stakeDur = fastMode ? 0.28 : 1.85;
-    const frameDur = fastMode ? 0.52 : 3.4;
-    const unveilDur = fastMode ? 0.28 : 1.75;
-    const tapInterval = fastMode ? 0.24 : 0.92;
+    const calmScale = !fastMode && inspirationActive ? 1.22 : 1.0;
+    const idleDur = (fastMode ? 0.14 : 1.35) * calmScale;
+    const surveyDur = (fastMode ? 0.18 : 1.2) * calmScale;
+    const stakeDur = (fastMode ? 0.28 : 1.85) * calmScale;
+    const frameDur = (fastMode ? 0.52 : 3.4) * calmScale;
+    const unveilDur = (fastMode ? 0.28 : 1.75) * calmScale;
+    const tapInterval = (fastMode ? 0.24 : 0.92) * calmScale;
+
+    if (customNoticeTimer > 0) {
+      customNoticeTimer -= stepDt;
+      if (customNoticeTimer <= 0) {
+        customNotice = null;
+        customNoticeTimer = 0;
+        syncChronicleUI();
+      }
+    }
+
+    const prevLure = activeLure;
+    activeLure = tickGroundLure(activeLure, stepDt);
+    dropFocus = tickDropFocus(dropFocus, stepDt);
+    if (prevLure && !activeLure) {
+      syncChronicleUI();
+    }
 
     if (!activeTask) {
       idleElapsed += stepDt;
       if (idleElapsed >= idleDur) {
         idleElapsed = 0;
-        const { nextState, decision } = stepAutonomy(state);
+        const { nextState, decision } = stepAutonomy(state, {
+          dropFocus,
+          lure: activeLure,
+          inspirationActive,
+        });
         if (decision) {
           const approach = findApproachPoint(state.world, decision.col, decision.row);
           activeTask = {
@@ -664,6 +891,19 @@ export function createAutonomyRuntime(
         activeTask.phase = 'unveil';
         activeTask.phaseElapsed = 0;
 
+        if (inspirationActive) {
+          focusSessionDecisions.push(committedDecision);
+        }
+        const lureAdvance = advanceGroundLureOnDecision(
+          activeLure,
+          committedDecision,
+        );
+        activeLure = lureAdvance.next;
+        if (lureAdvance.adopted) {
+          showNotice('匠人已顺势采纳营造引子，淡墨自然消散', 3.0);
+        }
+        dropFocus = advanceDropFocusOnDecision(dropFocus, committedDecision);
+
         options.onCommitWorld(state.world, committedDecision);
         scaffoldController.setSites(state.world, [
           buildScaffoldDescriptor(activeTask, 'unveil'),
@@ -708,6 +948,7 @@ export function createAutonomyRuntime(
       return;
     }
     stepPhaseMachine(clampedDt, elapsed);
+    interaction?.update(clampedDt, elapsed);
   };
 
   const setActive = (nextActive: boolean): void => {
@@ -715,10 +956,13 @@ export function createAutonomyRuntime(
       return;
     }
     active = nextActive;
+    interaction?.setActive(active);
     if (!active) {
       // Clean exit: clear transient scaffold & pending uncommitted task so free scroll is untouched
       activeTask = null;
       idleElapsed = 0;
+      customNotice = null;
+      customNoticeTimer = 0;
       scaffoldController.clear();
       scaffoldController.rootGroup.visible = false;
       artisanPeople.rootGroup.visible = false;
@@ -746,6 +990,19 @@ export function createAutonomyRuntime(
         });
       }
     }
+    syncChronicleUI();
+  };
+
+  const setFocusInspiration = (
+    nextInspired: boolean,
+    resetSession = false,
+  ): void => {
+    if (disposed) return;
+    if (resetSession) {
+      focusSessionDecisions = [];
+    }
+    inspirationActive = nextInspired;
+    interaction?.setInspirationActive(inspirationActive);
     syncChronicleUI();
   };
 
@@ -788,6 +1045,21 @@ export function createAutonomyRuntime(
     latestChronicle: chronicleEntries[0] ?? null,
     scaffoldStats: scaffoldController.getStats(),
     audioEnabled: autonomyAudio.isEnabled(),
+    inspirationActive,
+    focusSessionDecisionCount: focusSessionDecisions.length,
+    carryingArtisan: interaction?.getCarryingArtisan() ?? null,
+    armedLureKind: interaction?.getArmedLureKind() ?? null,
+    activeLure,
+    dropFocus,
+    interactionVisual: interaction?.getVisualState() ?? {
+      carryingArtisan: null,
+      armedLureKind: null,
+      hoveredDrop: null,
+      lureVisible: false,
+      rippleActive: false,
+      inspirationGlowVisible: false,
+      disposed: true,
+    },
   });
 
   const advanceSimulation = (
@@ -820,6 +1092,7 @@ export function createAutonomyRuntime(
     scene.remove(artisanPeople.rootGroup);
     scene.remove(artisanPeople.lanternHaloMesh);
     autonomyAudio.dispose();
+    interaction?.dispose();
     chronicleUI.dispose();
   };
 
@@ -830,6 +1103,14 @@ export function createAutonomyRuntime(
     getChronicleEntries: () => chronicleEntries,
     setActive,
     setTimeOfDay,
+    setFocusInspiration,
+    getFocusSessionSummary: (focusMinutes: number) =>
+      buildAutonomyFocusSummary(focusSessionDecisions, focusMinutes),
+    getFocusStageLabel: getAutonomyFocusStageLabel,
+    isPointerClaimed: () => interaction?.isPointerClaimed() ?? false,
+    cancelTransientInteraction: () => {
+      interaction?.cancelTransient();
+    },
     update,
     resetWaterway,
     advanceSimulation,
@@ -841,6 +1122,24 @@ export function createAutonomyRuntime(
         options.onFlyToCell(entry.col, entry.row);
       }
       return entry;
+    },
+    pickupArtisanForTest: (role) =>
+      interaction?.pickupArtisanForTest(role) ?? false,
+    hoverDropCellForTest: (col, row) =>
+      interaction?.hoverCellForTest(col, row) ?? null,
+    dropArtisanAtCellForTest: (col, row) =>
+      interaction?.dropArtisanAtCellForTest(col, row) ?? null,
+    placeLureAtCellForTest: (kind, col, row) =>
+      interaction!.placeLureAtCellForTest(kind, col, row),
+    clearLure: () => {
+      activeLure = null;
+      interaction?.setArmedLureKind(null);
+      syncChronicleUI();
+    },
+    getArtisanCell: (role) => {
+      const agent = artisans.find((a) => a.role === role);
+      if (!agent) return null;
+      return worldToGrid(state.world, agent.x, agent.z);
     },
     dispose,
   };

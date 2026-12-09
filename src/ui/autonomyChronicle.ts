@@ -1,4 +1,9 @@
 import type { AutonomyChronicleEntry } from '../autonomy/chronicle';
+import {
+  GROUND_LURE_ORDER,
+  GROUND_LURE_SPECS,
+  GroundLureKind,
+} from '../autonomy/intervention';
 import type { TimeOfDay } from '../style/palette';
 
 export interface AutonomyChronicleViewState {
@@ -8,6 +13,9 @@ export interface AutonomyChronicleViewState {
   readonly step: number;
   readonly statusText: string;
   readonly audioEnabled: boolean;
+  readonly inspirationActive: boolean;
+  readonly armedLureKind: GroundLureKind | null;
+  readonly activeLureKind: GroundLureKind | null;
   readonly entries: readonly AutonomyChronicleEntry[];
 }
 
@@ -17,6 +25,8 @@ export interface AutonomyChronicleCallbacks {
   readonly onStampToFreeScroll: () => void;
   readonly onShareAutonomyScroll: () => void;
   readonly onToggleAudio: (nextEnabled: boolean) => void;
+  readonly onSelectLureKind: (kind: GroundLureKind | null) => void;
+  readonly onClearLure: () => void;
   readonly isGlobalShortcutBlocked?: () => boolean;
 }
 
@@ -59,6 +69,7 @@ export function createAutonomyChronicle(
   let collapsed = typeof window !== 'undefined' ? window.innerWidth <= 640 : false;
   let pendingConfirm: 'reset' | 'stamp' | null = null;
   let audioEnabled = initialState.audioEnabled;
+  let armedLureKind: GroundLureKind | null = initialState.armedLureKind;
   let isComposing = false;
   let lastEntriesRef: readonly AutonomyChronicleEntry[] | null = null;
   let activeEntryId: string | null = null;
@@ -110,6 +121,47 @@ export function createAutonomyChronicle(
   const statusEl = document.createElement('div');
   statusEl.className = 'ink-chronicle-status';
   card.appendChild(statusEl);
+
+  // Micro-intervention ground lure row (桥渡 / 茶市 / 园林引子)
+  const lureRow = document.createElement('div');
+  lureRow.className = 'ink-chronicle-lures';
+
+  const lureLabel = document.createElement('span');
+  lureLabel.className = 'ink-chronicle-lure-label';
+  lureLabel.textContent = '点地引子';
+  lureRow.appendChild(lureLabel);
+
+  const lureButtons = new Map<GroundLureKind, HTMLButtonElement>();
+  for (const kind of GROUND_LURE_ORDER) {
+    const spec = GROUND_LURE_SPECS[kind];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ink-btn ink-btn-compact ink-chronicle-lure-btn';
+    btn.dataset.action = `arm-lure-${kind}`;
+    btn.dataset.lureKind = kind;
+    btn.textContent = spec.shortLabel;
+    bindClick(btn, () => {
+      const next = armedLureKind === kind ? null : kind;
+      armedLureKind = next;
+      callbacks.onSelectLureKind(next);
+    });
+    lureRow.appendChild(btn);
+    lureButtons.set(kind, btn);
+  }
+
+  const clearLureBtn = document.createElement('button');
+  clearLureBtn.type = 'button';
+  clearLureBtn.className = 'ink-btn ink-btn-compact ink-chronicle-lure-clear';
+  clearLureBtn.dataset.action = 'clear-lure';
+  clearLureBtn.textContent = '撤引';
+  clearLureBtn.hidden = true;
+  bindClick(clearLureBtn, () => {
+    armedLureKind = null;
+    callbacks.onSelectLureKind(null);
+    callbacks.onClearLure();
+  });
+  lureRow.appendChild(clearLureBtn);
+  card.appendChild(lureRow);
 
   // Action row
   const actionRow = document.createElement('div');
@@ -329,11 +381,25 @@ export function createAutonomyChronicle(
     }
 
     audioEnabled = state.audioEnabled;
-    metaEl.textContent = `${state.waterwayLabel} · 第 ${state.step} 记`;
+    armedLureKind = state.armedLureKind;
+    metaEl.textContent = state.inspirationActive
+      ? `${state.waterwayLabel} · 第 ${state.step} 记 · 灵感态`
+      : `${state.waterwayLabel} · 第 ${state.step} 记`;
     statusEl.textContent = state.statusText;
+    statusEl.classList.toggle('is-inspired', state.inspirationActive);
     audioBtn.classList.toggle('is-active', audioEnabled);
     audioBtn.setAttribute('aria-pressed', String(audioEnabled));
     audioBtn.textContent = audioEnabled ? '营造音 · 开' : '营造音 · 关';
+
+    for (const [kind, btn] of lureButtons.entries()) {
+      const isArmed = state.armedLureKind === kind;
+      const isPlaced = state.activeLureKind === kind;
+      btn.classList.toggle('is-active', isArmed);
+      btn.classList.toggle('is-placed', isPlaced && !isArmed);
+      btn.setAttribute('aria-pressed', String(isArmed));
+    }
+    clearLureBtn.hidden =
+      state.activeLureKind === null && state.armedLureKind === null;
 
     if (lastEntriesRef !== state.entries) {
       lastEntriesRef = state.entries;

@@ -24,6 +24,10 @@ import {
   selectWaterwayFromSeed,
   WaterwayArchetype,
 } from './types';
+import {
+  AutonomyStepContext,
+  computeInterventionScoreBonus,
+} from './intervention';
 import { generateWaterwayWorld } from './waterways';
 
 const FOUR_DIRS: ReadonlyArray<{ readonly dc: number; readonly dr: number; readonly facing: Facing }> = [
@@ -274,7 +278,10 @@ function pickSoftmax(
  * Uses local Jiangnan urbanism rules, bridgehead/dock path dependence, anti-long-box
  * facade staggering, temperature-controlled Softmax sampling, and paced renovation/retirement.
  */
-export function stepAutonomy(state: AutonomyState): {
+export function stepAutonomy(
+  state: AutonomyState,
+  context?: AutonomyStepContext | null,
+): {
   readonly nextState: AutonomyState;
   readonly decision: AutonomyDecision | null;
 } {
@@ -398,15 +405,16 @@ export function stepAutonomy(state: AutonomyState): {
   const pGarden = personality.secludedGarden;
   const pBridge = personality.bridgeWaterway;
 
+  const inspired = context?.inspirationActive === true;
   const maxBridges = Math.round(6 + pBridge * 9); // 6..14
   const maxDocks = Math.round(2 + pBridge * 6); // 2..8
-  const maxTeahouses = Math.round(2 + pMarket * 8); // 2..10
-  const maxOperaStages = Math.round(1 + pMarket * 3); // 1..4
+  const maxTeahouses = Math.round(2 + pMarket * 8) + (inspired ? 2 : 0); // 2..10 (+2 inspired)
+  const maxOperaStages = Math.round(1 + pMarket * 3) + (inspired ? 1 : 0); // 1..4 (+1 inspired)
   const maxPaifangs = Math.round(1 + pMarket * 5); // 1..6
-  const maxCorridors = Math.round(4 + (pGarden * 0.5 + pBridge * 0.5) * 10); // 4..14
-  const maxPavilions = Math.round(2 + pGarden * 6); // 2..8
-  const maxBamboo = Math.round(4 + pGarden * 12); // 4..16
-  const maxRocks = Math.round(3 + pGarden * 9); // 3..12
+  const maxCorridors = Math.round(4 + (pGarden * 0.5 + pBridge * 0.5) * 10) + (inspired ? 2 : 0); // 4..14
+  const maxPavilions = Math.round(2 + pGarden * 6) + (inspired ? 2 : 0); // 2..8
+  const maxBamboo = Math.round(4 + pGarden * 12) + (inspired ? 2 : 0); // 4..16
+  const maxRocks = Math.round(3 + pGarden * 9) + (inspired ? 2 : 0); // 3..12
   const maxWillowPeach = Math.round(14 + pGarden * 22); // 14..36
   const maxLanterns = Math.round(12 + (pMarket * 0.6 + pBridge * 0.4) * 14); // 12..26
   const maxWalls = Math.round(6 + pGarden * 12); // 6..18
@@ -426,7 +434,26 @@ export function stepAutonomy(state: AutonomyState): {
   const candidates: CandidateAction[] = [];
   const topLimit = 36;
   let minTopScore = -Infinity;
-  const pushCandidate = (c: CandidateAction): void => {
+  const hasContext = Boolean(
+    context &&
+      (context.dropFocus || context.lure || context.inspirationActive),
+  );
+  const pushCandidate = (rawCandidate: CandidateAction): void => {
+    let c = rawCandidate;
+    if (hasContext) {
+      const bonus = computeInterventionScoreBonus(
+        {
+          col: rawCandidate.col,
+          row: rawCandidate.row,
+          structureType: rawCandidate.structure.type,
+          kind: rawCandidate.kind,
+        },
+        context,
+      );
+      if (bonus !== 0) {
+        c = { ...rawCandidate, score: rawCandidate.score + bonus };
+      }
+    }
     if (candidates.length < topLimit) {
       candidates.push(c);
       if (candidates.length === topLimit) {
@@ -1121,7 +1148,7 @@ export function stepAutonomy(state: AutonomyState): {
     candidates.sort((a, b) => b.score - a.score);
   }
   const pool = candidates.slice(0, 16);
-  const temperature = step < 12 ? 0.36 : 0.58;
+  const temperature = step < 12 ? 0.36 : inspired ? 0.44 : 0.58;
   let chosen: CandidateAction | null = null;
   while (pool.length > 0) {
     const pick = pickSoftmax(pool, temperature, nextRand());
@@ -1201,6 +1228,7 @@ export function stepAutonomy(state: AutonomyState): {
 export function runAutonomySteps(
   initialState: AutonomyState,
   steps: number,
+  context?: AutonomyStepContext | null,
 ): {
   readonly finalState: AutonomyState;
   readonly decisions: readonly AutonomyDecision[];
@@ -1209,7 +1237,7 @@ export function runAutonomySteps(
   let curr = initialState;
   const decisions: AutonomyDecision[] = [];
   for (let i = 0; i < count; i += 1) {
-    const { nextState, decision } = stepAutonomy(curr);
+    const { nextState, decision } = stepAutonomy(curr, context);
     curr = nextState;
     if (decision) {
       decisions.push(decision);

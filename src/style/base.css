@@ -2404,3 +2404,122 @@ canvas {
     padding: 5px 10px;
   }
 }
+
+/* ================= Step 38: Micro-Intervention Lure Row & Autonomy Focus Summary ================= */
+.ink-chronicle-status.is-inspired {
+  background: rgba(196, 146, 62, 0.14);
+  color: #6b4c1c;
+}
+
+.ink-chronicle[data-theme="night"] .ink-chronicle-status.is-inspired {
+  background: rgba(232, 189, 108, 0.16);
+  color: #f0d79e;
+}
+
+.ink-chronicle-lures {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ink-chronicle-lure-label {
+  font-size: 11px;
+  opacity: 0.72;
+  letter-spacing: 0.06em;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.ink-chronicle-lure-btn,
+.ink-chronicle-lure-clear {
+  border: 1px solid rgba(52, 49, 47, 0.18);
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.ink-chronicle-lure-btn.is-active {
+  background: #355956;
+  color: #f4efe6;
+  border-color: #355956;
+  opacity: 1;
+}
+
+.ink-chronicle-lure-btn.is-placed {
+  border-color: rgba(53, 89, 86, 0.55);
+  background: rgba(53, 89, 86, 0.14);
+  color: #264845;
+  opacity: 1;
+}
+
+.ink-chronicle[data-theme="night"] .ink-chronicle-lure-btn,
+.ink-chronicle[data-theme="night"] .ink-chronicle-lure-clear {
+  border-color: rgba(202, 216, 224, 0.22);
+}
+
+.ink-chronicle[data-theme="night"] .ink-chronicle-lure-btn.is-active {
+  background: #e2b46b;
+  color: #1f2c36;
+  border-color: #e2b46b;
+}
+
+.ink-chronicle[data-theme="night"] .ink-chronicle-lure-btn.is-placed {
+  border-color: rgba(157, 197, 190, 0.52);
+  background: rgba(157, 197, 190, 0.18);
+  color: #d7ece8;
+}
+
+.ink-chronicle-lure-clear {
+  color: #a83e33;
+}
+
+.ink-chronicle[data-theme="night"] .ink-chronicle-lure-clear {
+  color: #f0ac94;
+}
+
+.ink-chronicle-lure-clear[hidden],
+.ink-focus-card-autonomy[hidden] {
+  display: none;
+}
+
+.ink-focus-card-autonomy {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(53, 89, 86, 0.28);
+  background: rgba(53, 89, 86, 0.07);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-card-autonomy {
+  border-color: rgba(226, 180, 107, 0.34);
+  background: rgba(226, 180, 107, 0.08);
+}
+
+.ink-focus-card-autonomy-badge {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: #2f5552;
+  font-weight: 600;
+}
+
+.ink-focus-overlay[data-theme="night"] .ink-focus-card-autonomy-badge {
+  color: #e8c37c;
+}
+
+.ink-focus-card-autonomy-headline {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  margin: 0;
+}
+
+.ink-focus-card-autonomy-detail {
+  font-size: 12px;
+  line-height: 1.55;
+  opacity: 0.86;
+  margin: 0;
+}

@@ -26,11 +26,19 @@ export interface FocusBarCallbacks {
   isGlobalShortcutBlocked?: () => boolean;
 }
 
+export interface FocusAutonomySummaryView {
+  readonly badge: string;
+  readonly headline: string;
+  readonly detail: string;
+}
+
 export interface FocusBarController {
   setTheme: (timeOfDay: TimeOfDay) => void;
   syncAudioState: (rainEnabled: boolean, waterEnabled: boolean) => void;
   setChronicle: (chronicle: ChronicleResult) => void;
   setSceneryHint: (banner: FocusHintBanner | null) => void;
+  setAutonomySummary: (summary: FocusAutonomySummaryView | null) => void;
+  refreshStageLabel: () => void;
   isOverlayOpen: () => boolean;
   dispose: () => void;
 }
@@ -288,6 +296,23 @@ export function createFocusBar(
   cardHintBox.appendChild(cardHintBadge);
   cardHintBox.appendChild(cardHintText);
 
+  const cardAutonomyBox = document.createElement('div');
+  cardAutonomyBox.className = 'ink-focus-card-autonomy';
+  cardAutonomyBox.hidden = true;
+
+  const cardAutonomyBadge = document.createElement('span');
+  cardAutonomyBadge.className = 'ink-focus-card-autonomy-badge';
+
+  const cardAutonomyHeadline = document.createElement('p');
+  cardAutonomyHeadline.className = 'ink-focus-card-autonomy-headline';
+
+  const cardAutonomyDetail = document.createElement('p');
+  cardAutonomyDetail.className = 'ink-focus-card-autonomy-detail';
+
+  cardAutonomyBox.appendChild(cardAutonomyBadge);
+  cardAutonomyBox.appendChild(cardAutonomyHeadline);
+  cardAutonomyBox.appendChild(cardAutonomyDetail);
+
   const cardActions = document.createElement('div');
   cardActions.className = 'ink-focus-card-actions';
 
@@ -308,6 +333,7 @@ export function createFocusBar(
   cardInner.appendChild(cardTitle);
   cardInner.appendChild(cardQuote);
   cardInner.appendChild(cardMeta);
+  cardInner.appendChild(cardAutonomyBox);
   cardInner.appendChild(cardHintBox);
   cardInner.appendChild(cardActions);
   card.appendChild(cardInner);
@@ -412,6 +438,20 @@ export function createFocusBar(
     cardHintText.textContent = banner.text;
   };
 
+  const setAutonomySummary = (summary: FocusAutonomySummaryView | null): void => {
+    if (!summary) {
+      cardAutonomyBox.hidden = true;
+      cardAutonomyBadge.textContent = '';
+      cardAutonomyHeadline.textContent = '';
+      cardAutonomyDetail.textContent = '';
+      return;
+    }
+    cardAutonomyBox.hidden = false;
+    cardAutonomyBadge.textContent = summary.badge;
+    cardAutonomyHeadline.textContent = summary.headline;
+    cardAutonomyDetail.textContent = summary.detail;
+  };
+
   const setOverlayVisible = (nextVisible: boolean): void => {
     if (overlayVisible === nextVisible) {
       return;
@@ -456,6 +496,7 @@ export function createFocusBar(
       progress = 0;
       status = 'running';
       setSceneryHint(null);
+      setAutonomySummary(null);
       callbacks.onFocusModeChange(true, 0, false);
       setOverlayVisible(false);
       callbacks.onRunningStateChange(true);
@@ -485,6 +526,7 @@ export function createFocusBar(
     status = 'idle';
     progress = 0;
     setSceneryHint(null);
+    setAutonomySummary(null);
     callbacks.onFocusModeChange(false, 1, false);
     setOverlayVisible(false);
     callbacks.onRunningStateChange(false);
@@ -677,6 +719,8 @@ export function createFocusBar(
     syncAudioState,
     setChronicle,
     setSceneryHint,
+    setAutonomySummary,
+    refreshStageLabel: renderUI,
     isOverlayOpen: () => overlayVisible,
     dispose,
   };

@@ -53,6 +53,8 @@ import type {
   AutonomyRuntimeController,
   AutonomyRuntimeSnapshot,
 } from './life/autonomyRuntime';
+import type { GroundLureKind } from './autonomy/intervention';
+import type { ArtisanRole } from './autonomy/types';
 import { createAtmosphere } from './scene/atmosphere';
 import {
   CameraPresetName,
@@ -285,6 +287,12 @@ declare global {
       setAutonomyChronicleCollapsed: (collapsed: boolean) => void;
       openAutonomyConfirm: (kind: 'reset' | 'stamp' | null) => void;
       selectAutonomyChronicleEntry: (index: number) => unknown;
+      pickupAutonomyArtisan: (role: ArtisanRole) => boolean;
+      hoverAutonomyDrop: (col: number, row: number) => unknown;
+      dropAutonomyArtisan: (col: number, row: number) => unknown;
+      placeAutonomyLure: (kind: GroundLureKind, col: number, row: number) => unknown;
+      clearAutonomyLure: () => void;
+      getAutonomyArtisanCell: (role: ArtisanRole) => { col: number; row: number } | null;
       verifyAutonomyDispose: () => Promise<{
         geometriesBefore: number;
         geometriesPeak: number;
@@ -492,6 +500,7 @@ async function bootstrap(): Promise<void> {
   let elapsed = 0;
   let lastHotspotPruneSec = 0;
   let focusModeActive = initialFocusProgress !== null;
+  let focusProgressValue = initialFocusProgress ?? 1;
   let focusOverlayOpen = initialFocusProgress !== null && initialFocusProgress >= 1;
   let deferredCeremonies: readonly CeremonyQueueItem[] = [];
   let activeSceneryHotspots: readonly SceneryHotspotEntry[] = [];
@@ -1033,6 +1042,7 @@ async function bootstrap(): Promise<void> {
     residentBubble.close();
     builderInput.cancelPickup();
     builderInput.hidePreview();
+    autonomyRuntime?.cancelTransientInteraction();
   };
   const onModalLoadError = (): void => {
     shareScroll.notice('画笺暂未载入，请检查连接后再试');
@@ -1448,7 +1458,11 @@ async function bootstrap(): Promise<void> {
     if (moveDist > 5) {
       return;
     }
-    if (buildMode || isAnyModalOpen()) {
+    if (buildMode || isAnyModalOpen() || focusOverlayOpen) {
+      residentBubble.close();
+      return;
+    }
+    if (scrollMode === 'autonomy' && autonomyRuntime?.isPointerClaimed()) {
       residentBubble.close();
       return;
     }
@@ -1771,6 +1785,32 @@ async function bootstrap(): Promise<void> {
     },
     selectAutonomyChronicleEntry: (index) =>
       autonomyRuntime?.selectChronicleEntry(index) ?? null,
+    pickupAutonomyArtisan: (role) => {
+      const ok = autonomyRuntime?.pickupArtisanForTest(role) ?? false;
+      renderFrame();
+      return ok;
+    },
+    hoverAutonomyDrop: (col, row) => {
+      const res = autonomyRuntime?.hoverDropCellForTest(col, row) ?? null;
+      renderFrame();
+      return res;
+    },
+    dropAutonomyArtisan: (col, row) => {
+      const res = autonomyRuntime?.dropArtisanAtCellForTest(col, row) ?? null;
+      renderFrame();
+      return res;
+    },
+    placeAutonomyLure: (kind, col, row) => {
+      const res = autonomyRuntime?.placeLureAtCellForTest(kind, col, row) ?? null;
+      renderFrame();
+      return res;
+    },
+    clearAutonomyLure: () => {
+      autonomyRuntime?.clearLure();
+      renderFrame();
+    },
+    getAutonomyArtisanCell: (role) =>
+      autonomyRuntime?.getArtisanCell(role) ?? null,
     verifyAutonomyDispose: async () => {
       const mod = await loadAutonomyRuntimeModule();
       const geometriesBefore = renderer.info.memory.geometries;
@@ -1778,6 +1818,8 @@ async function bootstrap(): Promise<void> {
       const probe = mod.createAutonomyRuntime({
         scene,
         container,
+        domElement: renderer.domElement,
+        getCamera: () => cameraRig.camera,
         initialTimeOfDay: timeOfDay,
         persistAllowed: false,
         fastMode: true,
@@ -1853,11 +1895,18 @@ async function bootstrap(): Promise<void> {
     const epoch = ++modeEpoch;
 
     if (nextMode === 'free') {
+      autonomyRuntime?.setFocusInspiration(false, false);
       autonomyRuntime?.setActive(false);
       scrollMode = 'free';
       deferredCeremonies = [];
       sceneryCeremony.clearQueue();
       townBuilder.rebuild(worldHistory.present);
+      if (focusModeActive) {
+        focusGrowth?.setFocusMode(true, focusProgressValue, true);
+      } else {
+        focusGrowth?.setFocusMode(false, 1, true);
+      }
+      focusBarRef?.refreshStageLabel();
       refreshSceneryState();
       if (animate) {
         transitionToPreset(viewMode, 0.9);
@@ -1900,11 +1949,13 @@ async function bootstrap(): Promise<void> {
       autonomyRuntime = mod.createAutonomyRuntime({
         scene,
         container,
+        domElement: renderer.domElement,
+        getCamera: () => cameraRig.camera,
         initialTimeOfDay: timeOfDay,
         persistAllowed: sessionPersistAllowed && !autonomyFast,
         fastMode: autonomyFast,
         previewSearch: autonomyPreviewRequested ? window.location.search : '',
-        isGlobalShortcutBlocked: isAnyModalOpen,
+        isGlobalShortcutBlocked: () => isAnyModalOpen() || focusOverlayOpen,
         onCommitWorld: (nextWorld, decision) => {
           if (scrollMode !== 'autonomy') return;
           townBuilder.rebuild(nextWorld, { col: decision.col, row: decision.row });
@@ -1954,6 +2005,14 @@ async function bootstrap(): Promise<void> {
     scrollMode = 'autonomy';
     autonomyRuntime.setTimeOfDay(timeOfDay);
     autonomyRuntime.setActive(true);
+    if (focusModeActive) {
+      // Mid-focus switch into autonomy: unhide town immediately and activate artisan inspiration!
+      focusGrowth?.setFocusMode(false, 1, true);
+      autonomyRuntime.setFocusInspiration(true, false);
+    } else {
+      autonomyRuntime.setFocusInspiration(false, false);
+    }
+    focusBarRef?.refreshStageLabel();
     deferredCeremonies = [];
     sceneryCeremony.clearQueue();
     townBuilder.rebuild(autonomyRuntime.getWorld());
@@ -2081,6 +2140,15 @@ async function bootstrap(): Promise<void> {
   let focusBarRef: ReturnType<typeof createFocusBar> | null = null;
 
   const handleFocusComplete = (focusMinutes: number): void => {
+    if (scrollMode === 'autonomy' && autonomyRuntime) {
+      autonomyRuntime.setFocusInspiration(false, false);
+      focusBarRef?.setAutonomySummary(
+        autonomyRuntime.getFocusSessionSummary(focusMinutes),
+      );
+    } else {
+      focusBarRef?.setAutonomySummary(null);
+    }
+
     const reveal = revealNextSceneryHint(scenerySave, focusRevealCount);
     focusRevealCount += 1;
     if (reveal.nextSave !== scenerySave) {
@@ -2119,15 +2187,26 @@ async function bootstrap(): Promise<void> {
     {
       onFocusModeChange: (active, progress, immediate) => {
         focusModeActive = active;
+        focusProgressValue = progress;
         if (active) {
           sceneryCeremony.clearQueue();
         }
-        focusGrowth?.setFocusMode(active, progress, immediate);
+        if (scrollMode === 'autonomy' && autonomyRuntime) {
+          // Autonomy focus mode never hides the existing town; it illuminates artisan inspiration!
+          focusGrowth?.setFocusMode(false, 1, true);
+          autonomyRuntime.setFocusInspiration(active, active && progress === 0);
+        } else {
+          focusGrowth?.setFocusMode(active, progress, immediate);
+          autonomyRuntime?.setFocusInspiration(false, false);
+        }
         syncControlBar();
         flushDeferredCeremoniesIfReady();
       },
       onFocusProgress: (progress, immediate) => {
-        focusGrowth?.setProgress(progress, immediate);
+        focusProgressValue = progress;
+        if (scrollMode === 'free') {
+          focusGrowth?.setProgress(progress, immediate);
+        }
         syncControlBar();
       },
       onRunningStateChange: (running) => {
@@ -2138,7 +2217,10 @@ async function bootstrap(): Promise<void> {
       },
       onFocusComplete: handleFocusComplete,
       onOverlayVisibilityChange: (visible) => {
-        if (visible) builderInput.cancelPickup();
+        if (visible) {
+          builderInput.cancelPickup();
+          autonomyRuntime?.cancelTransientInteraction();
+        }
         focusOverlayOpen = visible;
         flushDeferredCeremoniesIfReady();
       },
@@ -2149,7 +2231,11 @@ async function bootstrap(): Promise<void> {
         ambientAudio.setWaterEnabled(enabled);
       },
       getStageLabel: (progress) =>
-        focusGrowth ? focusGrowth.getStageLabel(progress) : '烟波清寂',
+        scrollMode === 'autonomy' && autonomyRuntime
+          ? autonomyRuntime.getFocusStageLabel(progress)
+          : focusGrowth
+            ? focusGrowth.getStageLabel(progress)
+            : '烟波清寂',
       isGlobalShortcutBlocked: isAnyModalOpen,
     },
   );
