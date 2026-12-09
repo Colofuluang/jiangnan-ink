@@ -78,10 +78,9 @@ import {
 import { createControlBar, ViewMode } from './ui/controlBar';
 import { createFocusBar } from './ui/focusBar';
 import { createPoemInscription } from './ui/poemInscription';
-import { createPoemModal } from './ui/poemModal';
-import { createPostcardModal } from './ui/postcardModal';
+import { createLazyModal, type LazyModal } from './ui/lazyModal';
 import { createResidentBubble } from './ui/residentBubble';
-import { createSceneryAlbumModal } from './ui/sceneryAlbumModal';
+import type { SceneryAlbumModalController } from './ui/sceneryAlbumModal';
 import {
   createSceneryCeremony,
   SceneryCeremonyStateSnapshot,
@@ -708,7 +707,7 @@ function bootstrap(): void {
       scenerySave,
       lastSceneryDetectMs,
     );
-    sceneryAlbumModal?.refresh();
+    sceneryAlbumModal?.get()?.refresh();
     if (controlBarRef) {
       syncControlBar();
     }
@@ -771,7 +770,7 @@ function bootstrap(): void {
   };
 
   let controlBarRef: ReturnType<typeof createControlBar> | null = null;
-  let sceneryAlbumModal: ReturnType<typeof createSceneryAlbumModal> | null = null;
+  let sceneryAlbumModal: LazyModal<SceneryAlbumModalController> | null = null;
 
   const syncControlBar = (): void => {
     controlBarRef?.syncState({
@@ -832,10 +831,10 @@ function bootstrap(): void {
     shareScroll.setTheme(timeOfDay);
     focusBar.setTheme(timeOfDay);
     poemInscription.setTheme(timeOfDay);
-    poemModal.setTheme(timeOfDay);
-    postcardModal.setTheme(timeOfDay);
+    poemModal.get()?.setTheme(timeOfDay);
+    postcardModal.get()?.setTheme(timeOfDay);
     sceneryCeremony.setTheme(timeOfDay);
-    sceneryAlbumModal?.setTheme(timeOfDay);
+    sceneryAlbumModal?.get()?.setTheme(timeOfDay);
     builderInput.setTheme(timeOfDay);
     refreshSceneryState();
     syncBuildToolbar();
@@ -892,63 +891,97 @@ function bootstrap(): void {
     applyEnvironment();
   };
 
-  const poemModal = createPoemModal(container, timeOfDay, {
-    onSubmitPoem: async (text) => {
-      const { result, source } = await requestPoemToScene(text);
-      applyPoemScene(result, text, false);
-      return {
-        statusMessage:
-          source === 'ai'
-            ? `已依诗意「${result.title}」重绘水乡`
-            : `已以本地意境「${result.title}」入画`,
-      };
+  const beforeModalOpen = (): void => {
+    shareScroll.dismissNotice();
+    residentBubble.close();
+    builderInput.cancelPickup();
+    builderInput.hidePreview();
+  };
+  const onModalLoadError = (): void => {
+    shareScroll.notice('画笺暂未载入，请检查连接后再试');
+  };
+
+  const poemModal = createLazyModal({
+    beforeOpen: beforeModalOpen,
+    isBlocked: () => isAnyModalOpen(),
+    onError: onModalLoadError,
+    load: async () => {
+      const { createPoemModal } = await import('./ui/poemModal');
+      return () => createPoemModal(container, timeOfDay, {
+        onSubmitPoem: async (text) => {
+          const { result, source } = await requestPoemToScene(text);
+          applyPoemScene(result, text, false);
+          return {
+            statusMessage:
+              source === 'ai'
+                ? `已依诗意「${result.title}」重绘水乡`
+                : `已以本地意境「${result.title}」入画`,
+          };
+        },
+      });
     },
   });
 
-  const postcardModal = createPostcardModal(container, timeOfDay, {
-    onCaptureSnapshot: () => {
-      // Hide build ghost before capturing clean postcard frame
-      builderInput.cancelPickup();
-      builderInput.hidePreview();
-      controls.update();
-      cameraRig.clamp();
-      renderer.render(scene, cameraRig.camera);
-      return {
-        sourceCanvas: renderer.domElement,
-        inscription: poemInscription.getContent(),
-        timeOfDay,
-        weather,
-        season,
-        festival,
-      };
+  const postcardModal = createLazyModal({
+    beforeOpen: beforeModalOpen,
+    isBlocked: () => isAnyModalOpen(),
+    onError: onModalLoadError,
+    load: async () => {
+      const { createPostcardModal } = await import('./ui/postcardModal');
+      return () => createPostcardModal(container, timeOfDay, {
+        onCaptureSnapshot: () => {
+          // Hide build ghost before capturing clean postcard frame
+          builderInput.cancelPickup();
+          builderInput.hidePreview();
+          controls.update();
+          cameraRig.clamp();
+          renderer.render(scene, cameraRig.camera);
+          return {
+            sourceCanvas: renderer.domElement,
+            inscription: poemInscription.getContent(),
+            timeOfDay,
+            weather,
+            season,
+            festival,
+          };
+        },
+        getSceneOptions: () =>
+          buildPostcardSceneOptions(
+            poemInscription.getContent(),
+            currentSceneHits,
+            scenerySave,
+          ),
+      });
     },
-    getSceneOptions: () =>
-      buildPostcardSceneOptions(
-        poemInscription.getContent(),
-        currentSceneHits,
-        scenerySave,
-      ),
   });
 
-  sceneryAlbumModal = createSceneryAlbumModal(container, timeOfDay, {
-    getAlbumData: () => ({
-      save: scenerySave,
-      activeHits: currentSceneHits,
-    }),
-    onGoToAnchor: (_sceneId, anchor) => {
-      residentBubble.close();
-      builderInput.cancelPickup();
-      builderInput.hidePreview();
-      if (buildMode) {
-        buildMode = false;
-        builderInput.setEnabled(false);
-        syncBuildToolbar();
-      }
-      viewMode = 'overview';
-      const wp = gridToWorld(worldHistory.present, anchor[0], anchor[1]);
-      cameraRig.flyToWorldPoint(wp.x, 1.8, wp.z, 6, 0.95);
-      atmosphere.setOrthographic(true);
-      syncControlBar();
+  sceneryAlbumModal = createLazyModal({
+    beforeOpen: beforeModalOpen,
+    isBlocked: () => isAnyModalOpen(),
+    onError: onModalLoadError,
+    load: async () => {
+      const { createSceneryAlbumModal } = await import('./ui/sceneryAlbumModal');
+      return () => createSceneryAlbumModal(container, timeOfDay, {
+        getAlbumData: () => ({
+          save: scenerySave,
+          activeHits: currentSceneHits,
+        }),
+        onGoToAnchor: (_sceneId, anchor) => {
+          residentBubble.close();
+          builderInput.cancelPickup();
+          builderInput.hidePreview();
+          if (buildMode) {
+            buildMode = false;
+            builderInput.setEnabled(false);
+            syncBuildToolbar();
+          }
+          viewMode = 'overview';
+          const wp = gridToWorld(worldHistory.present, anchor[0], anchor[1]);
+          cameraRig.flyToWorldPoint(wp.x, 1.8, wp.z, 6, 0.95);
+          atmosphere.setOrthographic(true);
+          syncControlBar();
+        },
+      });
     },
   });
 
@@ -957,6 +990,26 @@ function bootstrap(): void {
     poemModal.isOpen() ||
     postcardModal.isOpen() ||
     (sceneryAlbumModal?.isOpen() ?? false) || shareScroll.isConfirming();
+
+  let modalComposing = false;
+  const onModalCompositionStart = (): void => { modalComposing = true; };
+  const onModalCompositionEnd = (): void => { modalComposing = false; };
+  const onModalLoadingKeyDown = (event: KeyboardEvent): void => {
+    if (!poemModal.isLoading() && !postcardModal.isLoading() && !sceneryAlbumModal?.isLoading()) return;
+    if (modalComposing || event.isComposing || event.repeat) return;
+    if (event.code === 'Escape') {
+      poemModal.close();
+      postcardModal.close();
+      sceneryAlbumModal?.close();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else if (event.code === 'Space') {
+      event.preventDefault();
+    }
+  };
+  window.addEventListener('compositionstart', onModalCompositionStart);
+  window.addEventListener('compositionend', onModalCompositionEnd);
+  window.addEventListener('keydown', onModalLoadingKeyDown, true);
 
   const playSoundForAction = (action: WorldEditAction): void => {
     if (action.kind === 'clearStructure') {
@@ -1347,19 +1400,13 @@ function bootstrap(): void {
       overlayOpen: focusOverlayOpen,
     }),
     openSceneryAlbum: () => {
-      residentBubble.close();
-      builderInput.cancelPickup();
-      builderInput.hidePreview();
-      sceneryAlbumModal?.open();
+      void sceneryAlbumModal?.open();
     },
     closeSceneryAlbum: () => {
       sceneryAlbumModal?.close();
     },
     openPostcardWithScene: (optionId?: string) => {
-      residentBubble.close();
-      builderInput.cancelPickup();
-      builderInput.hidePreview();
-      postcardModal.open(optionId);
+      void postcardModal.open(optionId);
     },
     getResidentSimStats: () =>
       residentSystem ? residentSystem.getStats() : null,
@@ -1629,22 +1676,13 @@ function bootstrap(): void {
         setBuildMode(!buildMode, true);
       },
       onOpenSceneryAlbum: () => {
-        residentBubble.close();
-        builderInput.cancelPickup();
-        builderInput.hidePreview();
-        sceneryAlbumModal?.open();
+        void sceneryAlbumModal?.open();
       },
       onOpenPoemModal: () => {
-        residentBubble.close();
-        builderInput.cancelPickup();
-        builderInput.hidePreview();
-        poemModal.open();
+        void poemModal.open();
       },
       onOpenPostcardModal: () => {
-        residentBubble.close();
-        builderInput.cancelPickup();
-        builderInput.hidePreview();
-        postcardModal.open();
+        void postcardModal.open();
       },
       isGlobalShortcutBlocked: isAnyModalOpen,
     },
@@ -1664,7 +1702,7 @@ function bootstrap(): void {
     }
     lastFocusHintBanner = formatFocusHintBanner(reveal);
     focusBarRef?.setSceneryHint(lastFocusHintBanner);
-    sceneryAlbumModal?.refresh();
+    sceneryAlbumModal?.get()?.refresh();
     syncControlBar();
 
     void requestChronicle({
@@ -1738,9 +1776,7 @@ function bootstrap(): void {
   window.addEventListener('resize', handleResize);
 
   if (openPoemModalInitially) {
-    builderInput.cancelPickup();
-    builderInput.hidePreview();
-    poemModal.open();
+    void poemModal.open();
   }
 
   const finalizeInitialReady = (): void => {
@@ -1752,9 +1788,7 @@ function bootstrap(): void {
     );
     renderer.render(scene, cameraRig.camera);
     if (openPostcardInitially) {
-      builderInput.cancelPickup();
-      builderInput.hidePreview();
-      postcardModal.open();
+      void postcardModal.open();
     }
     window.__JIANGNAN_READY__ = true;
   };
@@ -1825,6 +1859,9 @@ function bootstrap(): void {
 
   const handleUnload = (): void => {
     window.cancelAnimationFrame(rafId);
+    window.removeEventListener('compositionstart', onModalCompositionStart);
+    window.removeEventListener('compositionend', onModalCompositionEnd);
+    window.removeEventListener('keydown', onModalLoadingKeyDown, true);
     deferredCeremonies = [];
     activeSceneryHotspots = [];
     window.removeEventListener('hashchange', handleHashChange);

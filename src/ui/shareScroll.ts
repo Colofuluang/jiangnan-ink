@@ -91,6 +91,7 @@ export function createShareScroll(container: HTMLElement, options: {
   window.addEventListener('keydown', keydown);
   return {
     notice, copy,
+    dismissNotice: closeToast,
     isConfirming: () => !confirm.hidden,
     setTheme: (theme: TimeOfDay): void => { panel.dataset.theme = theme; toast.dataset.theme = theme; },
     dispose: (): void => {

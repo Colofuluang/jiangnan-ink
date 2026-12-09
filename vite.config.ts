@@ -45,4 +45,18 @@ function createLocalAiApiPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [createLocalAiApiPlugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('/node_modules/three/')) return;
+          if (id.endsWith('/controls/OrbitControls.js')) return 'vendor-orbit-controls';
+          // Follow Three's own core/renderer boundary without pulling business code into vendor.
+          if (id.endsWith('/build/three.core.js')) return 'vendor-three-core';
+          if (id.endsWith('/build/three.module.js')) return 'vendor-three-renderer';
+          return 'vendor-three-addons';
+        },
+      },
+    },
+  },
 });
