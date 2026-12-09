@@ -77,6 +77,7 @@ export function createIllustratedWater(initialTime: TimeOfDay) {
         #include <fog_fragment>
       }`,
   });
+  material.userData.inkOutlineOccluder = true;
   const setTimeOfDay = (time: TimeOfDay, season: Season = 'spring'): void => {
     // Independent water pigments keep the dusk grade from neutralising cyan into grey.
     const colors = time === 'night'

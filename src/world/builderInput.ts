@@ -350,6 +350,7 @@ function createInkGridOverlay(): {
 
   const lines = new THREE.LineSegments(geo, material);
   lines.name = 'jiangnan-build-grid';
+  lines.userData.inkOutlineExclude = true;
   lines.visible = false;
   lines.renderOrder = 2;
   return { lines, material };
@@ -370,6 +371,7 @@ function createGhostPool(): {
 } {
   const root = new THREE.Group();
   root.name = 'jiangnan-build-ghost';
+  root.userData.inkOutlineExclude = true;
   root.visible = false;
 
   const fillMat = new THREE.MeshStandardMaterial({

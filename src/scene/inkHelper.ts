@@ -474,6 +474,7 @@ export function attachInkEdges(
     depthWrite: false,
   });
   const line = new THREE.LineSegments(edges, lineMaterial);
+  line.userData.inkLegacyEdge = true;
   line.renderOrder = 2;
   mesh.add(line);
   return line;

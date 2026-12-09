@@ -992,6 +992,7 @@ export function createPeopleBatchRenderer(
   });
   const lanternHaloMesh = new THREE.InstancedMesh(haloGeo, haloMat, clampedMax);
   lanternHaloMesh.name = 'people-batch-lanternHalo';
+  lanternHaloMesh.userData.inkOutlineExclude = true;
   lanternHaloMesh.count = 0;
   lanternHaloMesh.visible = false;
   lanternHaloMesh.frustumCulled = false;

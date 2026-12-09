@@ -27,6 +27,7 @@ export function createLightHalos() {
       const size = box.getSize(new THREE.Vector3());
       const sprite = new THREE.Sprite(material);
       sprite.name = 'warm-light-halo';
+      sprite.userData.inkOutlineExclude = true;
       // Window boxes face local +Z; round lanterns need glow beyond their body silhouette.
       sprite.position.set(0, 0, size.z < 0.2 ? box.max.z + 0.055 : 0);
       sprite.scale.set(Math.max(0.8, size.x * 1.65), Math.max(0.8, size.y * 1.8), 1);

@@ -45,6 +45,7 @@ export function createRainSystem(
 ): RainController {
   const group = new THREE.Group();
   group.name = 'jiangnan-drizzle';
+  group.userData.inkOutlineExclude = true;
 
   const rng = createRng(804219);
   const dropCount = 460;

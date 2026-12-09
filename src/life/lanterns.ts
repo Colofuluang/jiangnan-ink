@@ -123,6 +123,7 @@ export function createRiverLanternSystem(
     core.position.y = 0.11;
     item.add(core);
     const candleHalo = new THREE.Sprite(candleHaloMat);
+    candleHalo.userData.inkOutlineExclude = true;
     candleHalo.position.y = 0.16;
     candleHalo.scale.set(0.92, 0.92, 1);
     item.add(candleHalo);

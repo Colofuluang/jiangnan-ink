@@ -96,6 +96,7 @@ export function createSeasonalParticles(
 ): SeasonalParticlesController {
   const group = new THREE.Group();
   group.name = 'jiangnan-seasonal-particles';
+  group.userData.inkOutlineExclude = true;
 
   const rng = createRng(262026);
   const worldSpanX = GRID_COLS * CELL_SIZE;

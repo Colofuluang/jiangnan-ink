@@ -168,6 +168,7 @@ async function stitchComparison(page, beforePath, afterPath, outPath, title) {
 }
 
 async function main() {
+  if (process.argv.includes('--step32')) return import('./step32-shots.mjs');
   if (process.argv.includes('--step14')) {
     return runStep14Shots({ launchBrowser, waitForSceneReady, waitFrames, stitchComparison });
   }

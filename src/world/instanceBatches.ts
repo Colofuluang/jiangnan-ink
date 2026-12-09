@@ -146,6 +146,7 @@ export function createInstanceBatches(root: THREE.Group) {
       }
       for (const material of discarded) material.dispose();
       const line = new THREE.LineSegments(geometry, first.material);
+      line.userData.inkLegacyEdge = lines.some(source => source.userData.inkLegacyEdge);
       line.renderOrder = first.renderOrder;
       owner.add(line);
     }

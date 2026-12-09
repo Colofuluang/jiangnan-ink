@@ -60,6 +60,7 @@ export function createDiorama(scene: THREE.Scene, initialTime: TimeOfDay) {
   paper.rotation.x = -Math.PI / 2;
   paper.position.set(bounds.centerX, paperY, bounds.centerZ);
   paper.userData.groundingExclude = true;
+  paper.userData.inkOutlineOccluder = true;
   group.add(paper);
 
   const washMat = new THREE.ShaderMaterial({

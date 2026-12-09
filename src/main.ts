@@ -1,3 +1,4 @@
+import { createInkOutline } from './scene/inkOutline';
 import { decodeShareHash, encodeShareHash } from './world/share';
 import { createShareScroll } from './ui/shareScroll';
 import * as THREE from 'three';
@@ -171,6 +172,8 @@ declare global {
         recoveredFromError: boolean;
       };
       getRenderingStats: () => ReturnType<ReturnType<typeof createGrounding>['getStats']> & { shadowMapEnabled: boolean; waterOpaque: boolean; haloCount: number; drawCalls: number; geometries: number; textures: number };
+      setOutlineEnabled: (enabled: boolean) => void;
+      getOutlineStats: () => ReturnType<ReturnType<typeof createInkOutline>['getStats']>;
       getSeason: () => Season;
       setSeason: (next: Season) => void;
       getFestival: () => FestivalId;
@@ -450,6 +453,9 @@ function bootstrap(): void {
     cameraRig.setView([65, 58, 76], [-2, 1, -10], 42);
   }
   const { controls } = cameraRig;
+  const inkOutline = createInkOutline(renderer, new URLSearchParams(window.location.search).get('outline') !== '0');
+  inkOutline.setEnvironment(timeOfDay, season, weather);
+  const renderFrame = (): void => inkOutline.render(scene, cameraRig.camera);
 
   const atmosphere = createAtmosphere(scene, timeOfDay, weather);
   const lighting = createLighting(scene, timeOfDay, weather);
@@ -818,6 +824,7 @@ function bootstrap(): void {
   };
 
   const applyEnvironment = (): void => {
+    inkOutline.setEnvironment(timeOfDay, season, weather);
     atmosphere.apply(timeOfDay, weather, season);
     diorama.apply(timeOfDay, season);
     lighting.apply(timeOfDay, weather, season);
@@ -940,7 +947,7 @@ function bootstrap(): void {
           builderInput.hidePreview();
           controls.update();
           cameraRig.clamp();
-          renderer.render(scene, cameraRig.camera);
+          renderFrame();
           return {
             sourceCanvas: renderer.domElement,
             inscription: poemInscription.getContent(),
@@ -1349,6 +1356,8 @@ function bootstrap(): void {
 
   // Expose town & build metrics + deterministic helpers for automated verification
   window.__JIANGNAN_DEBUG__ = {
+    setOutlineEnabled: (enabled) => { inkOutline.setEnabled(enabled); renderFrame(); },
+    getOutlineStats: inkOutline.getStats,
     getRenderingStats: () => ({
       ...grounding!.getStats(),
       shadowMapEnabled: renderer.shadowMap.enabled,
@@ -1429,7 +1438,7 @@ function bootstrap(): void {
         residentSystem.update(stepDt, elapsed, cameraRig.camera.quaternion);
       }
       projectResidentBubble();
-      renderer.render(scene, cameraRig.camera);
+      renderFrame();
       return residentSystem.getStats();
     },
     openResidentBubbleByRole: (role?: string) => {
@@ -1499,7 +1508,7 @@ function bootstrap(): void {
         scene.add(peopleController.lanternHaloMesh);
       }
       populateStaticPeople(count);
-      renderer.render(scene, cameraRig.camera);
+      renderFrame();
       return peopleController.getStats();
     },
     getTownStats: () => {
@@ -1586,7 +1595,7 @@ function bootstrap(): void {
     setCameraView: (pos, target, fov) => {
       cameraRig.setView(pos, target, fov);
       atmosphere.setOrthographic(false);
-      renderer.render(scene, cameraRig.camera);
+      renderFrame();
     },
     undo: handleUndo,
     redo: handleRedo,
@@ -1781,6 +1790,7 @@ function bootstrap(): void {
 
   const handleResize = (): void => {
     cameraRig.resize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
   };
   window.addEventListener('resize', handleResize);
@@ -1796,7 +1806,7 @@ function bootstrap(): void {
       window.innerWidth,
       window.innerHeight,
     );
-    renderer.render(scene, cameraRig.camera);
+    renderFrame();
     if (openPostcardInitially) {
       void postcardModal.open();
     }
@@ -1851,6 +1861,7 @@ function bootstrap(): void {
     lanterns.update(dt, elapsed);
     festivalSystem?.update(dt, elapsed, cameraRig.camera);
 
+    if (renderer.getPixelRatio() !== Math.min(window.devicePixelRatio || 1, 2)) handleResize();
     grounding?.update(elapsed, !townBuilder.isAnimating());
     cameraRig.update(dt);
     sceneryCeremony.updateProjection(
@@ -1863,7 +1874,7 @@ function bootstrap(): void {
       window.innerWidth,
       window.innerHeight,
     );
-    renderer.render(scene, cameraRig.camera);
+    renderFrame();
   };
   rafId = window.requestAnimationFrame(renderLoop);
 
@@ -1905,6 +1916,7 @@ function bootstrap(): void {
     lanterns.dispose();
     cameraRig.dispose();
     diorama.dispose();
+    inkOutline.dispose();
     renderer.dispose();
   };
   window.addEventListener('beforeunload', handleUnload);
