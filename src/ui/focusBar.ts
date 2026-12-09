@@ -111,6 +111,7 @@ export function createFocusBar(
   let overlayVisible = false;
   let tickTimer: number | null = null;
   let lastTickMs = 0;
+  let elapsedMs = 0;
 
   const getTotalSeconds = (): number =>
     options.fastMode ? FAST_CYCLE_SECONDS : durationMinutes * 60;
@@ -472,28 +473,35 @@ export function createFocusBar(
     callbacks.onFocusComplete?.(durationMinutes);
   };
 
+  const reconcileTick = (): void => {
+    if (status !== 'running') return;
+    const now = Date.now();
+    elapsedMs += Math.max(0, now - lastTickMs);
+    lastTickMs = now;
+    const nextProgress = Math.min(1, elapsedMs / (getTotalSeconds() * 1000));
+    progress = nextProgress;
+    callbacks.onFocusProgress(progress, false);
+    if (progress >= 1) {
+      finishSession();
+    } else {
+      renderUI();
+    }
+  };
+
   const startTick = (): void => {
     stopTick();
-    lastTickMs = performance.now();
-    tickTimer = window.setInterval(() => {
-      const now = performance.now();
-      const dt = Math.max(0, (now - lastTickMs) / 1000);
-      lastTickMs = now;
-      const nextProgress = Math.min(1, progress + dt / getTotalSeconds());
-      progress = nextProgress;
-      callbacks.onFocusProgress(progress, false);
-      if (progress >= 1) {
-        finishSession();
-      } else {
-        renderUI();
-      }
-    }, 100);
+    lastTickMs = Date.now();
+    tickTimer = window.setInterval(reconcileTick, 100);
   };
+  // Reconcile immediately even if a hidden tab's interval was throttled or frozen.
+  document.addEventListener('visibilitychange', reconcileTick);
+  cleanups.push(() => document.removeEventListener('visibilitychange', reconcileTick));
 
   const startOrResume = (): void => {
     if (status === 'idle' || status === 'completed') {
       customEditorOpen = false;
       progress = 0;
+      elapsedMs = 0;
       status = 'running';
       setSceneryHint(null);
       setAutonomySummary(null);
@@ -506,6 +514,8 @@ export function createFocusBar(
     }
 
     if (status === 'running') {
+      reconcileTick();
+      if (progress >= 1) return;
       stopTick();
       status = 'paused';
       callbacks.onRunningStateChange(false);
@@ -525,6 +535,7 @@ export function createFocusBar(
     stopTick();
     status = 'idle';
     progress = 0;
+    elapsedMs = 0;
     setSceneryHint(null);
     setAutonomySummary(null);
     callbacks.onFocusModeChange(false, 1, false);
@@ -627,6 +638,7 @@ export function createFocusBar(
   bind(dismissBtn, 'click', () => {
     status = 'idle';
     progress = 0;
+    elapsedMs = 0;
     callbacks.onFocusModeChange(false, 1, false);
     setOverlayVisible(false);
     callbacks.onRunningStateChange(false);
@@ -676,6 +688,7 @@ export function createFocusBar(
   if (options.initialProgress !== null) {
     const clamped = Math.max(0, Math.min(1, options.initialProgress));
     progress = clamped;
+    elapsedMs = clamped * getTotalSeconds() * 1000;
     if (clamped >= 1) {
       status = 'completed';
       overlayVisible = true;

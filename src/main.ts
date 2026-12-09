@@ -1,5 +1,6 @@
 import { createInkOutline } from './scene/inkOutline';
 import { decodeShareHash, encodeShareHash } from './world/share';
+import { createVisibleLoop } from './life/visibleLoop';
 import { createShareScroll } from './ui/shareScroll';
 import * as THREE from 'three';
 import { STAGE_LAYOUT } from './scene/layout';
@@ -570,7 +571,9 @@ async function bootstrap(): Promise<void> {
   const { controls } = cameraRig;
   const inkOutline = createInkOutline(renderer, new URLSearchParams(window.location.search).get('outline') !== '0');
   inkOutline.setEnvironment(timeOfDay, season, weather);
-  const renderFrame = (): void => inkOutline.render(scene, cameraRig.camera);
+  const renderFrame = (): void => {
+    if (document.visibilityState !== 'hidden') inkOutline.render(scene, cameraRig.camera);
+  };
 
   const atmosphere = createAtmosphere(scene, timeOfDay, weather);
   const lighting = createLighting(scene, timeOfDay, weather);
@@ -2395,22 +2398,7 @@ async function bootstrap(): Promise<void> {
     finalizeInitialReady();
   }
 
-  let rafId = 0;
-  let lastTimestamp = performance.now();
-  let isPageVisible = document.visibilityState === 'visible';
-  const handleVisibilityChange = (): void => {
-    isPageVisible = document.visibilityState === 'visible';
-    if (isPageVisible) {
-      // Reset timestamp on return so hidden duration never converts into offline progress.
-      lastTimestamp = performance.now();
-    }
-  };
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-
-  const renderLoop = (now: number): void => {
-    rafId = window.requestAnimationFrame(renderLoop);
-    const dt = Math.min(0.05, Math.max(0, (now - lastTimestamp) / 1000));
-    lastTimestamp = now;
+  const stopRenderLoop = createVisibleLoop((dt) => {
     elapsed += dt;
 
     if (activeSceneryHotspots.length > 0 && elapsed - lastHotspotPruneSec >= 1.0) {
@@ -2422,7 +2410,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (isBuildInteractionBlocked()) builderInput.cancelPickup();
-    autonomyRuntime?.update(dt, elapsed, isPageVisible);
+    autonomyRuntime?.update(dt, elapsed, true);
     atmosphere.update(dt);
     focusGrowth?.update(dt);
     townBuilder.update(dt, elapsed);
@@ -2458,18 +2446,16 @@ async function bootstrap(): Promise<void> {
       window.innerHeight,
     );
     renderFrame();
-  };
-  rafId = window.requestAnimationFrame(renderLoop);
+  });
 
   const handleUnload = (): void => {
-    window.cancelAnimationFrame(rafId);
+    stopRenderLoop();
     window.removeEventListener('compositionstart', onModalCompositionStart);
     window.removeEventListener('compositionend', onModalCompositionEnd);
     window.removeEventListener('keydown', onModalLoadingKeyDown, true);
     deferredCeremonies = [];
     activeSceneryHotspots = [];
     window.removeEventListener('hashchange', handleHashChange);
-    document.removeEventListener('visibilitychange', handleVisibilityChange);
     autonomyRuntime?.dispose();
     shareScroll.dispose();
     window.removeEventListener('resize', handleResize);

@@ -1300,7 +1300,7 @@ export function createAutonomyRuntime(
       return;
     }
     // Hard gate: zero offline progress while hidden
-    if (!isPageVisible) {
+    if (!isPageVisible || document.visibilityState === 'hidden') {
       hiddenTicksIgnored += 1;
       return;
     }
