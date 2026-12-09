@@ -8,6 +8,7 @@ export interface ControlBarState {
   season: Season;
   viewMode: ViewMode;
   buildMode: boolean;
+  autonomyMode?: boolean;
   readOnly?: boolean;
   lanternCount: number;
   sceneryFoundCount: number;
@@ -21,6 +22,7 @@ export interface ControlBarCallbacks {
   onReleaseLantern: () => void;
   onViewChange: (viewMode: ViewMode) => void;
   onToggleBuildMode: () => void;
+  onToggleAutonomyMode: () => void;
   onShareScroll: () => void;
   onOpenSceneryAlbum: () => void;
   onOpenPoemModal: () => void;
@@ -177,7 +179,7 @@ export function createControlBar(
   nav.appendChild(viewGroup);
   nav.appendChild(createDivider());
 
-  // 5. 营造模式开关
+  // 5. 营造模式开关 & 自治江南双画卷切换
   const buildGroup = createGroup();
   const buildBtn = document.createElement('button');
   buildBtn.type = 'button';
@@ -186,6 +188,15 @@ export function createControlBar(
   buildBtn.textContent = '营造';
   bindClick(buildBtn, () => callbacks.onToggleBuildMode());
   buildGroup.appendChild(buildBtn);
+
+  const autonomyBtn = document.createElement('button');
+  autonomyBtn.type = 'button';
+  autonomyBtn.className = 'ink-btn ink-btn-autonomy';
+  autonomyBtn.dataset.action = 'toggle-autonomy';
+  autonomyBtn.textContent = '自治江南';
+  bindClick(autonomyBtn, () => callbacks.onToggleAutonomyMode());
+  buildGroup.appendChild(autonomyBtn);
+
   nav.appendChild(buildGroup);
   nav.appendChild(createDivider());
 
@@ -309,10 +320,25 @@ export function createControlBar(
       btn.setAttribute('aria-pressed', String(active));
     }
 
-    buildBtn.disabled = state.readOnly ?? false;
-    buildBtn.title = state.readOnly ? '只读游览，复刻后可营造' : '';
-    buildBtn.classList.toggle('is-active', state.buildMode);
-    buildBtn.setAttribute('aria-pressed', String(state.buildMode));
+    const isAutonomy = state.autonomyMode ?? false;
+    buildBtn.disabled = (state.readOnly ?? false) || isAutonomy;
+    buildBtn.title = state.readOnly
+      ? '只读游览，复刻后可营造'
+      : isAutonomy
+        ? '自治画卷自动演化中，切回自由画卷或拓印后可营造'
+        : '';
+    buildBtn.classList.toggle('is-active', !isAutonomy && state.buildMode);
+    buildBtn.setAttribute('aria-pressed', String(!isAutonomy && state.buildMode));
+
+    autonomyBtn.disabled = state.readOnly ?? false;
+    autonomyBtn.title = state.readOnly
+      ? '只读游览中不可切换自治画卷'
+      : isAutonomy
+        ? '切回自由营造画卷（双画卷互不干扰）'
+        : '切换至独立自治江南画卷';
+    autonomyBtn.textContent = isAutonomy ? '自由画卷' : '自治江南';
+    autonomyBtn.classList.toggle('is-active', isAutonomy);
+    autonomyBtn.setAttribute('aria-pressed', String(isAutonomy));
 
     lanternBadge.textContent =
       state.lanternCount > 0 ? String(state.lanternCount) : '';

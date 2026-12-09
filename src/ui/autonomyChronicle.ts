@@ -1,0 +1,378 @@
+import type { AutonomyChronicleEntry } from '../autonomy/chronicle';
+import type { TimeOfDay } from '../style/palette';
+
+export interface AutonomyChronicleViewState {
+  readonly visible: boolean;
+  readonly timeOfDay: TimeOfDay;
+  readonly waterwayLabel: string;
+  readonly step: number;
+  readonly statusText: string;
+  readonly audioEnabled: boolean;
+  readonly entries: readonly AutonomyChronicleEntry[];
+}
+
+export interface AutonomyChronicleCallbacks {
+  readonly onSelectEntry: (entry: AutonomyChronicleEntry) => void;
+  readonly onResetWaterway: () => void;
+  readonly onStampToFreeScroll: () => void;
+  readonly onShareAutonomyScroll: () => void;
+  readonly onToggleAudio: (nextEnabled: boolean) => void;
+  readonly isGlobalShortcutBlocked?: () => boolean;
+}
+
+export interface AutonomyChronicleController {
+  syncState: (state: AutonomyChronicleViewState) => void;
+  setCollapsed: (collapsed: boolean) => void;
+  isCollapsed: () => boolean;
+  openConfirm: (kind: 'reset' | 'stamp' | null) => void;
+  dispose: () => void;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+/**
+ * Collapsible Xuan-paper「水乡记事」floating panel for Autonomy Mode.
+ * - 100% textContent rendering (strict anti-XSS).
+ * - Inline double confirmation for「另起水脉」and「拓印至自由画卷」.
+ * - Defaults to collapsed on narrow mobile viewports (<= 640px) to guarantee zero overlap.
+ */
+export function createAutonomyChronicle(
+  container: HTMLElement,
+  initialState: AutonomyChronicleViewState,
+  callbacks: AutonomyChronicleCallbacks,
+): AutonomyChronicleController {
+  const root = document.createElement('aside');
+  root.className = 'ink-chronicle';
+  root.setAttribute('aria-label', '水乡记事');
+
+  let collapsed = typeof window !== 'undefined' ? window.innerWidth <= 640 : false;
+  let pendingConfirm: 'reset' | 'stamp' | null = null;
+  let audioEnabled = initialState.audioEnabled;
+  let isComposing = false;
+  let lastEntriesRef: readonly AutonomyChronicleEntry[] | null = null;
+  let activeEntryId: string | null = null;
+  const cleanups: Array<() => void> = [];
+
+  const bindClick = (el: HTMLElement, fn: () => void): void => {
+    el.addEventListener('click', fn);
+    cleanups.push(() => el.removeEventListener('click', fn));
+  };
+
+  // Collapsed pill toggle
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = 'ink-chronicle-toggle';
+  toggleBtn.dataset.action = 'toggle-chronicle';
+  root.appendChild(toggleBtn);
+
+  // Expanded Xuan-paper body
+  const card = document.createElement('div');
+  card.className = 'ink-chronicle-card';
+
+  const header = document.createElement('div');
+  header.className = 'ink-chronicle-header';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'ink-chronicle-title-wrap';
+
+  const titleEl = document.createElement('span');
+  titleEl.className = 'ink-chronicle-title';
+  titleEl.textContent = '水乡记事';
+
+  const metaEl = document.createElement('span');
+  metaEl.className = 'ink-chronicle-meta';
+
+  titleWrap.appendChild(titleEl);
+  titleWrap.appendChild(metaEl);
+
+  const collapseBtn = document.createElement('button');
+  collapseBtn.type = 'button';
+  collapseBtn.className = 'ink-btn ink-chronicle-collapse';
+  collapseBtn.dataset.action = 'collapse-chronicle';
+  collapseBtn.textContent = '收起';
+
+  header.appendChild(titleWrap);
+  header.appendChild(collapseBtn);
+  card.appendChild(header);
+
+  // Live artisan status line
+  const statusEl = document.createElement('div');
+  statusEl.className = 'ink-chronicle-status';
+  card.appendChild(statusEl);
+
+  // Action row
+  const actionRow = document.createElement('div');
+  actionRow.className = 'ink-chronicle-actions';
+
+  const audioBtn = document.createElement('button');
+  audioBtn.type = 'button';
+  audioBtn.className = 'ink-btn ink-btn-compact';
+  audioBtn.dataset.action = 'toggle-autonomy-audio';
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'ink-btn ink-btn-compact';
+  resetBtn.dataset.action = 'autonomy-reset-waterway';
+  resetBtn.textContent = '另起水脉';
+
+  const stampBtn = document.createElement('button');
+  stampBtn.type = 'button';
+  stampBtn.className = 'ink-btn ink-btn-compact ink-chronicle-stamp-btn';
+  stampBtn.dataset.action = 'autonomy-stamp-free';
+  stampBtn.textContent = '拓印至自由画卷';
+
+  const shareBtn = document.createElement('button');
+  shareBtn.type = 'button';
+  shareBtn.className = 'ink-btn ink-btn-compact';
+  shareBtn.dataset.action = 'autonomy-share';
+  shareBtn.textContent = '分享画卷';
+
+  actionRow.appendChild(audioBtn);
+  actionRow.appendChild(resetBtn);
+  actionRow.appendChild(stampBtn);
+  actionRow.appendChild(shareBtn);
+  card.appendChild(actionRow);
+
+  // Inline Xuan-paper confirmation box (for reset waterway / stamp to free scroll)
+  const confirmBox = document.createElement('div');
+  confirmBox.className = 'ink-chronicle-confirm';
+  confirmBox.hidden = true;
+
+  const confirmMsg = document.createElement('p');
+  confirmMsg.className = 'ink-chronicle-confirm-msg';
+
+  const confirmBtns = document.createElement('div');
+  confirmBtns.className = 'ink-chronicle-confirm-btns';
+
+  const confirmOk = document.createElement('button');
+  confirmOk.type = 'button';
+  confirmOk.className = 'ink-btn ink-btn-compact ink-chronicle-confirm-ok';
+  confirmOk.dataset.action = 'autonomy-confirm-ok';
+
+  const confirmCancel = document.createElement('button');
+  confirmCancel.type = 'button';
+  confirmCancel.className = 'ink-btn ink-btn-compact';
+  confirmCancel.dataset.action = 'autonomy-confirm-cancel';
+  confirmCancel.textContent = '取消';
+
+  confirmBtns.appendChild(confirmOk);
+  confirmBtns.appendChild(confirmCancel);
+  confirmBox.appendChild(confirmMsg);
+  confirmBox.appendChild(confirmBtns);
+  card.appendChild(confirmBox);
+
+  // Scrollable entries list
+  const listEl = document.createElement('div');
+  listEl.className = 'ink-chronicle-list';
+  listEl.setAttribute('role', 'list');
+  card.appendChild(listEl);
+
+  root.appendChild(card);
+  container.appendChild(root);
+
+  const renderConfirm = (): void => {
+    if (pendingConfirm === null) {
+      confirmBox.hidden = true;
+      return;
+    }
+    confirmBox.hidden = false;
+    if (pendingConfirm === 'reset') {
+      confirmMsg.textContent = '确认另起水脉？将重开一片新水乡，自由营造画卷不受影响。';
+      confirmOk.textContent = '确认另起';
+    } else {
+      confirmMsg.textContent =
+        '确认拓印至自由画卷？将覆盖自由画卷当前视图（可按撤销还原），且不改动景谱。';
+      confirmOk.textContent = '确认拓印';
+    }
+  };
+
+  const renderCollapsed = (entryCount: number): void => {
+    root.classList.toggle('is-collapsed', collapsed);
+    toggleBtn.hidden = !collapsed;
+    card.hidden = collapsed;
+    toggleBtn.textContent = entryCount > 0 ? `水乡记事 · ${entryCount}` : '水乡记事';
+    toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+  };
+
+  const renderEntries = (entries: readonly AutonomyChronicleEntry[]): void => {
+    listEl.textContent = '';
+    for (const entry of entries) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ink-chronicle-item';
+      btn.setAttribute('role', 'listitem');
+      btn.dataset.entryId = entry.id;
+      btn.dataset.col = String(entry.col);
+      btn.dataset.row = String(entry.row);
+      if (entry.id === activeEntryId) {
+        btn.classList.add('is-selected');
+      }
+
+      const tagSpan = document.createElement('span');
+      tagSpan.className = `ink-chronicle-tag is-${entry.kind}`;
+      tagSpan.textContent = entry.tag;
+
+      const textSpan = document.createElement('span');
+      textSpan.className = 'ink-chronicle-text';
+      textSpan.textContent = entry.text;
+
+      btn.appendChild(tagSpan);
+      btn.appendChild(textSpan);
+      btn.addEventListener('click', () => {
+        activeEntryId = entry.id;
+        for (const child of listEl.children) {
+          child.classList.toggle(
+            'is-selected',
+            (child as HTMLElement).dataset.entryId === entry.id,
+          );
+        }
+        callbacks.onSelectEntry(entry);
+      });
+      listEl.appendChild(btn);
+    }
+  };
+
+  bindClick(toggleBtn, () => {
+    collapsed = false;
+    renderCollapsed(lastEntriesRef?.length ?? 0);
+  });
+
+  bindClick(collapseBtn, () => {
+    collapsed = true;
+    pendingConfirm = null;
+    renderConfirm();
+    renderCollapsed(lastEntriesRef?.length ?? 0);
+  });
+
+  bindClick(audioBtn, () => {
+    audioEnabled = !audioEnabled;
+    callbacks.onToggleAudio(audioEnabled);
+    audioBtn.classList.toggle('is-active', audioEnabled);
+    audioBtn.setAttribute('aria-pressed', String(audioEnabled));
+    audioBtn.textContent = audioEnabled ? '营造音 · 开' : '营造音 · 关';
+  });
+
+  bindClick(resetBtn, () => {
+    pendingConfirm = pendingConfirm === 'reset' ? null : 'reset';
+    renderConfirm();
+  });
+
+  bindClick(stampBtn, () => {
+    pendingConfirm = pendingConfirm === 'stamp' ? null : 'stamp';
+    renderConfirm();
+  });
+
+  bindClick(shareBtn, () => {
+    pendingConfirm = null;
+    renderConfirm();
+    callbacks.onShareAutonomyScroll();
+  });
+
+  bindClick(confirmCancel, () => {
+    pendingConfirm = null;
+    renderConfirm();
+  });
+
+  bindClick(confirmOk, () => {
+    const action = pendingConfirm;
+    pendingConfirm = null;
+    renderConfirm();
+    if (action === 'reset') {
+      callbacks.onResetWaterway();
+    } else if (action === 'stamp') {
+      callbacks.onStampToFreeScroll();
+    }
+  });
+
+  const onCompositionStart = (): void => {
+    isComposing = true;
+  };
+  const onCompositionEnd = (): void => {
+    isComposing = false;
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (root.hidden || isComposing || event.isComposing || event.repeat) {
+      return;
+    }
+    if (callbacks.isGlobalShortcutBlocked?.() || isEditableElement(event.target)) {
+      return;
+    }
+    if (event.code === 'Escape' && pendingConfirm !== null) {
+      event.preventDefault();
+      pendingConfirm = null;
+      renderConfirm();
+    }
+  };
+
+  window.addEventListener('compositionstart', onCompositionStart);
+  window.addEventListener('compositionend', onCompositionEnd);
+  window.addEventListener('keydown', onKeyDown);
+
+  const syncState = (state: AutonomyChronicleViewState): void => {
+    root.hidden = !state.visible;
+    root.dataset.theme = state.timeOfDay;
+    if (!state.visible) {
+      pendingConfirm = null;
+      renderConfirm();
+      return;
+    }
+
+    audioEnabled = state.audioEnabled;
+    metaEl.textContent = `${state.waterwayLabel} · 第 ${state.step} 记`;
+    statusEl.textContent = state.statusText;
+    audioBtn.classList.toggle('is-active', audioEnabled);
+    audioBtn.setAttribute('aria-pressed', String(audioEnabled));
+    audioBtn.textContent = audioEnabled ? '营造音 · 开' : '营造音 · 关';
+
+    if (lastEntriesRef !== state.entries) {
+      lastEntriesRef = state.entries;
+      renderEntries(state.entries);
+    }
+    renderCollapsed(state.entries.length);
+  };
+
+  syncState(initialState);
+
+  const dispose = (): void => {
+    for (const fn of cleanups) {
+      fn();
+    }
+    window.removeEventListener('compositionstart', onCompositionStart);
+    window.removeEventListener('compositionend', onCompositionEnd);
+    window.removeEventListener('keydown', onKeyDown);
+    root.remove();
+  };
+
+  return {
+    syncState,
+    setCollapsed: (next: boolean) => {
+      collapsed = next;
+      if (collapsed) {
+        pendingConfirm = null;
+        renderConfirm();
+      }
+      renderCollapsed(lastEntriesRef?.length ?? 0);
+    },
+    isCollapsed: () => collapsed,
+    openConfirm: (kind) => {
+      pendingConfirm = kind;
+      if (kind !== null && collapsed) {
+        collapsed = false;
+        renderCollapsed(lastEntriesRef?.length ?? 0);
+      }
+      renderConfirm();
+    },
+    dispose,
+  };
+}

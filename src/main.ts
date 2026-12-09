@@ -49,6 +49,10 @@ import type {
   ScaffoldBatchController,
   ScaffoldBatchStats,
 } from './models/scaffolding';
+import type {
+  AutonomyRuntimeController,
+  AutonomyRuntimeSnapshot,
+} from './life/autonomyRuntime';
 import { createAtmosphere } from './scene/atmosphere';
 import {
   CameraPresetName,
@@ -274,6 +278,21 @@ declare global {
         readonly renovationCount: number;
         readonly retireToGardenCount: number;
       } | null;
+      getScrollMode: () => 'free' | 'autonomy';
+      setScrollMode: (mode: 'free' | 'autonomy') => Promise<void>;
+      getAutonomyState: () => AutonomyRuntimeSnapshot | null;
+      advanceAutonomy: (seconds: number, visible?: boolean) => AutonomyRuntimeSnapshot | null;
+      setAutonomyChronicleCollapsed: (collapsed: boolean) => void;
+      openAutonomyConfirm: (kind: 'reset' | 'stamp' | null) => void;
+      selectAutonomyChronicleEntry: (index: number) => unknown;
+      verifyAutonomyDispose: () => Promise<{
+        geometriesBefore: number;
+        geometriesPeak: number;
+        geometriesAfter: number;
+        texturesBefore: number;
+        texturesAfter: number;
+        disposed: boolean;
+      }>;
     };
   }
 }
@@ -392,6 +411,9 @@ async function bootstrap(): Promise<void> {
   if (returningFromShare) window.history.replaceState(null, '', window.location.href);
   const params = new URLSearchParams(shareRequested ? '' : window.location.search);
   const autonomyPreviewRequested = !shareRequested && params.get('mode') === 'autonomy';
+  const autonomyFast =
+    !shareRequested &&
+    (params.get('autonomyFast') === '1' || params.get('autonomyFast') === 'true');
   const rawCamParam = params.get('cam');
   const initialBuildMode =
     !readOnly && !autonomyPreviewRequested && (params.get('build') === '1' || params.get('build') === 'true');
@@ -445,29 +467,8 @@ async function bootstrap(): Promise<void> {
     scenerySourceSize?: number;
   };
   if (autonomyPreviewRequested) {
-    const autonomyMod = await import('./autonomy');
-    const preview = autonomyMod.parseAutonomyPreviewParams(window.location.search);
-    const initialAutonomy = autonomyMod.createAutonomyState({
-      seed: preview?.seed ?? seedParam,
-      waterway: preview?.waterway,
-      personalityPreset: preview?.personalityPreset,
-    });
-    const evolved = autonomyMod.runAutonomySteps(initialAutonomy, preview?.steps ?? 0);
-    autonomyPreviewSummary = {
-      seed: evolved.finalState.seed,
-      waterway: evolved.finalState.waterway,
-      personality: evolved.finalState.personality,
-      step: evolved.finalState.step,
-      renovationCount: evolved.finalState.renovationCount,
-      retireToGardenCount: evolved.finalState.retireToGardenCount,
-    };
-    initialLoad = {
-      world: evolved.finalState.world,
-      source: 'url-generated',
-      recoveredFromError: false,
-      migrationPending: false,
-      scenerySourceSize: undefined,
-    };
+    // Load free scroll without writing so worldHistory stays isolated; autonomy runtime boots below.
+    initialLoad = resolveInitialWorld(townParam, seedParam, false);
   } else if (shareRequested) {
     initialLoad = { world: shared?.ok ? shared.world : createDefaultTown(), source: 'default', recoveredFromError: !shared?.ok, migrationPending: false, scenerySourceSize: undefined };
   } else {
@@ -521,6 +522,14 @@ async function bootstrap(): Promise<void> {
 
   // Step 7: Data-driven JiangnanWorld + immutable History stack + TownBuilder
   let worldHistory: WorldHistory = createHistory(initialLoad.world);
+  let scrollMode: 'free' | 'autonomy' = 'free';
+  let modeEpoch = 0;
+  let autonomyRuntime: AutonomyRuntimeController | null = null;
+  let autonomyRuntimeModPromise: Promise<typeof import('./life/autonomyRuntime')> | null = null;
+  const getActiveWorld = (): JiangnanWorld =>
+    scrollMode === 'autonomy' && autonomyRuntime
+      ? autonomyRuntime.getWorld()
+      : worldHistory.present;
 
   const cameraRig = createCameraRig(
     renderer.domElement,
@@ -559,7 +568,7 @@ async function bootstrap(): Promise<void> {
     (resolved) => {
       if (!inDragStroke) {
         grounding?.requestBake();
-        residentSystem?.setWorld(worldHistory.present, resolved);
+        residentSystem?.setWorld(getActiveWorld(), resolved);
       }
       watercraft.setRoutes(resolved.waterRoutes);
       festivalSystem?.setRoutes(resolved.waterRoutes);
@@ -755,7 +764,7 @@ async function bootstrap(): Promise<void> {
     }
     const pending = deferredCeremonies;
     deferredCeremonies = [];
-    sceneryCeremony.enqueue(pending, worldHistory.present);
+    sceneryCeremony.enqueue(pending, getActiveWorld());
     sceneryCeremony.updateProjection(
       cameraRig.camera,
       window.innerWidth,
@@ -764,8 +773,9 @@ async function bootstrap(): Promise<void> {
   };
 
   const refreshSceneryState = (): void => {
+    const activeWorld = getActiveWorld();
     const t0 = performance.now();
-    currentSceneHits = detectScenes(worldHistory.present, { timeOfDay, weather });
+    currentSceneHits = detectScenes(activeWorld, { timeOfDay, weather });
     lastSceneryDetectMs = performance.now() - t0;
 
     const isInitialBaseline = !sceneryBaselineInitialized;
@@ -778,6 +788,7 @@ async function bootstrap(): Promise<void> {
         isInitialBaseline,
         seedFoundOnBaseline:
           isInitialBaseline && !readOnly && !returningFromShare &&
+          scrollMode === 'free' &&
           scenerySession.source !== 'url-reset' &&
           townParam === null,
       },
@@ -812,7 +823,7 @@ async function bootstrap(): Promise<void> {
           diff.ceremonyEvents,
         );
       } else {
-        sceneryCeremony.enqueue(diff.ceremonyEvents, worldHistory.present);
+        sceneryCeremony.enqueue(diff.ceremonyEvents, activeWorld);
         sceneryCeremony.updateProjection(
           cameraRig.camera,
           window.innerWidth,
@@ -824,7 +835,7 @@ async function bootstrap(): Promise<void> {
     }
 
     sceneryDebugOverlay?.setHits(
-      worldHistory.present,
+      activeWorld,
       currentSceneHits,
       scenerySave,
       lastSceneryDetectMs,
@@ -886,7 +897,7 @@ async function bootstrap(): Promise<void> {
     cameraRig.setPreset(
       presetName,
       duration,
-      computeBuiltContentBounds(worldHistory.present),
+      computeBuiltContentBounds(getActiveWorld()),
     );
     atmosphere.setOrthographic(cameraRig.isOrthographic);
   };
@@ -901,6 +912,7 @@ async function bootstrap(): Promise<void> {
       season,
       viewMode,
       buildMode,
+      autonomyMode: scrollMode === 'autonomy',
       readOnly,
       lanternCount: lanterns.getCount(),
       sceneryFoundCount: Object.keys(scenerySave.found).length,
@@ -959,6 +971,7 @@ async function bootstrap(): Promise<void> {
     postcardModal.get()?.setTheme(timeOfDay);
     sceneryCeremony.setTheme(timeOfDay);
     sceneryAlbumModal?.get()?.setTheme(timeOfDay);
+    autonomyRuntime?.setTimeOfDay(timeOfDay);
     builderInput.setTheme(timeOfDay);
     refreshSceneryState();
     syncBuildToolbar();
@@ -1165,7 +1178,7 @@ async function bootstrap(): Promise<void> {
     action: WorldEditAction,
     cell: { col: number; row: number },
   ): void => {
-    if (readOnly) return;
+    if (readOnly || scrollMode === 'autonomy') return;
     const nextWorld = applyEdit(worldHistory.present, action);
     if (nextWorld === worldHistory.present) {
       return;
@@ -1181,7 +1194,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const handleStrokeStart = (): void => {
-    if (readOnly) return;
+    if (readOnly || scrollMode === 'autonomy') return;
     inDragStroke = true;
     strokeBaseWorld = worldHistory.present;
     strokeWorkingWorld = worldHistory.present;
@@ -1191,7 +1204,7 @@ async function bootstrap(): Promise<void> {
     action: WorldEditAction,
     cell: { col: number; row: number },
   ): void => {
-    if (readOnly) return;
+    if (readOnly || scrollMode === 'autonomy') return;
     const current = strokeWorkingWorld ?? worldHistory.present;
     const nextWorld = applyEdit(current, action);
     if (nextWorld === current) {
@@ -1224,7 +1237,7 @@ async function bootstrap(): Promise<void> {
   let generatedTownCounter = 0;
 
   const replaceWholeTown = (nextWorld: JiangnanWorld, notice?: string): void => {
-    if (readOnly) return;
+    if (readOnly || scrollMode === 'autonomy') return;
     builderInput.cancelPickup();
     deferredCeremonies = [];
     syncHotspotsToResidents([]);
@@ -1274,7 +1287,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const handleUndo = (): boolean => {
-    if (readOnly) return false;
+    if (readOnly || scrollMode === 'autonomy') return false;
     builderInput.cancelPickup();
     if (!canUndo(worldHistory)) {
       return false;
@@ -1287,7 +1300,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const handleRedo = (): boolean => {
-    if (readOnly) return false;
+    if (readOnly || scrollMode === 'autonomy') return false;
     builderInput.cancelPickup();
     if (!canRedo(worldHistory)) {
       return false;
@@ -1300,7 +1313,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const setBuildMode = (nextMode: boolean, animate = true): void => {
-    if (readOnly) return;
+    if (readOnly || (nextMode && scrollMode === 'autonomy')) return;
     if (nextMode === buildMode) {
       return;
     }
@@ -1739,6 +1752,224 @@ async function bootstrap(): Promise<void> {
     },
     undo: handleUndo,
     redo: handleRedo,
+    getScrollMode: () => scrollMode,
+    setScrollMode: async (nextMode) => {
+      await switchScrollMode(nextMode, false);
+    },
+    getAutonomyState: () => autonomyRuntime?.getSnapshot() ?? null,
+    advanceAutonomy: (seconds, visible = true) => {
+      if (!autonomyRuntime) return null;
+      const snap = autonomyRuntime.advanceSimulation(seconds, visible);
+      renderFrame();
+      return snap;
+    },
+    setAutonomyChronicleCollapsed: (collapsed) => {
+      autonomyRuntime?.setChronicleCollapsed(collapsed);
+    },
+    openAutonomyConfirm: (kind) => {
+      autonomyRuntime?.openChronicleConfirm(kind);
+    },
+    selectAutonomyChronicleEntry: (index) =>
+      autonomyRuntime?.selectChronicleEntry(index) ?? null,
+    verifyAutonomyDispose: async () => {
+      const mod = await loadAutonomyRuntimeModule();
+      const geometriesBefore = renderer.info.memory.geometries;
+      const texturesBefore = renderer.info.memory.textures;
+      const probe = mod.createAutonomyRuntime({
+        scene,
+        container,
+        initialTimeOfDay: timeOfDay,
+        persistAllowed: false,
+        fastMode: true,
+        previewSearch: '',
+        isGlobalShortcutBlocked: () => true,
+        onCommitWorld: () => {},
+        onWorldReplaced: () => {},
+        onFlyToCell: () => {},
+        onStampToFreeScroll: () => {},
+        onShareAutonomyScroll: () => {},
+      });
+      probe.setActive(true);
+      probe.advanceSimulation(1.0, true);
+      renderFrame();
+      const geometriesPeak = renderer.info.memory.geometries;
+      probe.dispose();
+      renderFrame();
+      return {
+        geometriesBefore,
+        geometriesPeak,
+        geometriesAfter: renderer.info.memory.geometries,
+        texturesBefore,
+        texturesAfter: renderer.info.memory.textures,
+        disposed: probe.getSnapshot().disposed,
+      };
+    },
+  };
+
+  const shareWorldScroll = (targetWorld: JiangnanWorld): void => {
+    const result = encodeShareHash(targetWorld, { timeOfDay, weather, season });
+    if (!result.ok) {
+      shareScroll.notice(
+        result.error === 'HASH_TOO_LONG'
+          ? '这幅画卷细节较多，链接超过长度上限，请精简后再分享'
+          : '画卷数据未通过检查，请恢复画卷后再分享',
+      );
+      return;
+    }
+    void shareScroll.copy(
+      window.location.origin + window.location.pathname + result.hash,
+    );
+  };
+
+  const loadAutonomyRuntimeModule = async (): Promise<
+    typeof import('./life/autonomyRuntime')
+  > => {
+    if (!autonomyRuntimeModPromise) {
+      autonomyRuntimeModPromise = import('./life/autonomyRuntime').catch((err) => {
+        autonomyRuntimeModPromise = null;
+        throw err;
+      });
+    }
+    return autonomyRuntimeModPromise;
+  };
+
+  const flyToAutonomyCell = (col: number, row: number): void => {
+    const activeWorld = getActiveWorld();
+    const wp = gridToWorld(activeWorld, col, row);
+    viewMode = 'overview';
+    cameraRig.flyToWorldPoint(wp.x, wp.z, 0.9, 2.75);
+    atmosphere.setOrthographic(cameraRig.isOrthographic);
+    syncControlBar();
+  };
+
+  const switchScrollMode = async (
+    nextMode: 'free' | 'autonomy',
+    animate = true,
+  ): Promise<void> => {
+    if (readOnly) return;
+    if (nextMode === scrollMode && (nextMode === 'free' || autonomyRuntime !== null)) {
+      return;
+    }
+    const epoch = ++modeEpoch;
+
+    if (nextMode === 'free') {
+      autonomyRuntime?.setActive(false);
+      scrollMode = 'free';
+      deferredCeremonies = [];
+      sceneryCeremony.clearQueue();
+      townBuilder.rebuild(worldHistory.present);
+      refreshSceneryState();
+      if (animate) {
+        transitionToPreset(viewMode, 0.9);
+      } else {
+        cameraRig.setPreset(
+          viewMode,
+          0,
+          computeBuiltContentBounds(worldHistory.present),
+        );
+        atmosphere.setOrthographic(cameraRig.isOrthographic);
+      }
+      syncBuildToolbar();
+      syncControlBar();
+      return;
+    }
+
+    // Switching to Autonomy Scroll: exit free build/pickup cleanly first
+    builderInput.cancelPickup();
+    if (buildMode) {
+      buildMode = false;
+      builderInput.setEnabled(false);
+      syncBuildToolbar();
+    }
+    residentBubble.close();
+
+    let mod: typeof import('./life/autonomyRuntime');
+    try {
+      mod = await loadAutonomyRuntimeModule();
+    } catch {
+      if (epoch === modeEpoch) {
+        shareScroll.notice('自治画卷模块未能载入，请稍后重试');
+      }
+      return;
+    }
+    if (epoch !== modeEpoch) {
+      return;
+    }
+
+    if (!autonomyRuntime) {
+      autonomyRuntime = mod.createAutonomyRuntime({
+        scene,
+        container,
+        initialTimeOfDay: timeOfDay,
+        persistAllowed: sessionPersistAllowed && !autonomyFast,
+        fastMode: autonomyFast,
+        previewSearch: autonomyPreviewRequested ? window.location.search : '',
+        isGlobalShortcutBlocked: isAnyModalOpen,
+        onCommitWorld: (nextWorld, decision) => {
+          if (scrollMode !== 'autonomy') return;
+          townBuilder.rebuild(nextWorld, { col: decision.col, row: decision.row });
+          refreshSceneryState();
+        },
+        onWorldReplaced: (nextWorld, reframe) => {
+          if (scrollMode !== 'autonomy') return;
+          deferredCeremonies = [];
+          sceneryCeremony.clearQueue();
+          townBuilder.rebuild(nextWorld);
+          refreshSceneryState();
+          if (reframe) {
+            cameraRig.reframeOrtho(computeBuiltContentBounds(nextWorld), 0.75);
+          }
+        },
+        onFlyToCell: flyToAutonomyCell,
+        onStampToFreeScroll: (stampedWorld) => {
+          modeEpoch += 1;
+          autonomyRuntime?.setActive(false);
+          scrollMode = 'free';
+          deferredCeremonies = [];
+          syncHotspotsToResidents([]);
+          sceneryCeremony.clearQueue();
+          const nextHist = pushHistory(worldHistory, stampedWorld);
+          applyHistoryState(nextHist, true);
+          viewMode = 'overview';
+          transitionToPreset('overview', 0.85);
+          syncBuildToolbar();
+          syncControlBar();
+          shareScroll.notice('已拓印至自由画卷，可随时撤销还原');
+        },
+        onShareAutonomyScroll: (autonomyWorld) => {
+          shareWorldScroll(autonomyWorld);
+        },
+      });
+      const initSnap = autonomyRuntime.getSnapshot();
+      autonomyPreviewSummary = {
+        seed: initSnap.seed,
+        waterway: initSnap.waterway,
+        personality: initSnap.personality,
+        step: initSnap.step,
+        renovationCount: initSnap.renovationCount,
+        retireToGardenCount: initSnap.retireToGardenCount,
+      };
+    }
+
+    scrollMode = 'autonomy';
+    autonomyRuntime.setTimeOfDay(timeOfDay);
+    autonomyRuntime.setActive(true);
+    deferredCeremonies = [];
+    sceneryCeremony.clearQueue();
+    townBuilder.rebuild(autonomyRuntime.getWorld());
+    refreshSceneryState();
+    viewMode = 'overview';
+    if (animate) {
+      transitionToPreset('overview', 0.9);
+    } else {
+      cameraRig.setPreset(
+        'overview',
+        0,
+        computeBuiltContentBounds(autonomyRuntime.getWorld()),
+      );
+      atmosphere.setOrthographic(cameraRig.isOrthographic);
+    }
+    syncControlBar();
   };
 
   const returnToMyScroll = (): void => {
@@ -1780,6 +2011,7 @@ async function bootstrap(): Promise<void> {
       season,
       viewMode,
       buildMode,
+      autonomyMode: false,
       readOnly,
       lanternCount: lanterns.getCount(),
       sceneryFoundCount: Object.keys(scenerySave.found).length,
@@ -1824,15 +2056,13 @@ async function bootstrap(): Promise<void> {
         syncControlBar();
       },
       onShareScroll: () => {
-        const result = encodeShareHash(worldHistory.present, { timeOfDay, weather, season });
-        if (!result.ok) {
-          shareScroll.notice(result.error === 'HASH_TOO_LONG' ? '这幅画卷细节较多，链接超过长度上限，请精简后再分享' : '画卷数据未通过检查，请恢复画卷后再分享');
-          return;
-        }
-        void shareScroll.copy(window.location.origin + window.location.pathname + result.hash);
+        shareWorldScroll(getActiveWorld());
       },
       onToggleBuildMode: () => {
         setBuildMode(!buildMode, true);
+      },
+      onToggleAutonomyMode: () => {
+        void switchScrollMode(scrollMode === 'autonomy' ? 'free' : 'autonomy', true);
       },
       onOpenSceneryAlbum: () => {
         void sceneryAlbumModal?.open();
@@ -1953,6 +2183,10 @@ async function bootstrap(): Promise<void> {
     window.__JIANGNAN_READY__ = true;
   };
 
+  if (autonomyPreviewRequested) {
+    await switchScrollMode('autonomy', false);
+  }
+
   if (initialPoemQuery) {
     void requestPoemToScene(initialPoemQuery).then(({ result }) => {
       applyPoemScene(result, initialPoemQuery, true);
@@ -1964,6 +2198,15 @@ async function bootstrap(): Promise<void> {
 
   let rafId = 0;
   let lastTimestamp = performance.now();
+  let isPageVisible = document.visibilityState === 'visible';
+  const handleVisibilityChange = (): void => {
+    isPageVisible = document.visibilityState === 'visible';
+    if (isPageVisible) {
+      // Reset timestamp on return so hidden duration never converts into offline progress.
+      lastTimestamp = performance.now();
+    }
+  };
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 
   const renderLoop = (now: number): void => {
     rafId = window.requestAnimationFrame(renderLoop);
@@ -1980,6 +2223,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (isBuildInteractionBlocked()) builderInput.cancelPickup();
+    autonomyRuntime?.update(dt, elapsed, isPageVisible);
     atmosphere.update(dt);
     focusGrowth?.update(dt);
     townBuilder.update(dt, elapsed);
@@ -2026,6 +2270,8 @@ async function bootstrap(): Promise<void> {
     deferredCeremonies = [];
     activeSceneryHotspots = [];
     window.removeEventListener('hashchange', handleHashChange);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    autonomyRuntime?.dispose();
     shareScroll.dispose();
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('beforeunload', handleUnload);
