@@ -55,8 +55,8 @@ export function createIllustratedWater(initialTime: TimeOfDay) {
         float patches=smoothstep(-0.25,0.7,pigment(vWorld.xz*0.8));
         vec3 color=mix(uWater,uDeep,patches*0.22+shore.g*0.17+shore.b*0.12);
         color=mix(color,uShallow,shallows*0.68);
-        float ledge=1.0-smoothstep(aa,aa*2.0+0.06,abs(distance-1.55));
-        color=mix(color,uDeep,ledge*0.12);
+        // A soft pigment wash replaces the old parallel dark ledge beside the foam.
+        color=mix(color,uDeep,smoothstep(0.7,2.2,distance)*(1.0-smoothstep(2.2,3.6,distance))*0.06);
         float viewDistance=length(cameraPosition-vWorld);
         float farMix=isOrthographic
           ? smoothstep(${(CELL_SIZE * 0.025).toFixed(3)},${(CELL_SIZE * 0.15).toFixed(3)},max(length(dFdx(vWorld)),length(dFdy(vWorld))))
@@ -81,10 +81,10 @@ export function createIllustratedWater(initialTime: TimeOfDay) {
   const setTimeOfDay = (time: TimeOfDay, season: Season = 'spring'): void => {
     // Independent water pigments keep the dusk grade from neutralising cyan into grey.
     const colors = time === 'night'
-      ? ['#294f67', '#527d8c', '#203d58', '#a8bec3']
+      ? ['#254553', '#446a70', '#1d3547', '#a8bec3']
       : time === 'dusk'
-        ? ['#679f9e', '#a2c5bd', '#417d87', '#e5e5cf']
-        : ['#78aaa4', '#b6d1bd', '#4b8387', '#edf1dc'];
+        ? ['#365f61', '#779994', '#294e59', '#e5e5cf']
+        : ['#356963', '#80a298', '#2b535e', '#edf1dc'];
     const [wr, wg, wb] = SEASON_PRESETS[season].waterTint;
     const tintColor = (target: THREE.Color, hex: string): void => {
       target.set(hex);

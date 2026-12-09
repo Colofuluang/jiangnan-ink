@@ -36,7 +36,7 @@ import { createMatteMaterial } from '../scene/inkHelper';
 import { createIllustratedWater } from '../scene/illustratedWater';
 import { createLightHalos } from '../scene/lightHalos';
 import { WORLD_FOOTPRINT, STAGE_LAYOUT } from '../scene/layout';
-import { INK_PALETTE, Season, SEASON_PRESETS, TimeOfDay } from '../style/palette';
+import { INK_PALETTE, Season, SEASON_PRESETS, TimeOfDay, WeatherType, windowGlowIntensity } from '../style/palette';
 import { createSoftGlowTexture } from '../style/step3Textures';
 import {
   createBluestoneFlagstoneTexture,
@@ -78,6 +78,7 @@ export interface TownBuilderController {
   syncVisibilityAndEffects: () => void;
   applyTimeOfDay: (timeOfDay: TimeOfDay) => void;
   applySeason: (season: Season) => void;
+  applyWeather: (weather: WeatherType) => void;
   setFestivalWarmth: (boost: number) => void;
   setPeachBlossom: (amount: number, immediate?: boolean) => void;
   update: (dt: number, elapsed: number) => void;
@@ -565,6 +566,7 @@ export function createTownBuilder(
   let currentResolved: ResolvedJiangnanTown = resolveJiangnanTown(initialWorld);
   let currentTime: TimeOfDay = initialTime;
   let currentSeason: Season = 'spring';
+  let currentWeather: WeatherType = 'clear';
   let houseGlowBoost = 0;
   let pagodaGlowBoost = 0;
   let targetPeachAmount = 0.65;
@@ -594,15 +596,13 @@ export function createTownBuilder(
   let growthProps: THREE.Group[] = [];
 
   const applyHouseGlow = (): void => {
-    const baseWin =
-      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.68 : 1.26;
     const baseLantern =
       currentTime === 'day' ? 0.04 : currentTime === 'dusk' ? 0.78 : 1.32;
     const baseLight =
       currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.88 : 2.25;
 
     houseMats.windowMat.emissiveIntensity =
-      baseWin + houseGlowBoost * (currentTime === 'day' ? 0.62 : 0.32);
+      windowGlowIntensity(currentTime, currentWeather, houseGlowBoost);
     houseMats.lanternRedMat.emissiveIntensity =
       baseLantern + houseGlowBoost * 0.65;
     const baseStoneLantern =
@@ -617,9 +617,7 @@ export function createTownBuilder(
   };
 
   const applyPagodaGlow = (): void => {
-    const base =
-      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.56 : 1.08;
-    pagodaMats.windowMat.emissiveIntensity = base + pagodaGlowBoost * 0.55;
+    pagodaMats.windowMat.emissiveIntensity = windowGlowIntensity(currentTime, currentWeather, pagodaGlowBoost);
   };
 
   const applyWaterTheme = (): void => {
@@ -1392,6 +1390,11 @@ export function createTownBuilder(
     syncVisibilityAndEffects,
     applyTimeOfDay,
     applySeason,
+    applyWeather: (weather: WeatherType) => {
+      currentWeather = weather;
+      applyHouseGlow();
+      applyPagodaGlow();
+    },
     setFestivalWarmth: (boost: number) => {
       halos.setWarmBoost(boost);
       halos.update();

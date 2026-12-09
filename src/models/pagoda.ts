@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createMatteMaterial } from '../scene/inkHelper';
 import { STAGE_LAYOUT } from '../scene/layout';
-import { INK_PALETTE, TimeOfDay } from '../style/palette';
+import { INK_PALETTE, TimeOfDay, windowGlowIntensity } from '../style/palette';
 import { createWoodLatticeEmissiveTexture } from '../style/step3Textures';
 import {
   createRoofTileTexture,
@@ -59,8 +59,9 @@ export function createPagodaMaterials(): PagodaMaterials {
     }),
     windowMat: createMatteMaterial({
       map: createWoodLatticeWindowTexture(2),
-      emissive: '#f5be70',
+      emissive: '#fff0ce',
       emissiveMap: createWoodLatticeEmissiveTexture(2),
+      warmWindow: true,
       emissiveIntensity: 0,
       roughness: 0.86,
     }),
@@ -614,9 +615,7 @@ export function createOctagonalPagoda(
   let glowBoost = 0;
 
   const applyGlow = (): void => {
-    const base =
-      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.35 : 0.72;
-    mats.windowMat.emissiveIntensity = base + glowBoost * 0.55;
+    mats.windowMat.emissiveIntensity = windowGlowIntensity(currentTime, 'clear', glowBoost);
   };
 
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {

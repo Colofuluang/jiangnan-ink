@@ -9,6 +9,7 @@ import {
   TimeOfDay,
   WHITE_WALL_VARIANTS,
   WOOD_TIMBER_VARIANTS,
+  windowGlowIntensity,
 } from '../style/palette';
 import { createWoodLatticeEmissiveTexture } from '../style/step3Textures';
 import {
@@ -85,12 +86,13 @@ interface HouseVariantView extends SharedHouseMaterials {
 export function createSharedHouseMaterials(): SharedHouseMaterials {
   const wallTex = createWhiteWallTexture(2, 1);
   const doorTex = createWoodDoorTexture();
+  const brickTex = createWhiteWallTexture(2, 1, true);
   const baseTileTex = createRoofTileTexture(1, 1);
 
-  const wallVariants = WHITE_WALL_VARIANTS.map((hex) =>
+  const wallVariants = WHITE_WALL_VARIANTS.map((hex, index) =>
     createMatteMaterial({
       color: hex,
-      map: wallTex,
+      map: index === 5 || index === 6 ? brickTex : wallTex,
       roughness: 0.95,
     }),
   );
@@ -141,8 +143,9 @@ export function createSharedHouseMaterials(): SharedHouseMaterials {
     doorMat: doorVariants[0]!,
     windowMat: createMatteMaterial({
       map: createWoodLatticeWindowTexture(4),
-      emissive: '#ffc670',
+      emissive: '#fff0ce',
       emissiveMap: createWoodLatticeEmissiveTexture(4),
+      warmWindow: true,
       emissiveIntensity: 0,
       roughness: 0.86,
     }),
@@ -461,11 +464,13 @@ export function buildJiangnanHouse(
   plinth.receiveShadow = true;
   house.add(plinth);
 
+  // Timber is limited to rare house bodies; gables and courtyard walls always use masonry.
+  const timberBody = anchorCell && pickPaletteVariantIndex(anchorCell.col, anchorCell.row, 'wood', 8) === 0;
   // 2. Main whitewashed lime-plaster body (粉墙)
   const bodyH = eaveY - 0.42;
   const wallBox = new THREE.Mesh(
     new THREE.BoxGeometry(span, bodyH, depth),
-    mats.wallMat,
+    timberBody ? mats.doorMat : mats.wallMat,
   );
   wallBox.position.y = 0.42 + bodyH * 0.5;
   wallBox.castShadow = true;
@@ -1246,15 +1251,13 @@ export function createWaterfrontHouses(
   let glowBoost = 0;
 
   const applyGlow = (): void => {
-    const baseWin =
-      currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.45 : 0.96;
     const baseLantern =
       currentTime === 'day' ? 0.04 : currentTime === 'dusk' ? 0.55 : 1.08;
     const baseLight =
       currentTime === 'day' ? 0 : currentTime === 'dusk' ? 0.75 : 2.15;
 
     mats.windowMat.emissiveIntensity =
-      baseWin + glowBoost * (currentTime === 'day' ? 0.62 : 0.32);
+      windowGlowIntensity(currentTime, 'clear', glowBoost);
     mats.lanternRedMat.emissiveIntensity = baseLantern + glowBoost * 0.65;
     const finalLight =
       baseLight + glowBoost * (currentTime === 'day' ? 1.1 : 0.75);

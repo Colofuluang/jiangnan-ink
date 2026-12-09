@@ -199,15 +199,18 @@ export const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
  * aged rice-paper, cool celadon-chalk, and soft ash-white.
  */
 export const WHITE_WALL_VARIANTS: readonly string[] = [
-  '#ffffff', // Pure luminous Xuan white
-  '#f8eedc', // Warm sunlit ivory plaster
-  '#e6ece8', // Cool celadon-chalk lime
-  '#f2e4cf', // Aged warm rice-straw plaster
-  '#e3e8ec', // Pale mist-ash white
-  '#f6ebd9', // Soft cream-white
-  '#e7e2d4', // Weathered stone-chalk plaster
-  '#ecf0e8', // Fresh morning bamboo-paper white
+  '#ede4d3', '#e3d7c1', '#d3caba', '#dce0d9',
+  '#c4c9c2', '#a6b4b3', '#aeb9b7', '#ded3bd',
 ] as const;
+
+/** Shared cream-pane emission budget, including focus; daylight never becomes a yellow sticker. */
+export function windowGlowIntensity(time: TimeOfDay, weather: WeatherType = 'clear', focus = 0): number {
+  const boost = Math.max(0, Math.min(1, focus));
+  const rain = weather === 'rain';
+  if (time === 'day') return Math.min(0.22, (rain ? 0.12 : 0.065) + boost * 0.06);
+  if (time === 'dusk') return Math.min(0.74, 0.53 + (rain ? 0.04 : 0) + boost * 0.16);
+  return Math.min(0.95, 0.82 + boost * 0.12);
+}
 
 export interface SlateTileVariantSpec {
   /** Multiplier applied to `createRoofTileTexture` so vertical tile ribs stay crisp. */
@@ -223,7 +226,7 @@ export const SLATE_TILE_VARIANTS: readonly SlateTileVariantSpec[] = [
   { slopeTint: '#e6f3ff', capColor: '#374654' }, // Qing-Dai cool blue-slate (青黛瓦)
   { slopeTint: '#f5f6f8', capColor: '#3f464c' }, // Classic Huizhou ink-slate (徽墨瓦)
   { slopeTint: '#e2f0ea', capColor: '#394845' }, // Rain-washed mossy celadon-slate (苔青瓦)
-  { slopeTint: '#ffffff', capColor: '#4c545b' }, // Sun-bleached pale ash-slate (霜灰瓦)
+  { slopeTint: '#c5b9a5', capColor: '#4c4941' }, // Sun-bleached pale ash-slate (霜灰瓦)
   { slopeTint: '#cfdbe8', capColor: '#2f3944' }, // Deep indigo-charcoal tile (深黛瓦)
 ] as const;
 

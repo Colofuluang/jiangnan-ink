@@ -25,6 +25,7 @@ export interface MatteMaterialOptions {
   emissiveMap?: THREE.Texture;
   emissiveIntensity?: number;
   seasonalRole?: SeasonalRole;
+  warmWindow?: boolean;
 }
 
 interface StylizedUniformBank {
@@ -36,6 +37,7 @@ interface StylizedUniformBank {
   uGradeContrast: { value: number };
   uGradeSaturation: { value: number };
   uHemiBlend: { value: number };
+  uWindowDaylight: { value: number };
 }
 
 interface SeasonUniformBank {
@@ -81,6 +83,7 @@ const STYLIZED_UNIFORMS: StylizedUniformBank = {
   uGradeContrast: { value: initialGrade.contrast },
   uGradeSaturation: { value: initialGrade.saturation },
   uHemiBlend: { value: initialGrade.hemiBlend },
+  uWindowDaylight: { value: 1 },
 };
 
 const SEASON_UNIFORMS: SeasonUniformBank = {
@@ -113,6 +116,7 @@ export function applyStylizedGrade(
   season: Season = 'spring',
 ): void {
   const composed = composeSeasonalGrade(timeOfDay, season, weather);
+  STYLIZED_UNIFORMS.uWindowDaylight.value = timeOfDay === 'day' ? 1 : 0;
 
   STYLIZED_UNIFORMS.uCoolShadowTint.value.set(
     composed.coolShadow[0],
@@ -276,7 +280,7 @@ function buildSeasonalRoleAlbedoGlsl(role: SeasonalRole): string {
   }
 }
 
-function buildStylizedOutgoingGlsl(role: SeasonalRole): string {
+function buildStylizedOutgoingGlsl(role: SeasonalRole, warmWindow = false): string {
   const seasonalAlbedo = buildSeasonalRoleAlbedoGlsl(role);
   return /* glsl */ `
   float jiangnanKeyShadow = 1.0;
@@ -319,8 +323,15 @@ function buildStylizedOutgoingGlsl(role: SeasonalRole): string {
     }
   #endif
 
-  // Emissive (lattice windows, red eaves lanterns, pagoda & river lanterns) is added AFTER night grade darkening
+  ${warmWindow ? `
+  vec3 jWindowN = normalize(inverseTransformDirection(geometryNormal, viewMatrix));
+  float jWindowShade = 1.0 - smoothstep(-0.15, 0.65, dot(jWindowN, uKeyLightDirWorld));
+  totalEmissiveRadiance *= mix(1.0, mix(0.12, 0.85, jWindowShade), uWindowDaylight);
+  totalEmissiveRadiance = min(totalEmissiveRadiance, vec3(0.62, 0.54, 0.38));
+  ` : ''}
+  // Emissive is added after the night grade, with a separate cream-pane budget.
   vec3 outgoingLight = jiangnanGraded + jiangnanWarmSpill + totalEmissiveRadiance;
+  ${warmWindow ? 'outgoingLight = min(outgoingLight, vec3(0.88, 0.82, 0.68));' : ''}
 `;
 }
 
@@ -333,6 +344,7 @@ uniform vec3 uGradeLift;
 uniform float uGradeContrast;
 uniform float uGradeSaturation;
 uniform float uHemiBlend;
+uniform float uWindowDaylight;
 
 vec3 evalJiangnanStylizedSurface(
   const in vec3 albedo,
@@ -396,12 +408,13 @@ export function createMatteMaterial(
   options: MatteMaterialOptions,
 ): THREE.MeshStandardMaterial {
   const seasonalRole: SeasonalRole = options.seasonalRole ?? 'none';
-  const cacheKey =
+  const roleKey =
     seasonalRole === 'none'
       ? STYLIZED_SHADER_CACHE_KEY
       : `${STYLIZED_SHADER_CACHE_KEY}:${seasonalRole}`;
+  const cacheKey = options.warmWindow ? `${roleKey}:cream-window` : roleKey;
   const seasonalParsGlsl = buildSeasonalRoleParsGlsl(seasonalRole);
-  const outgoingGlsl = buildStylizedOutgoingGlsl(seasonalRole);
+  const outgoingGlsl = buildStylizedOutgoingGlsl(seasonalRole, options.warmWindow);
 
   const mat = new THREE.MeshStandardMaterial({
     color: options.color ?? '#ffffff',
@@ -439,6 +452,7 @@ export function createMatteMaterial(
     shader.uniforms.uGradeContrast = STYLIZED_UNIFORMS.uGradeContrast;
     shader.uniforms.uGradeSaturation = STYLIZED_UNIFORMS.uGradeSaturation;
     shader.uniforms.uHemiBlend = STYLIZED_UNIFORMS.uHemiBlend;
+    shader.uniforms.uWindowDaylight = STYLIZED_UNIFORMS.uWindowDaylight;
     if (seasonalRole !== 'none') {
       Object.assign(shader.uniforms, SEASON_UNIFORMS);
     }

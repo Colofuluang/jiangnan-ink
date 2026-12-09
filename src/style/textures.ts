@@ -5,7 +5,7 @@ export function createMossTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#9eae94';
+  ctx.fillStyle = '#74835a';
   ctx.fillRect(0, 0, 512, 512);
   const rng = createRng(13013);
 
@@ -608,6 +608,7 @@ export function createRoofTileTexture(
 export function createWhiteWallTexture(
   repeatX = 1,
   repeatY = 1,
+  brick = false,
 ): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -648,6 +649,17 @@ export function createWhiteWallTexture(
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, size * 0.72, size, size * 0.28);
 
+  if (brick) {
+    ctx.strokeStyle = 'rgba(78, 91, 92, 0.22)';
+    ctx.lineWidth = 2;
+    for (let row = 0; row < 16; row++) {
+      const y = row * 32;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+      for (let x = (row % 2) * 48; x <= size; x += 96) {
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 32); ctx.stroke();
+      }
+    }
+  }
   addPaperGrain(ctx, size, size, rng, 3000, 0.65);
 
   const texture = new THREE.CanvasTexture(canvas);

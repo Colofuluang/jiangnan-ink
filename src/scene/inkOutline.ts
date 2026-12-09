@@ -5,8 +5,8 @@ type SceneCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
 /** World metres per CSS pixel, independent of orthographic camera distance. */
 export function outlineScale(metresPerPixel: number): { width: number; opacity: number } {
-  const t = THREE.MathUtils.smoothstep(metresPerPixel, 0.035, 0.32);
-  return { width: THREE.MathUtils.lerp(1.05, 0.65, t), opacity: THREE.MathUtils.lerp(0.36, 0.13, t) };
+  const t = THREE.MathUtils.smoothstep(metresPerPixel, 0.24, 0.48);
+  return { width: THREE.MathUtils.lerp(1.3, 0.65, t), opacity: THREE.MathUtils.lerp(0.74, 0.16, t) };
 }
 
 /** Normal/depth only: the beauty image stays on the original sRGB backbuffer. */
@@ -33,6 +33,9 @@ export function createInkOutline(renderer: THREE.WebGLRenderer, enabledInitially
   };
   const composite = new THREE.ShaderMaterial({
     uniforms, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+    // Dst * (srcRGB + 1 - srcAlpha) combines zero-mean paper relief and ink in one draw.
+    blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     vertexShader: 'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);}',
     fragmentShader: /* glsl */ `
       varying vec2 vUv;
@@ -47,26 +50,43 @@ export function createInkOutline(renderer: THREE.WebGLRenderer, enabledInitially
       }
       void main(){
         vec4 c=texture2D(uNormal,vUv);
-        if(c.a<0.5) discard;
+        float rawDepth=texture2D(uDepth,vUv).x;
+        if(rawDepth>=1.0) discard; // The clear background and postcard margins stay untouched.
+        vec2 paper=floor(gl_FragCoord.xy/uPixelRatio);
+        float grain=fract(sin(dot(paper,vec2(127.1,311.7)))*43758.5453)-0.5;
+        float fibre=fract(sin(dot(floor(paper/vec2(1.0,5.0)),vec2(269.5,183.3)))*43758.5453)-0.5;
+        float relief=(grain*0.72+fibre*0.28);
+        // Same micro-relief everywhere, with at most one output byte of relief on the surrounding Xuan paper.
+        float amount=c.a<0.1?0.006:0.022;
+        if(c.a<0.5){
+          gl_FragColor=vec4(vec3(amount*(0.5+relief)),amount*0.5);
+          return; // Paper and water need no edge-neighbour texture fetches.
+        }
         float z=linearDepth(vUv);
         float pixelWorld=uOrtho ? uWorldPixel : max(0.002,z*uWorldPixel);
-        float farFade=smoothstep(0.035,0.32,pixelWorld);
-        float radius=mix(uWidth,0.65,farFade)*uPixelRatio;
+        float farFade=smoothstep(0.24,0.48,pixelWorld);
+        float radius=(uOrtho ? uWidth : mix(1.3,0.65,farFade))*uPixelRatio;
         vec2 dx=vec2(uPixel.x*radius,0.0),dy=vec2(0.0,uPixel.y*radius);
         vec4 e=texture2D(uNormal,vUv+dx),w=texture2D(uNormal,vUv-dx);
         vec4 n=texture2D(uNormal,vUv+dy),s=texture2D(uNormal,vUv-dy);
         float ze=linearDepth(vUv+dx),zw=linearDepth(vUv-dx);
         float zn=linearDepth(vUv+dy),zs=linearDepth(vUv-dy);
-        // Second differences cancel the smooth linear slope of roofs and stone planes.
-        float curvature=length(e.rgb+w.rgb+n.rgb+s.rgb-4.0*c.rgb);
-        float depthCurve=abs(ze+zw+zn+zs-4.0*z)/max(pixelWorld*2.5,0.04);
-        float edge=max(smoothstep(0.24,0.85,curvature),smoothstep(1.1,3.4,depthCurve));
-        // Fixed paper grain: no time-varying shimmer while orbiting or exporting.
-        float grain=fract(sin(dot(floor(gl_FragCoord.xy/uPixelRatio/2.0),vec2(12.9898,78.233)))*43758.5453);
-        float alpha=edge*mix(uOpacity,0.13,farFade)*(0.96+grain*0.04);
-        if(alpha<0.002) discard;
-        gl_FragColor=vec4(uInk,alpha);
-        #include <colorspace_fragment>
+        // Only the foreground side owns a silhouette: water/foam never gains a second line.
+        vec3 viewN=c.rgb*2.0-1.0;
+        vec2 planeSlope=abs(viewN.xy)/max(abs(viewN.z),0.015)*pixelWorld*(radius/uPixelRatio);
+        float jump=max(max(ze-z,zw-z)-planeSlope.x,max(zn-z,zs-z)-planeSlope.y)/max(pixelWorld,0.002);
+        float outer=smoothstep(2.8,5.0,jump);
+        // Ignore neighbouring water/background normals; second differences reject smooth slopes.
+        vec3 ne=e.a>0.5?e.rgb:c.rgb,nw=w.a>0.5?w.rgb:c.rgb;
+        vec3 nn=n.a>0.5?n.rgb:c.rgb,ns=s.a>0.5?s.rgb:c.rgb;
+        float curvature=length(ne+nw+nn+ns-4.0*c.rgb);
+        float inner=smoothstep(0.30,0.95,curvature)*(1.0-outer);
+        float solid=step(0.85,c.a),cutout=step(0.5,c.a)*(1.0-solid);
+        float opacity=uOrtho?uOpacity:mix(0.74,0.16,farFade);
+        float alpha=max(outer*opacity,inner*0.38*(1.0-farFade*0.80));
+        alpha*=solid+cutout*0.16; // Willow/bamboo cards retain their airy, alpha-clipped silhouettes.
+        vec3 ink=linearToOutputTexel(vec4(uInk,1.0)).rgb;
+        gl_FragColor=vec4(ink*alpha+vec3(amount*(0.5+relief)),alpha+amount*0.5);
       }`,
   });
   const quadGeometry = new THREE.PlaneGeometry(2, 2);
@@ -85,7 +105,7 @@ export function createInkOutline(renderer: THREE.WebGLRenderer, enabledInitially
         uMap: { value: mapped.map ?? null }, uAlphaMap: { value: mapped.alphaMap ?? null },
         uHasMap: { value: !!mapped.map }, uHasAlphaMap: { value: !!mapped.alphaMap },
         uMapTransform: { value: new THREE.Matrix3() }, uAlphaTransform: { value: new THREE.Matrix3() },
-        uCutoff: { value: source.alphaTest }, uOpacity: { value: source.opacity }, uMask: { value: occluder ? 0 : 1 },
+        uCutoff: { value: source.alphaTest }, uOpacity: { value: source.opacity }, uMask: { value: occluder ? (source.userData.inkOutlineOccluder ? 0.25 : 0) : source.alphaTest > 0 ? 0.6 : 1 },
       },
       side: source.side, depthTest: source.depthTest, depthWrite: source.depthWrite,
       polygonOffset: source.polygonOffset, polygonOffsetFactor: source.polygonOffsetFactor, polygonOffsetUnits: source.polygonOffsetUnits,

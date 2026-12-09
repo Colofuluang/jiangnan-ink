@@ -52,9 +52,9 @@ export function createWoodLatticeEmissiveTexture(
       latticeTop + latticeH * 0.5,
       Math.max(latticeW, latticeH) * 0.85,
     );
-    glowGrad.addColorStop(0, '#ffe2a6');
-    glowGrad.addColorStop(0.65, '#f0ba6d');
-    glowGrad.addColorStop(1, '#c98a42');
+    glowGrad.addColorStop(0, '#fff0cf');
+    glowGrad.addColorStop(0.65, '#ead6ac');
+    glowGrad.addColorStop(1, '#b5a17d');
     ctx.fillStyle = glowGrad;
     ctx.fillRect(latticeLeft, latticeTop, latticeW, latticeH);
 

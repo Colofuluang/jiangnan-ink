@@ -829,6 +829,7 @@ function bootstrap(): void {
     diorama.apply(timeOfDay, season);
     lighting.apply(timeOfDay, weather, season);
     townBuilder.applyTimeOfDay(timeOfDay);
+    townBuilder.applyWeather(weather);
     townBuilder.applySeason(season);
     grounding?.setTimeOfDay(timeOfDay);
     watercraft.setTimeOfDay(timeOfDay);
