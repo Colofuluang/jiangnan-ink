@@ -87,7 +87,7 @@ function estimateStructureHeight(type: StructureType): number {
  * Computes the 3D world-space bounding box of built town content
  * (structures + supporting banks/islets, including distant pagoda islets).
  * When a town has zero structures (empty canvas), `isEmpty` is true and the
- * bounds fall back to the full 32x32 diorama footprint.
+ * bounds fall back to the full current-grid diorama footprint.
  */
 export function computeBuiltContentBounds(world: JiangnanWorld): ContentBounds3D {
   const fullMinX = GRID_ORIGIN_X;

@@ -296,8 +296,7 @@ export function revealNextSceneryHint(
   const safeSeed = Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) : 0;
   const chosen = unrevealed[safeSeed % unrevealed.length]!;
   const nextSave: ScenerySaveData = {
-    version: save.version,
-    found: save.found,
+    ...save,
     hints: [...save.hints, chosen.id],
   };
 

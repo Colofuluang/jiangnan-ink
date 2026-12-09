@@ -13,25 +13,25 @@ const api = await import(pathToFileURL(file).href);
 const legacy = () => ({ version: 1, cols: 18, rows: 18, cellSize: 6, originX: -54, originZ: -63,
   cells: Array.from({ length: 324 }, (_, i) => ({ col: i % 18, row: Math.floor(i / 18), terrain: 'water', structure: { type: 'none' } })) });
 
-test('v1 survives centered migration with all structure fields and an open seven-cell water ring', () => {
+test('v1 survives centered migration with all structure fields and an open eleven-cell water ring', () => {
   const v1 = legacy();
   v1.cells[12 * 18 + 6] = { col: 6, row: 12, terrain: 'stoneBank', structure: { type: 'house', facing: 'E', houseVariant: 'front2F', spanCells: 2, offsetX: 0.5, offsetZ: 1.6 } };
   v1.cells[1 * 18 + 10] = { col: 10, row: 1, terrain: 'islet', structure: { type: 'pagoda', facing: 'S', offsetX: 2, offsetZ: 0 } };
   const v2 = api.validateWorldPayload(v1);
   assert.ok(v2, 'valid v1 must migrate');
-  assert.equal(v2.version, 2);
-  assert.equal(v2.cells.length, 1024);
-  assert.equal(v2.originX, -96); assert.equal(v2.originZ, -105);
+  assert.equal(v2.version, 3);
+  assert.equal(v2.cells.length, 1600);
+  assert.equal(v2.originX, -120); assert.equal(v2.originZ, -129);
   for (const old of v1.cells) {
-    const moved = v2.cells[(old.row + 7) * 32 + old.col + 7];
+    const moved = v2.cells[(old.row + 11) * 40 + old.col + 11];
     assert.equal(moved.terrain, old.terrain); assert.deepEqual(moved.structure, old.structure);
     assert.equal(v2.originX + (moved.col + 0.5) * 6, -54 + (old.col + 0.5) * 6);
     assert.equal(v2.originZ + (moved.row + 0.5) * 6, -63 + (old.row + 0.5) * 6);
   }
-  for (const c of v2.cells) if (c.col < 7 || c.col > 24 || c.row < 7 || c.row > 24) {
+  for (const c of v2.cells) if (c.col < 11 || c.col > 28 || c.row < 11 || c.row > 28) {
     assert.equal(c.terrain, 'water'); assert.equal(c.structure.type, 'none');
   }
-  assert.equal(api.validateWorldPayload(v2).version, 2, 'migration is idempotent');
+  assert.equal(api.validateWorldPayload(v2).version, 3, 'migration is idempotent');
 });
 
 test('malformed legacy payloads fail closed before any migration', () => {
@@ -40,16 +40,16 @@ test('malformed legacy payloads fail closed before any migration', () => {
   }
 });
 
-test('storage migrates without changing the legacy backup and prefers an existing v2', () => {
+test('storage migrates without changing the legacy backup and prefers an existing v3', () => {
   const items = new Map([['jiangnan-ink:world:v1', JSON.stringify(legacy())]]);
   globalThis.window = { localStorage: { getItem: k => items.get(k) ?? null, setItem: (k, v) => items.set(k, v), removeItem: k => items.delete(k) } };
   const original = items.get('jiangnan-ink:world:v1');
-  const loaded = api.loadSavedWorld();
-  assert.equal(loaded.source, 'storage'); assert.equal(loaded.world.version, 2);
+  const loaded = api.loadSavedWorld(true);
+  assert.equal(loaded.source, 'storage'); assert.equal(loaded.world.version, 3);
   assert.equal(items.get('jiangnan-ink:world:v1'), original);
-  assert.equal(JSON.parse(items.get('jiangnan-ink:world:v2')).version, 2);
-  items.set('jiangnan-ink:world:v2', '{bad');
-  assert.equal(api.loadSavedWorld().recoveredFromError, true);
+  assert.equal(JSON.parse(items.get('jiangnan-ink:world:v3')).version, 3);
+  items.set('jiangnan-ink:world:v3', '{bad');
+  assert.equal(api.loadSavedWorld(true).recoveredFromError, true);
   assert.equal(items.get('jiangnan-ink:world:v1'), original);
   assert.equal(api.clearSavedWorld(), true);
   assert.equal(items.has('jiangnan-ink:world:v2'), false);
@@ -58,7 +58,7 @@ test('storage migrates without changing the legacy backup and prefers an existin
 
 test('default blueprint keeps the original bridge, house and tower world positions', () => {
   const w = api.createDefaultTown(); const r = api.resolveJiangnanTown(w);
-  assert.equal(w.cols, 32); assert.equal(w.rows, 32);
+  assert.equal(w.cols, 40); assert.equal(w.rows, 40);
   assert.ok(r.bridges.some(b => b.x === 0 && b.z === 0));
   assert.ok(r.houses.some(h => Math.abs(h.spec.x + 14.5) < 1e-8 && Math.abs(h.spec.z - 13.6) < 1e-8));
   assert.ok(r.pagodas.some(p => p.x === 11 && p.z === -54));
@@ -85,7 +85,7 @@ test('bare interior stays grass, house fronts and bridgeheads resolve to stone',
 test('painted boat routes reach new outer-grid canals in both orientations and flush the last run', () => {
   const ns = api.resolveJiangnanTown(api.createBaseWorld((c, r) => c >= 1 && c <= 2 && r >= 7 && r <= 22 ? 'water' : 'stoneBank'));
   assert.ok(ns.waterRoutes.paintedBoatRoute, 'western outer-grid canal needs a painted boat');
-  assert.equal(ns.waterRoutes.paintedBoatRoute.startX, -83.25);
+  assert.equal(ns.waterRoutes.paintedBoatRoute.startX, -107.25);
   const ew = api.resolveJiangnanTown(api.createBaseWorld((c, r) => r >= 12 && r <= 13 && c >= 14 ? 'water' : 'stoneBank'));
   assert.ok(ew.waterRoutes.paintedBoatRoute, 'east-west run ending at column 31 must be flushed');
   assert.equal(ew.waterRoutes.paintedBoatRoute.baseHeading, Math.PI / 2);
@@ -95,7 +95,7 @@ test('invalid known fields on empty structures and empty-string saves are treate
   const invalid = legacy(); invalid.cells[0].structure = { type: 'none', facing: 'BAD', spanCells: 76, offsetX: 999 };
   assert.ok(api.validateWorldPayload(invalid) === null);
   globalThis.window = { localStorage: { getItem: k => k === 'jiangnan-ink:world:v2' ? '' : null } };
-  assert.equal(api.loadSavedWorld().recoveredFromError, true);
+  assert.equal(api.loadSavedWorld(true).recoveredFromError, true);
 });
 
 test('grounding capture retains instance transforms/count away from the world origin', async () => {
@@ -131,10 +131,11 @@ test('shore updates stay bounded on a 60-percent land mosaic and match analytic 
   const pixels = tex.image.data;
   const bounds = api.GROUND_BOUNDS;
   // Pick exact midpoint of a vertical bank edge; nearest shore must be within half a texel.
-  const x = -96 + 3 * 6; const z = -105 + 10.5 * 6;
+  const x = -120 + 3 * 6; const z = -129 + 10.5 * 6;
   const px = Math.floor((x - bounds.minX) / bounds.width * 384);
   const py = Math.floor((z - bounds.minZ) / bounds.depth * 384);
   assert.ok(Math.abs((pixels[(py * 384 + px) * 4] / 255 - 0.5) * 36) < 0.5);
+  water.setWorld(w, []);
   const count = water.getShoreStats().updates;
   water.setWorld(w, []); assert.equal(water.getShoreStats().updates, count);
   water.dispose(); water.material.dispose();

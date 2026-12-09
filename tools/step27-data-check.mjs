@@ -57,7 +57,7 @@ try {
   check('occupied/edge/incompatible destinations retain original world', () => {
     const occupied = place(tea, 12, 8, { type: 'bamboo' });
     const p = createPickup(occupied, 9, 8);
-    for (const [c, r] of [[12,8], [31,8], [-1,8], [8,32]]) {
+    for (const [c, r] of [[12,8], [39,8], [-1,8], [8,40]]) {
       assert.equal(previewMove(p, c, r, 0).ok, false); assert.equal(applyMove(p, c, r, 0), occupied);
     }
     const coast = createBaseWorld((c) => c < 15 ? 'stoneBank' : 'water');
@@ -100,7 +100,7 @@ try {
   check('preset two-cell house can be picked through its implicit half and cannot cross the map edge', () => {
     const w=place(base,8,8,{type:'house',houseVariant:'cottage1F',facing:'S',spanCells:2,offsetX:2.5});
     const p=createPickup(w,9,8);assert.ok(p);assert.equal(p.anchor.col,8);
-    assert.equal(previewMove(p,31,8,0).ok,false);
+    assert.equal(previewMove(p,39,8,0).ok,false);
     assert.equal(previewMove(p,12,8,1).ok,true);
   });
   check('bridge ownership excludes independently placed lotus in its covered cell', () => {

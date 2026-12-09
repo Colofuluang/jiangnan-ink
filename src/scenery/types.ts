@@ -94,6 +94,7 @@ export interface SceneryFoundRecord {
 export const SCENERY_SCHEMA_VERSION = 1 as const;
 
 export interface ScenerySaveData {
+  readonly gridSize?: number;
   readonly version: typeof SCENERY_SCHEMA_VERSION;
   readonly found: Readonly<Record<string, SceneryFoundRecord>>;
   readonly hints: readonly SceneId[];

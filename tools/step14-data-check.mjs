@@ -52,7 +52,7 @@ test('all old house variants and every old field survive v1 migration and v2 rou
   assert.ok(migrated);
   const found = new Set();
   for (const old of raw.cells) {
-    const moved = migrated.cells[(old.row + 7) * 32 + old.col + 7];
+    const moved = migrated.cells[(old.row + 11) * 40 + old.col + 11];
     assert.deepEqual(moved.structure, old.structure);
     if (old.structure.houseVariant) found.add(old.structure.houseVariant);
   }
@@ -105,8 +105,8 @@ test('two-cell teahouse reserves its solid footprint on placement and load witho
   w = api.applyEdit(w, { kind: 'placeStructure', col: 12, row: 12, structure: { type: 'teahouse', facing: 'S' } });
   assert.equal(api.canApply(w, { kind: 'placeStructure', col: 13, row: 12, structure: { type: 'operaStage', facing: 'S' } }).ok, false);
   assert.equal(api.canApply(w, { kind: 'setTerrain', col: 13, row: 12, terrain: 'water' }).ok, false);
-  assert.equal(api.canApply(w, { kind: 'placeStructure', col: 31, row: 22, structure: { type: 'teahouse', facing: 'S' } }).ok, false);
-  const raw = JSON.parse(JSON.stringify(w)); raw.cells[12 * 32 + 13].structure = { type: 'teahouse', facing: 'S' };
+  assert.equal(api.canApply(w, { kind: 'placeStructure', col: 39, row: 22, structure: { type: 'teahouse', facing: 'S' } }).ok, false);
+  const raw = JSON.parse(JSON.stringify(w)); raw.cells[12 * 40 + 13].structure = { type: 'teahouse', facing: 'S' };
   assert.equal(api.validateWorldPayload(raw), null, 'overlapping persisted footprints must fail closed');
 });
 

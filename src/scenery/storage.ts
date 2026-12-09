@@ -1,4 +1,4 @@
-import { GRID_COLS, GRID_ROWS } from '../world/grid';
+import { GRID_COLS, GRID_ROWS, GRID_SIZE, LEGACY_GRID_SIZE, V2_GRID_SIZE } from '../world/grid';
 import { isValidSceneId, SCENE_ID_LIST } from './catalog';
 import {
   GridCoord,
@@ -56,6 +56,7 @@ function getDefaultStorage(): StorageLike | null {
 export function createEmptyScenerySave(): ScenerySaveData {
   return {
     version: SCENERY_SCHEMA_VERSION,
+    gridSize: GRID_SIZE,
     found: {},
     hints: [],
   };
@@ -75,6 +76,7 @@ export function createAllFoundScenerySave(
   }
   return {
     version: SCENERY_SCHEMA_VERSION,
+    gridSize: GRID_SIZE,
     found,
     hints: [],
   };
@@ -113,6 +115,7 @@ export function validateScenerySave(
 ): ScenerySaveData | null {
   if (!isPlainObject(raw)) return null;
   if (raw.version !== SCENERY_SCHEMA_VERSION) return null;
+  if (raw.gridSize !== undefined && ![LEGACY_GRID_SIZE, V2_GRID_SIZE, GRID_SIZE].includes(raw.gridSize as number)) return null;
   if (!isPlainObject(raw.found)) return null;
   if (!Array.isArray(raw.hints)) return null;
 
@@ -121,7 +124,7 @@ export function validateScenerySave(
     if (!isValidSceneId(key)) return null;
     if (!isPlainObject(entry)) return null;
     if (!isValidIsoTimestamp(entry.at)) return null;
-    if (!isValidAnchorCoord(entry.anchor, bounds)) return null;
+    if (!isValidAnchorCoord(entry.anchor, raw.gridSize === undefined ? bounds : { cols: Math.min(bounds.cols, raw.gridSize as number), rows: Math.min(bounds.rows, raw.gridSize as number) })) return null;
     validatedFound[key] = {
       at: entry.at.trim(),
       anchor: [entry.anchor[0], entry.anchor[1]],
@@ -140,14 +143,43 @@ export function validateScenerySave(
 
   return {
     version: SCENERY_SCHEMA_VERSION,
+    ...(raw.gridSize !== undefined ? { gridSize: raw.gridSize as number } : {}),
     found: validatedFound,
     hints: validatedHints,
   };
 }
 
+/** Normalize a proven source frame without any storage side effects. */
+function normalizeSceneryCoordinates(raw: unknown, sourceSize: number): ScenerySaveData | null {
+  if (!isPlainObject(raw)) return null;
+  const frame = typeof raw.gridSize === 'number' ? raw.gridSize : sourceSize;
+  if (![LEGACY_GRID_SIZE, V2_GRID_SIZE, GRID_SIZE].includes(frame)) return null;
+  const save = validateScenerySave(raw, { cols: frame, rows: frame });
+  if (!save) return null;
+  const offset = (GRID_SIZE - frame) / 2;
+  const found = Object.fromEntries(Object.entries(save.found).map(([id, record]) =>
+    [id, { ...record, anchor: [record.anchor[0] + offset, record.anchor[1] + offset] as const }],
+  ));
+  return { ...save, gridSize: GRID_SIZE, found };
+}
+
+/** Called only on an allowed editable load or explicitly confirmed clone. */
+export function migrateSceneryAnchors(sourceSize: number, storage: StorageLike): boolean {
+  try {
+    const text = storage.getItem(SCENERY_STORAGE_KEY);
+    if (text === null) return true;
+    let raw: unknown;
+    try { raw = JSON.parse(text); } catch { return true; }
+    if (isPlainObject(raw) && raw.gridSize === GRID_SIZE) return true;
+    const normalized = normalizeSceneryCoordinates(raw, sourceSize);
+    return saveScenerySave(normalized ?? createEmptyScenerySave(), storage);
+  } catch { return false; }
+}
+
 export function loadScenerySave(
   storage: StorageLike | null = getDefaultStorage(),
   bounds: GridBounds = DEFAULT_BOUNDS,
+  sourceSize?: number,
 ): { readonly data: ScenerySaveData; readonly recoveredFromError: boolean; readonly fromStorage: boolean } {
   if (!storage) {
     return { data: createEmptyScenerySave(), recoveredFromError: false, fromStorage: false };
@@ -158,7 +190,7 @@ export function loadScenerySave(
       return { data: createEmptyScenerySave(), recoveredFromError: false, fromStorage: false };
     }
     const parsed: unknown = JSON.parse(rawText);
-    const validated = validateScenerySave(parsed, bounds);
+    const validated = sourceSize === undefined ? validateScenerySave(parsed, bounds) : normalizeSceneryCoordinates(parsed, sourceSize);
     if (!validated) {
       return { data: createEmptyScenerySave(), recoveredFromError: true, fromStorage: false };
     }
@@ -174,7 +206,7 @@ export function saveScenerySave(
   bounds: GridBounds = DEFAULT_BOUNDS,
 ): boolean {
   if (!storage) return false;
-  const validated = validateScenerySave(data, bounds);
+  const validated = validateScenerySave({ ...data, gridSize: data.gridSize ?? GRID_SIZE }, bounds);
   if (!validated) return false;
   try {
     storage.setItem(SCENERY_STORAGE_KEY, JSON.stringify(validated));
@@ -219,7 +251,7 @@ export function recordSceneHits(
 
   return {
     next: {
-      version: SCENERY_SCHEMA_VERSION,
+      ...save,
       found: nextFound,
       hints: save.hints,
     },
@@ -231,36 +263,16 @@ export function recordSceneHits(
  * Parses ?scenery=reset|all without touching DOM (operates on a raw query string).
  */
 export function parseSceneryModeParam(search: string): SceneryUrlMode {
-  const cleaned = search.startsWith('?') ? search.slice(1) : search;
-  if (!cleaned) return null;
-  for (const pair of cleaned.split('&')) {
-    const eq = pair.indexOf('=');
-    const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
-    if (rawKey !== 'scenery') continue;
-    const rawVal = eq >= 0 ? pair.slice(eq + 1) : '';
-    const val = decodeURIComponent(rawVal).trim().toLowerCase();
-    if (val === 'reset' || val === 'all') {
-      return val;
-    }
-  }
-  return null;
+  const val = new URLSearchParams(search).get('scenery')?.trim().toLowerCase();
+  return val === 'reset' || val === 'all' ? val : null;
 }
 
 /**
  * Parses ?sceneryDebug=1|true without touching DOM.
  */
 export function parseSceneryDebugParam(search: string): boolean {
-  const cleaned = search.startsWith('?') ? search.slice(1) : search;
-  if (!cleaned) return false;
-  for (const pair of cleaned.split('&')) {
-    const eq = pair.indexOf('=');
-    const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
-    if (rawKey !== 'sceneryDebug') continue;
-    const rawVal = eq >= 0 ? pair.slice(eq + 1) : '';
-    const val = decodeURIComponent(rawVal).trim().toLowerCase();
-    return val === '1' || val === 'true';
-  }
-  return false;
+  const val = new URLSearchParams(search).get('sceneryDebug')?.trim().toLowerCase();
+  return val === '1' || val === 'true';
 }
 
 /**
@@ -272,6 +284,7 @@ export function loadSessionScenery(
   storage: StorageLike | null = getDefaultStorage(),
   bounds: GridBounds = DEFAULT_BOUNDS,
   nowIso: string = new Date().toISOString(),
+  sourceSize?: number,
 ): LoadSceneryResult {
   const mode = parseSceneryModeParam(search);
   if (mode === 'reset') {
@@ -290,7 +303,7 @@ export function loadSessionScenery(
       persistAllowed: false,
     };
   }
-  const loaded = loadScenerySave(storage, bounds);
+  const loaded = loadScenerySave(storage, bounds, sourceSize);
   return {
     data: loaded.data,
     source: loaded.fromStorage ? 'storage' : 'empty',

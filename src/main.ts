@@ -54,12 +54,10 @@ import { createGrounding } from './scene/grounding';
 import { createLighting } from './scene/lighting';
 import {
   FestivalId,
-  hasFestivalDebugParam,
   parseFestivalParam,
   resolveActiveFestival,
 } from './style/festival';
 import {
-  hasSeasonDebugParam,
   parseSeason,
   parseTimeOfDay,
   parseWeather,
@@ -123,6 +121,7 @@ import {
 import {
   applyEdit,
   Facing,
+  V2_GRID_SIZE,
   gridToWorld,
   JiangnanWorld,
   TerrainType,
@@ -137,7 +136,8 @@ import {
   undoHistory,
   WorldHistory,
 } from './world/history';
-import { loadSavedWorld, saveWorld } from './world/storage';
+import { migrateSceneryAnchors } from './scenery/storage';
+import { isWorldPersistAllowed, loadSavedWorld, saveWorld } from './world/storage';
 import { createTownBuilder } from './world/townBuilder';
 
 declare global {
@@ -293,6 +293,7 @@ function parseFocusProgress(raw: string | null): number | null {
 function resolveInitialWorld(
   townParam: TownQueryParam,
   seedParam: string | null,
+  persistAllowed: boolean,
 ): {
   world: JiangnanWorld;
   source:
@@ -303,6 +304,8 @@ function resolveInitialWorld(
     | 'storage'
     | 'default';
   recoveredFromError: boolean;
+  migrationPending?: boolean;
+  scenerySourceSize?: number;
 } {
   // ?town=... only overrides the current debug session and never overwrites localStorage
   if (townParam === 'default') {
@@ -334,11 +337,13 @@ function resolveInitialWorld(
       recoveredFromError: false,
     };
   }
-  const loaded = loadSavedWorld();
+  const loaded = loadSavedWorld(persistAllowed);
   return {
     world: loaded.world,
     source: loaded.source,
     recoveredFromError: loaded.recoveredFromError,
+    migrationPending: loaded.migrationPending,
+    scenerySourceSize: loaded.scenerySourceSize,
   };
 }
 
@@ -369,10 +374,8 @@ function bootstrap(): void {
   const peopleCountParam = parsePeopleCountParam(params.get('peopleCount'));
   const seedParam = params.get('seed');
   const rawSeasonParam = params.get('season');
-  const hasSeasonParam = hasSeasonDebugParam(rawSeasonParam);
   let season: Season = shared?.ok ? shared.ambience.season : parseSeason(rawSeasonParam);
   const rawFestivalParam = params.get('festival');
-  const hasFestivalParam = hasFestivalDebugParam(rawFestivalParam);
   let festival: FestivalId = resolveActiveFestival(rawFestivalParam);
   let timeOfDay: TimeOfDay = shared?.ok ? shared.ambience.timeOfDay : parseTimeOfDay(params.get('time'));
   let weather: WeatherType = shared?.ok ? shared.ambience.weather : parseWeather(params.get('weather'));
@@ -386,9 +389,14 @@ function bootstrap(): void {
   const openPoemModalInitially = params.get('poemModal') === '1';
   const openPostcardInitially = params.get('postcard') === '1';
   const sceneryDebugEnabled = parseSceneryDebugParam(shareRequested ? '' : window.location.search);
-  const scenerySession = loadSessionScenery(shareRequested ? '' : window.location.search);
+  const sessionPersistAllowed = isWorldPersistAllowed(window.location.search, window.location.hash);
+  const initialLoad = shareRequested
+    ? { world: shared?.ok ? shared.world : createDefaultTown(), source: 'default' as const, recoveredFromError: !shared?.ok, migrationPending: false, scenerySourceSize: undefined }
+    : resolveInitialWorld(townParam, seedParam, sessionPersistAllowed);
+  const worldPersistAllowed = sessionPersistAllowed && !initialLoad.migrationPending;
+  const scenerySession = loadSessionScenery(shareRequested ? '' : window.location.search, undefined, undefined, undefined, initialLoad.scenerySourceSize);
   const sceneryPersistAllowed = isSceneryPersistAllowed(
-    scenerySession.persistAllowed && !readOnly,
+    scenerySession.persistAllowed && worldPersistAllowed,
     townParam,
     peopleParam,
     rawSeasonParam,
@@ -431,9 +439,6 @@ function bootstrap(): void {
   container.appendChild(renderer.domElement);
 
   // Step 7: Data-driven JiangnanWorld + immutable History stack + TownBuilder
-  const initialLoad = shareRequested
-    ? { world: shared?.ok ? shared.world : createDefaultTown(), source: 'default' as const, recoveredFromError: !shared?.ok }
-    : resolveInitialWorld(townParam, seedParam);
   let worldHistory: WorldHistory = createHistory(initialLoad.world);
 
   const cameraRig = createCameraRig(
@@ -722,7 +727,7 @@ function bootstrap(): void {
     worldHistory = nextHistory;
     townBuilder.rebuild(worldHistory.present, highlightCell);
     refreshSceneryState();
-    if (persist && !hasSeasonParam && !hasFestivalParam && townParam === null && peopleParam === null) {
+    if (persist && worldPersistAllowed) {
       saveWorld(worldHistory.present);
     }
   };
@@ -1087,7 +1092,7 @@ function bootstrap(): void {
     if (base && finalWorld && finalWorld !== base) {
       worldHistory = pushHistory(worldHistory, finalWorld);
       refreshSceneryState();
-      if (!readOnly && !hasSeasonParam && !hasFestivalParam && townParam === null && peopleParam === null) {
+      if (worldPersistAllowed) {
         saveWorld(worldHistory.present);
       }
       grounding?.requestBake();
@@ -1597,7 +1602,12 @@ function bootstrap(): void {
     onReturn: returnToMyScroll,
     onClone: () => {
       if (!readOnly || !shared?.ok) return false;
-      if (!saveWorld(shared.world)) {
+      let saved = false;
+      try {
+        const previous = loadSavedWorld(false);
+        saved = migrateSceneryAnchors(previous.scenerySourceSize ?? V2_GRID_SIZE, window.localStorage) && saveWorld(shared.world);
+      } catch { /* Privacy mode can deny access to localStorage itself. */ }
+      if (!saved) {
         shareScroll.notice('未能保存复刻画卷，原画卷与景谱均保留，请稍后重试');
         return false;
       }

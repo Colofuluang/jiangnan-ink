@@ -88,7 +88,7 @@ test('dock auto-orients away from bank, creates a berth, paves bank, and stays c
   assert.equal(r.banks.find((b) => b.col === 13 && b.row === 14).surface, 'stone');
 });
 
-test('Step 16 32x32 default grand scroll preserves golden axis and includes all new landmark wings with outer expansion room', () => {
+test('Step 16 40x40 default grand scroll preserves golden axis and includes all new landmark wings with outer expansion room', () => {
   const w = api.createDefaultTown();
   assert.ok(api.validateWorldPayload(w));
   const r = api.resolveJiangnanTown(w);
@@ -114,7 +114,7 @@ test('Step 16 32x32 default grand scroll preserves golden axis and includes all 
   assert.ok(r.bridgeGarden.some((b) => b.kind === 'taihuRock'));
   assert.ok(r.bridgeGarden.some((b) => b.kind === 'stoneLantern'));
 
-  // Generous outer buildable water frame (cols 0..4 and 27..31 all open water)
-  const outerNonWater = w.cells.filter((c) => (c.col <= 4 || c.col >= 27) && c.terrain !== 'water');
+  // Generous outer buildable water frame (cols 0..8 and 31..39 all open water)
+  const outerNonWater = w.cells.filter((c) => (c.col <= 8 || c.col >= 31) && c.terrain !== 'water');
   assert.equal(outerNonWater.length, 0, 'outer frame stays open water for player expansion');
 });

@@ -15,14 +15,7 @@ assert.ok(
   'src/style/festival.ts must remain pure data (zero DOM/Three dependencies)',
 );
 
-const mainSrc = await readFile(
-  path.resolve(process.cwd(), 'src/main.ts'),
-  'utf8',
-);
-assert.ok(
-  mainSrc.includes('!hasFestivalParam') && mainSrc.includes('rawFestivalParam'),
-  'src/main.ts must guard both world and scenery persistence when ?festival= is present',
-);
+
 
 const postcardSrc = await readFile(
   path.resolve(process.cwd(), 'src/ui/postcardModal.ts'),
@@ -54,6 +47,11 @@ const server = await createServer({
 });
 
 try {
+  const { isWorldPersistAllowed } = await server.ssrLoadModule('/src/world/storage.ts');
+  for (const query of ['?festival=invalid', '?festival=', '?festival=winter']) {
+    assert.equal(isWorldPersistAllowed(query, ''), false, 'debug parameter presence blocks migration and later writes');
+  }
+
   const {
     FESTIVAL_CALENDAR_2025_2035,
     FESTIVAL_META,

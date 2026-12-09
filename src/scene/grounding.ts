@@ -90,9 +90,11 @@ export function getTownTransformSignature(town: THREE.Group): string {
   )).sort().join('|');
 }
 
+export const GROUND_RT_SIZE = 960;
+
 export function createGrounding(renderer: THREE.WebGLRenderer, town: THREE.Group, boats: THREE.Group) {
-  const heightRT = new THREE.WebGLRenderTarget(768, 768, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  const fieldsRT = new THREE.WebGLRenderTarget(768, 768, { type: THREE.HalfFloatType, depthBuffer: false });
+  const heightRT = new THREE.WebGLRenderTarget(GROUND_RT_SIZE, GROUND_RT_SIZE, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const fieldsRT = new THREE.WebGLRenderTarget(GROUND_RT_SIZE, GROUND_RT_SIZE, { type: THREE.HalfFloatType, depthBuffer: false });
   const movingRT = new THREE.WebGLRenderTarget(256, 256);
   const camera = new THREE.OrthographicCamera(-bounds.z / 2, bounds.z / 2, bounds.w / 2, -bounds.w / 2, 0.1, heightRange * 2);
   camera.position.set(bounds.x + bounds.z / 2, minHeight + heightRange, bounds.y + bounds.w / 2);
@@ -258,8 +260,8 @@ export function createGrounding(renderer: THREE.WebGLRenderer, town: THREE.Group
     setTimeOfDay: (t: TimeOfDay) => { GROUND_UNIFORMS.uGroundDusk.value = t === 'dusk' ? 1 : 0; },
     getStats: (): GroundingStats => {
       // Readback is debug-only, never part of the frame loop.
-      const pixels = new Uint16Array(768 * 768 * 4);
-      renderer.readRenderTargetPixels(fieldsRT, 0, 0, 768, 768, pixels);
+      const pixels = new Uint16Array(GROUND_RT_SIZE * GROUND_RT_SIZE * 4);
+      renderer.readRenderTargetPixels(fieldsRT, 0, 0, GROUND_RT_SIZE, GROUND_RT_SIZE, pixels);
       stats.heightMax = stats.enclosureMax = stats.horizonMax = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         stats.enclosureMax = Math.max(stats.enclosureMax, THREE.DataUtils.fromHalfFloat(pixels[i]!));

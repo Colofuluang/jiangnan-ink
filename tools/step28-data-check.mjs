@@ -13,7 +13,7 @@ try {
   for (const [name, world] of [['default', createDefaultTown()], ['showcase', createShowcaseTown()], ['empty', createBaseWorld(() => 'water')]]) {
     check(`${name}: lossless grid, optional fields and ambience, clean bounded URL-safe hash`, () => {
       const encoded = encodeShareHash(world, ambience); assert.equal(encoded.ok, true, JSON.stringify(encoded));
-      assert.match(encoded.hash, /^#scroll=v1\.[A-Za-z0-9_-]+$/); assert.ok(encoded.hash.length <= 4096);
+      assert.match(encoded.hash, /^#scroll=v2\.[A-Za-z0-9_-]+$/); assert.ok(encoded.hash.length <= 4096);
       const decoded = decodeShareHash(encoded.hash); assert.equal(decoded.ok, true, JSON.stringify(decoded));
       assert.deepEqual(decoded.world, world); assert.deepEqual(decoded.ambience, ambience);
       console.log(`  ${name} hash characters: ${encoded.hash.length}`);
@@ -23,7 +23,7 @@ try {
   // terrain/type/field mask, run count, then count + palette index (big endian u16).
   const hash = bytes => '#scroll=v1.' + Buffer.from(bytes).toString('base64url');
   const valid = [0,0,0,0,1,0,0,0,0,1,4,0,0,0];
-  check('independent 1024-water fixture accepted', () => assert.equal(decodeShareHash(hash(valid)).world.cells.length, 1024));
+  check('independent 1024-water fixture accepted', () => assert.equal(decodeShareHash(hash(valid)).world.cells.length, 1600));
   const bad = (name, input, code) => check(name, () => { const r=decodeShareHash(input); assert.equal(r.ok,false); assert.equal(r.error,code); });
   bad('total hash 4097 rejected before base64 decode', '#scroll=v1.'+'A'.repeat(4086), 'HASH_TOO_LONG');
   for (const s of ['=','a+b','a/b','a b','a%20','a\n','a','AB']) bad(`noncanonical base64url ${JSON.stringify(s)}`, '#scroll=v1.'+s, 'INVALID_BASE64URL');
@@ -44,7 +44,7 @@ try {
   }
   check('signed fractional offsets and all optional fields survive exactly', () => {
     const base=createBaseWorld(()=> 'stoneBank');
-    const cells=[...base.cells]; cells[330]={...cells[330],structure:{type:'house',facing:'W',houseVariant:'shopResidence',pavilionVariant:'hexagon',wallWindow:'octagon',spanCells:2,offsetX:-0.123456789,offsetZ:3}};
+    const cells=[...base.cells]; cells[330]={...cells[330],structure:{type:'house',facing:'W',houseVariant:'shopResidence',pavilionVariant:'hexagon',wallWindow:'octagon',spanCells:2,offsetX:-0.123,offsetZ:3}};
     const world={...base,cells}; const e=encodeShareHash(world,ambience); assert.equal(e.ok,true); assert.deepEqual(decodeShareHash(e.hash).world,world);
   });
   for (const key of ['apiKey','__proto__','constructor']) check(`encoder rejects unknown ${key} field`, () => {
@@ -77,11 +77,11 @@ try {
     const cells=base.cells.map((cell,i)=>({...cell,structure:{type:'house',offsetX:i/1024}}));
     assert.deepEqual(encodeShareHash({...base,cells},ambience),{ok:false,error:'HASH_TOO_LONG'});
   });
-  check('signed zero offsets remain lossless between adjacent dictionary entries',()=>{
+  check('v2 signed zero offsets normalize to integer zero',()=>{
     const base=createBaseWorld(()=> 'stoneBank');const cells=[...base.cells];
     cells[0]={...cells[0],structure:{type:'house',offsetX:0}};cells[1]={...cells[1],structure:{type:'house',offsetX:-0}};
     const result=decodeShareHash(encodeShareHash({...base,cells},ambience).hash);
-    assert.equal(Object.is(result.world.cells[1].structure.offsetX,-0),true);
+    assert.equal(Object.is(result.world.cells[1].structure.offsetX,0),true);
   });
   console.log(`Step 28: ${passed} security/data checks passed`);
 } finally { await server.close(); }

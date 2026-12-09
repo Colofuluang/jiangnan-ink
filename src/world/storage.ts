@@ -1,3 +1,4 @@
+import { migrateSceneryAnchors } from '../scenery/storage';
 import { createDefaultTown } from './blueprints';
 import {
   CELL_SIZE,
@@ -15,7 +16,8 @@ import {
   JiangnanCell,
   JiangnanWorld,
   LEGACY_GRID_SIZE,
-  LEGACY_GRID_OFFSET,
+  GRID_SIZE,
+  V2_GRID_SIZE,
   createBaseWorld,
   StructureType,
   TerrainType,
@@ -23,7 +25,13 @@ import {
   WORLD_SCHEMA_VERSION,
 } from './grid';
 
-export const WORLD_STORAGE_KEY = 'jiangnan-ink:world:v2';
+export const WORLD_STORAGE_KEY = 'jiangnan-ink:world:v3';
+export const V2_STORAGE_KEY = 'jiangnan-ink:world:v2';
+export function isWorldPersistAllowed(search: string, hash: string): boolean {
+  const params = new URLSearchParams(search);
+  return !hash.startsWith('#scroll') && !['town', 'season', 'festival', 'scenery', 'people', 'sceneryDebug'].some(key => params.has(key));
+}
+
 export const LEGACY_STORAGE_KEY = 'jiangnan-ink:world:v1';
 
 const VALID_TERRAINS = new Set<TerrainType>(['water', 'stoneBank', 'islet']);
@@ -182,16 +190,17 @@ export function validateWorldPayload(raw: unknown): JiangnanWorld | null {
     return null;
   }
 
-  const legacy = raw.version === 1;
-  const cols = legacy ? LEGACY_GRID_SIZE : GRID_COLS;
-  const rows = legacy ? LEGACY_GRID_SIZE : GRID_ROWS;
+  const sourceSize = raw.version === 1 ? LEGACY_GRID_SIZE : raw.version === 2 ? V2_GRID_SIZE : GRID_SIZE;
+  const legacy = raw.version === 1 || raw.version === 2;
+  const cols = sourceSize;
+  const rows = sourceSize;
   if (
     (!legacy && raw.version !== WORLD_SCHEMA_VERSION) ||
     raw.cols !== cols ||
     raw.rows !== rows ||
     raw.cellSize !== CELL_SIZE ||
-    raw.originX !== (legacy ? -54 : GRID_ORIGIN_X) ||
-    raw.originZ !== (legacy ? -63 : GRID_ORIGIN_Z)
+    raw.originX !== -sourceSize * CELL_SIZE / 2 ||
+    raw.originZ !== -sourceSize * CELL_SIZE / 2 - CELL_SIZE * 1.5
   ) {
     return null;
   }
@@ -249,10 +258,11 @@ export function validateWorldPayload(raw: unknown): JiangnanWorld | null {
   }
 
   if (legacy) {
+    const offset = (GRID_SIZE - sourceSize) / 2;
     const cells = [...createBaseWorld(() => 'water').cells];
     for (const cell of sanitizedCells) {
-      const col = cell.col + LEGACY_GRID_OFFSET;
-      const row = cell.row + LEGACY_GRID_OFFSET;
+      const col = cell.col + offset;
+      const row = cell.row + offset;
       cells[row * GRID_COLS + col] = Object.freeze({ ...cell, col, row });
     }
     return Object.freeze({ ...createBaseWorld(() => 'water'), cells: Object.freeze(cells) });
@@ -273,47 +283,56 @@ export interface LoadWorldResult {
   readonly world: JiangnanWorld;
   readonly source: 'storage' | 'default';
   readonly recoveredFromError: boolean;
+  readonly migrationPending?: boolean;
+  readonly scenerySourceSize?: number;
 }
 
 /**
  * Loads the persisted JiangnanWorld from localStorage with strict schema validation.
  * Automatically falls back to createDefaultTown() on missing, tampered, or invalid data.
  */
-export function loadSavedWorld(): LoadWorldResult {
+export function loadSavedWorld(persistAllowed: boolean): LoadWorldResult {
+  let scenerySourceSize = V2_GRID_SIZE;
+  const fallback = (recoveredFromError: boolean): LoadWorldResult => {
+    let migrationPending = false;
+    if (persistAllowed) {
+      try { migrationPending = !migrateSceneryAnchors(scenerySourceSize, window.localStorage); }
+      catch { migrationPending = true; }
+    }
+    return { world: createDefaultTown(), source: 'default', recoveredFromError, scenerySourceSize, migrationPending };
+  };
   try {
-    const v2 = window.localStorage.getItem(WORLD_STORAGE_KEY);
-    const rawText = v2 ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    const storage = window.localStorage;
+    const v3 = storage.getItem(WORLD_STORAGE_KEY);
+    const v2 = v3 === null ? storage.getItem(V2_STORAGE_KEY) : null;
+    const sourceVersion = v3 !== null ? 3 : v2 !== null ? 2 : 1;
+    scenerySourceSize = sourceVersion === 1 ? LEGACY_GRID_SIZE : V2_GRID_SIZE;
+    const rawText = v3 ?? v2 ?? storage.getItem(LEGACY_STORAGE_KEY);
     if (rawText === null) {
-      return {
-        world: createDefaultTown(),
-        source: 'default',
-        recoveredFromError: false,
-      };
+      scenerySourceSize = V2_GRID_SIZE; // Albums existed in v2 even before a world was ever saved.
+      return fallback(false);
     }
 
     const parsed: unknown = JSON.parse(rawText);
     const validated = validateWorldPayload(parsed);
-    if (!validated) {
-      return {
-        world: createDefaultTown(),
-        source: 'default',
-        recoveredFromError: true,
-      };
-    }
+    if (!validated) return fallback(true);
 
-    // Keep v1 untouched as a backup, even when quota/privacy settings block the v2 write.
-    if (v2 === null) saveWorld(validated);
+    if ((parsed as { version?: unknown }).version !== sourceVersion) {
+      return fallback(true);
+    }
+    // Album first: its coordinate marker makes retries safe if the later world write fails.
+    // Never advance v3 while an album write is pending, or the source frame would be lost.
+    const migrationPending = persistAllowed &&
+      (!migrateSceneryAnchors(scenerySourceSize, storage) || (sourceVersion !== 3 && !saveWorld(validated)));
     return {
       world: validated,
       source: 'storage',
       recoveredFromError: false,
+      migrationPending,
+      scenerySourceSize,
     };
   } catch {
-    return {
-      world: createDefaultTown(),
-      source: 'default',
-      recoveredFromError: true,
-    };
+    return fallback(true);
   }
 }
 
@@ -339,6 +358,7 @@ export function saveWorld(world: JiangnanWorld): boolean {
 export function clearSavedWorld(): boolean {
   try {
     window.localStorage.removeItem(WORLD_STORAGE_KEY);
+    window.localStorage.removeItem(V2_STORAGE_KEY);
     window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     return true;
   } catch {

@@ -426,7 +426,7 @@ try {
       }),
       JSON.stringify({
         version: 1,
-        found: { 'bridge-willow-stream': { at: '2026-12-08T10:00:00.000Z', anchor: [32, 0] } },
+        found: { 'bridge-willow-stream': { at: '2026-12-08T10:00:00.000Z', anchor: [40, 0] } },
         hints: [],
       }),
       JSON.stringify({
@@ -453,7 +453,7 @@ try {
       });
       const res = loadScenerySave(badStore);
       assert.equal(res.recoveredFromError, true, `bad payload must trigger recovery: ${raw}`);
-      assert.deepEqual(res.data, { version: 1, found: {}, hints: [] });
+      assert.deepEqual(res.data, { version: 1, gridSize: 40, found: {}, hints: [] });
       assert.equal(badStore.getItem(WORLD_STORAGE_KEY), worldSentinel);
     }
 
@@ -493,7 +493,7 @@ try {
     assert.equal(store.getItem(SCENERY_STORAGE_KEY), existingPayload);
   }
 
-  // 8. 32x32 densely-packed full-grid performance benchmark (< 5ms per detectScenes)
+  // 8. 40x40 densely-packed full-grid performance benchmark (< 5ms per detectScenes)
   {
     const denseTerrain = (col, row) => {
       if (col % 4 === 0) return 'water';
@@ -515,8 +515,8 @@ try {
     ];
     const waterCycle = ['archBridge', 'zigzagBridge', 'flatBridge', 'dock', 'lotus'];
     const denseStructures = [];
-    for (let r = 0; r < 32; r += 1) {
-      for (let c = 0; c < 32; c += 1) {
+    for (let r = 0; r < 40; r += 1) {
+      for (let c = 0; c < 40; c += 1) {
         if (c === 2 && r === 2) {
           denseStructures.push({ col: c, row: r, structure: { type: 'pagoda' } });
         } else if (c % 4 === 0) {
@@ -551,11 +551,11 @@ try {
     const avgMs = samples.reduce((acc, v) => acc + v, 0) / samples.length;
     const maxMs = samples[samples.length - 1];
 
-    assert.ok(medianMs < 5, `32x32 dense detectScenes median must be < 5ms, got ${medianMs.toFixed(3)}ms`);
-    assert.ok(avgMs < 5, `32x32 dense detectScenes avg must be < 5ms, got ${avgMs.toFixed(3)}ms`);
+    assert.ok(medianMs < 5, `40x40 dense detectScenes median must be < 5ms, got ${medianMs.toFixed(3)}ms`);
+    assert.ok(avgMs < 5, `40x40 dense detectScenes avg must be < 5ms, got ${avgMs.toFixed(3)}ms`);
 
     console.log(
-      `step22-data-check OK | scenes=12 ruleCases=${ruleCaseCount} defaultDayClear=${dayClearUnique.size} (${[...dayClearUnique].join(',')}) extraAmbience=${extraAmbienceScenes.size} (${[...extraAmbienceScenes].join(',')}) dense32x32Hits=${lastHitCount} median=${medianMs.toFixed(3)}ms avg=${avgMs.toFixed(3)}ms max=${maxMs.toFixed(3)}ms`,
+      `step22-data-check OK | scenes=12 ruleCases=${ruleCaseCount} defaultDayClear=${dayClearUnique.size} (${[...dayClearUnique].join(',')}) extraAmbience=${extraAmbienceScenes.size} (${[...extraAmbienceScenes].join(',')}) dense40x40Hits=${lastHitCount} median=${medianMs.toFixed(3)}ms avg=${avgMs.toFixed(3)}ms max=${maxMs.toFixed(3)}ms`,
     );
   }
 } finally {

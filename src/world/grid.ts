@@ -1,19 +1,21 @@
-export const GRID_SIZE = 32;
+export const GRID_SIZE = 40;
 export const GRID_COLS = GRID_SIZE;
 export const GRID_ROWS = GRID_SIZE;
 export const CELL_SIZE = 6;
 /** Historical blueprint coordinates and deterministic variation stay anchored to v1. */
 export const LEGACY_GRID_SIZE = 18;
+export const V2_GRID_SIZE = 32;
+export const V2_GRID_OFFSET = (GRID_SIZE - V2_GRID_SIZE) / 2;
 export const LEGACY_GRID_OFFSET = (GRID_SIZE - LEGACY_GRID_SIZE) / 2;
 
 /**
- * Preserve the historical world center (0, -9); expanding by 7 cells per side
- * shifts the origin by -42m and keeps all migrated object/camera coordinates fixed.
+ * Preserve the historical world center (0, -9); expanding preserves the center and
+ * shifts the origin by whole cells and keeps all migrated object/camera coordinates fixed.
  */
 export const GRID_ORIGIN_X = -GRID_SIZE * CELL_SIZE / 2;
 export const GRID_ORIGIN_Z = GRID_ORIGIN_X - CELL_SIZE * 1.5;
 
-export const WORLD_SCHEMA_VERSION = 2 as const;
+export const WORLD_SCHEMA_VERSION = 3 as const;
 
 export type TerrainType = 'water' | 'stoneBank' | 'islet';
 

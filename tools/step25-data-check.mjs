@@ -45,14 +45,7 @@ for (const roofFile of [
   );
 }
 
-const mainSrc = await readFile(
-  path.resolve(process.cwd(), 'src/main.ts'),
-  'utf8',
-);
-assert.ok(
-  mainSrc.includes('!hasSeasonParam') && mainSrc.includes('rawSeasonParam'),
-  'main.ts must guard world & scenery persistence when ?season= is present',
-);
+
 
 const server = await createServer({
   root: process.cwd(),
@@ -62,6 +55,11 @@ const server = await createServer({
 });
 
 try {
+  const { isWorldPersistAllowed } = await server.ssrLoadModule('/src/world/storage.ts');
+  for (const query of ['?season=invalid', '?season=', '?season=winter']) {
+    assert.equal(isWorldPersistAllowed(query, ''), false, 'debug parameter presence blocks migration and later writes');
+  }
+
   const {
     SEASONS,
     SEASON_PRESETS,

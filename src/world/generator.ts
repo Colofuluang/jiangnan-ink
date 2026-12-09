@@ -7,6 +7,7 @@ import {
   Facing,
   getCell,
   GRID_SIZE,
+  V2_GRID_OFFSET,
   HouseVariant,
   JiangnanWorld,
   TerrainType,
@@ -84,8 +85,8 @@ function tryPlace(
 ): JiangnanWorld {
   const action = {
     kind: 'placeStructure' as const,
-    col,
-    row,
+    col: col + V2_GRID_OFFSET,
+    row: row + V2_GRID_OFFSET,
     structure,
   };
   if (!canApply(world, action).ok) {
@@ -100,12 +101,12 @@ function pick<T>(rng: () => number, items: readonly T[]): T {
 }
 
 function isLand(world: JiangnanWorld, col: number, row: number): boolean {
-  const cell = getCell(world, col, row);
+  const cell = getCell(world, col + V2_GRID_OFFSET, row + V2_GRID_OFFSET);
   return cell !== null && (cell.terrain === 'stoneBank' || cell.terrain === 'islet');
 }
 
 function isWater(world: JiangnanWorld, col: number, row: number): boolean {
-  const cell = getCell(world, col, row);
+  const cell = getCell(world, col + V2_GRID_OFFSET, row + V2_GRID_OFFSET);
   return cell !== null && cell.terrain === 'water';
 }
 
@@ -227,7 +228,7 @@ function scatterGardenAndFoliage(
 
   for (let row = 4; row < GRID_SIZE - 4; row += 1) {
     for (let col = 4; col < GRID_SIZE - 4; col += 1) {
-      const cell = getCell(next, col, row);
+      const cell = getCell(next, col + V2_GRID_OFFSET, row + V2_GRID_OFFSET);
       if (!cell || cell.structure.type !== 'none') {
         continue;
       }
@@ -285,7 +286,7 @@ function scatterGardenAndFoliage(
     for (let dr = -1; dr <= 1 && !crowded; dr += 1) {
       for (let dc = -1; dc <= 1; dc += 1) {
         if (dc === 0 && dr === 0) continue;
-        const nb = getCell(next, col + dc, row + dr);
+        const nb = getCell(next, col + dc + V2_GRID_OFFSET, row + dr + V2_GRID_OFFSET);
         if (
           nb &&
           (nb.structure.type === 'willow' ||
@@ -338,7 +339,7 @@ function scatterGardenAndFoliage(
     let nearBridgeOrDock = false;
     for (let dr = -1; dr <= 1 && !nearBridgeOrDock; dr += 1) {
       for (let dc = -1; dc <= 1; dc += 1) {
-        const nb = getCell(next, col + dc, row + dr);
+        const nb = getCell(next, col + dc + V2_GRID_OFFSET, row + dr + V2_GRID_OFFSET);
         if (
           nb &&
           (nb.structure.type === 'archBridge' ||
@@ -401,7 +402,7 @@ function infillCompactResidentialRows(
     if (countRatio(next) >= targetBuiltRatio) break;
     let col = 5;
     while (col < GRID_SIZE - 5) {
-      const cell = getCell(next, col, row);
+      const cell = getCell(next, col + V2_GRID_OFFSET, row + V2_GRID_OFFSET);
       if (!cell || cell.terrain !== 'stoneBank' || cell.structure.type !== 'none') {
         col += 1;
         continue;
@@ -410,7 +411,7 @@ function infillCompactResidentialRows(
       const run: Array<readonly [number, number]> = [];
       let c = col;
       while (c < GRID_SIZE - 5 && run.length < 3) {
-        const cur = getCell(next, c, row);
+        const cur = getCell(next, c + V2_GRID_OFFSET, row + V2_GRID_OFFSET);
         if (!cur || cur.terrain !== 'stoneBank' || cur.structure.type !== 'none') break;
         run.push([c, row]);
         c += 1;
@@ -441,6 +442,8 @@ function buildCrossCanalTown(rng: () => number): JiangnanWorld {
   const isletColMax = isletEast ? 22 : 11;
 
   let world = createBaseWorld((col, row): TerrainType => {
+    col -= V2_GRID_OFFSET;
+    row -= V2_GRID_OFFSET;
     // Northern solitary pagoda islet
     if (
       col >= isletColMin &&
@@ -548,6 +551,8 @@ function buildRingLakePagodaTown(rng: () => number): JiangnanWorld {
   const shiftX = rng() > 0.5 ? 0 : -1;
 
   let world = createBaseWorld((col, row): TerrainType => {
+    col -= V2_GRID_OFFSET;
+    row -= V2_GRID_OFFSET;
     const cx = 15.5 + shiftX * 0.5;
     const cy = 14.5;
     // Central pagoda islet (3x3 rounded)
@@ -657,6 +662,8 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
   const branchBayCol = mirror === 1 ? 22 : 9;
 
   let world = createBaseWorld((col, row): TerrainType => {
+    col -= V2_GRID_OFFSET;
+    row -= V2_GRID_OFFSET;
     // Distant pagoda islet in northern outer lake
     if (col >= isletColMin && col <= isletColMax && row >= 4 && row <= 6) {
       return 'islet';
@@ -865,7 +872,7 @@ function buildWindingTeaGardenTown(rng: () => number): JiangnanWorld {
 }
 
 /**
- * Generates a deterministic 32×32 Jiangnan water-town world for the chosen classic layout
+ * Generates a deterministic 40×40 Jiangnan water-town world for the chosen classic layout
  * and seed. Every placement passes through `canApply` so implicit 2-cell footprints (teahouse),
  * single-pagoda islets, and bridge abutment rules are guaranteed valid.
  */

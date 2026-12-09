@@ -5,6 +5,7 @@ import {
   createBaseWorld,
   JiangnanWorld,
   LEGACY_GRID_OFFSET,
+  V2_GRID_OFFSET,
   TerrainType,
 } from './grid';
 
@@ -36,7 +37,7 @@ interface BlueprintPlacement {
 }
 
 /**
- * Step 16: 32×32 Grand Jiangnan Water-Town Scroll (江南大画卷).
+ * Step 31: 40×40 Grand Jiangnan Water-Town Scroll (江南大画卷).
  * Preserves the golden central axis (single-arch bridge at (0,0), classic waterside houses,
  * south painted-boat canal & distant northern 7-story pagoda at (11,-54)) for both perspective
  * bridge framing and orthographic diorama overview, while expanding west & east wings with
@@ -49,6 +50,8 @@ export function createDefaultTown(): JiangnanWorld {
   let world = createBaseWorld((col, row): TerrainType => {
     const lc = col - LEGACY_GRID_OFFSET;
     const lr = row - LEGACY_GRID_OFFSET;
+    col -= V2_GRID_OFFSET;
+    row -= V2_GRID_OFFSET;
     const inBankRows = lr >= 4 && lr <= 17;
     const isWestBank = lc >= 4 && lc <= 7;
     const isEastBank = lc >= 10 && lc <= 13;
@@ -559,7 +562,7 @@ export function createDefaultTown(): JiangnanWorld {
     });
   }
 
-  // 3. Step 16/18 Dense Grand Scroll wings (absolute 32×32 grid coordinates, preserving classic central axis & pagoda sightline)
+  // 3. Step 16/18 Dense Grand Scroll wings (authored v2 grid coordinates, centered into the current grid, preserving classic central axis & pagoda sightline)
   const grandScrollPlacements: readonly BlueprintPlacement[] = [
     // Subtle bridgehead stone lanterns flanking the central single-arch bridge promenade
     { col: 14, row: 16, structure: { type: 'stoneLantern' } },
@@ -702,8 +705,8 @@ export function createDefaultTown(): JiangnanWorld {
   for (const item of grandScrollPlacements) {
     const action = {
       kind: 'placeStructure' as const,
-      col: item.col,
-      row: item.row,
+      col: item.col + V2_GRID_OFFSET,
+      row: item.row + V2_GRID_OFFSET,
       structure: item.structure,
     };
     if (canApply(world, action).ok) {
@@ -717,6 +720,8 @@ export function createDefaultTown(): JiangnanWorld {
 /** Session-only curated 21-style Jiangnan garden gallery; never replaces the player's default blueprint. */
 export function createShowcaseTown(): JiangnanWorld {
   let world = createBaseWorld((c, r): TerrainType => {
+    c -= V2_GRID_OFFSET;
+    r -= V2_GRID_OFFSET;
     const inMainGarden = c >= 9 && c <= 21 && r >= 9 && r <= 23;
     const pond = c >= 10 && c <= 20 && r >= 18 && r <= 21;
     const inEastGarden = c >= 23 && c <= 25 && r >= 13 && r <= 23;
@@ -772,6 +777,6 @@ export function createShowcaseTown(): JiangnanWorld {
     { col: 14, row: 17, structure: { type: 'stoneLantern' } },
     { col: 21, row: 18, structure: { type: 'stoneLantern' } },
   );
-  for (const p of placements) world = applyEdit(world, { kind: 'placeStructure', ...p });
+  for (const p of placements) world = applyEdit(world, { kind: 'placeStructure', ...p, col: p.col + V2_GRID_OFFSET, row: p.row + V2_GRID_OFFSET });
   return world;
 }
