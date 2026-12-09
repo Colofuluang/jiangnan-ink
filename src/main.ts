@@ -33,7 +33,9 @@ import {
 } from './life/seasonalParticles';
 import { createWatercraftSystem } from './life/watercraft';
 import {
+  buildShowcaseStaticArtisans,
   buildShowcaseStaticPeople,
+  buildSiteContextArtisans,
   buildStressStaticPeople,
   buildTownStaticPeople,
   createPeopleBatchRenderer,
@@ -43,6 +45,10 @@ import {
   PeopleBatchController,
   PeopleBatchStats,
 } from './models/people';
+import type {
+  ScaffoldBatchController,
+  ScaffoldBatchStats,
+} from './models/scaffolding';
 import { createAtmosphere } from './scene/atmosphere';
 import {
   CameraPresetName,
@@ -181,6 +187,16 @@ declare global {
       getSeasonalParticlesStats: () => SeasonalParticlesStats;
       getFestivalStats: () => FestivalRuntimeStats | null;
       getPeopleStats: () => PeopleBatchStats | null;
+      getScaffoldStats: () => ScaffoldBatchStats | null;
+      verifyScaffoldLifecycle: () => Promise<{
+        geometriesBefore: number;
+        geometriesPeak: number;
+        geometriesAfter: number;
+        texturesBefore: number;
+        texturesAfter: number;
+        disposed: boolean;
+        remainingChildren: number;
+      }>;
       getSceneryStats: () => {
         hits: readonly SceneHit[];
         uniqueSceneIds: readonly string[];
@@ -389,6 +405,7 @@ async function bootstrap(): Promise<void> {
           : 'bridge';
   const townParam = parseTownParam(params.get('town'));
   const peopleParam = parsePeopleParam(params.get('people'));
+  const scaffoldParam = !shareRequested && params.get('scaffold') === 'static' ? 'static' : null;
   const peopleCountParam = parsePeopleCountParam(params.get('peopleCount'));
   const seedParam = params.get('seed');
   const rawSeasonParam = params.get('season');
@@ -464,6 +481,7 @@ async function bootstrap(): Promise<void> {
     peopleParam,
     rawSeasonParam,
     rawFestivalParam,
+    scaffoldParam,
   );
   let scenerySave: ScenerySaveData = scenerySession.data;
   let activeSceneIds: ReadonlySet<SceneId> = new Set<SceneId>();
@@ -571,6 +589,24 @@ async function bootstrap(): Promise<void> {
     lighting.apply(timeOfDay, weather, season);
     townBuilder.applySeason(season);
   }
+  let scaffoldController: ScaffoldBatchController | null = null;
+  let initialScaffoldSites: ReadonlyArray<{
+    readonly col: number;
+    readonly row: number;
+    readonly scale: string;
+    readonly stage: string;
+  }> = [];
+  if (scaffoldParam === 'static') {
+    const scaffoldMod = await import('./models/scaffolding');
+    scaffoldController = scaffoldMod.createScaffoldBatchRenderer();
+    const sites =
+      townParam === 'showcase'
+        ? scaffoldMod.buildShowcaseStaticScaffolds(worldHistory.present)
+        : scaffoldMod.buildTownStaticScaffolds(worldHistory.present);
+    initialScaffoldSites = sites;
+    scaffoldController.setSites(worldHistory.present, sites);
+    townBuilder.rootGroup.add(scaffoldController.rootGroup);
+  }
   grounding = createGrounding(renderer, townBuilder.rootGroup, watercraft.group);
   grounding.setTimeOfDay(timeOfDay);
 
@@ -634,11 +670,26 @@ async function bootstrap(): Promise<void> {
     syncBoatmenToWatercraft();
   };
 
-  if (peopleParam === 'static') {
+  if (peopleParam === 'static' || scaffoldParam === 'static') {
     peopleController = createPeopleBatchRenderer(MAX_RESIDENT_COUNT, timeOfDay);
     scene.add(peopleController.rootGroup);
     scene.add(peopleController.lanternHaloMesh);
-    populateStaticPeople();
+    if (scaffoldParam === 'static' && peopleParam !== 'static') {
+      if (townParam === 'showcase') {
+        peopleController.setResidents([
+          ...buildShowcaseStaticArtisans(worldHistory.present),
+          ...buildSiteContextArtisans(worldHistory.present, initialScaffoldSites, timeOfDay),
+        ]);
+      } else {
+        peopleController.setResidents([
+          ...buildTownStaticPeople(worldHistory.present, townBuilder.getResolvedTown(), timeOfDay),
+          ...buildSiteContextArtisans(worldHistory.present, initialScaffoldSites, timeOfDay),
+        ]);
+        syncBoatmenToWatercraft();
+      }
+    } else {
+      populateStaticPeople();
+    }
   } else {
     // Step 21: Live Jiangnan street-life residents (mutually exclusive with ?people=static)
     residentSystem = createResidentSystem(
@@ -1454,6 +1505,33 @@ async function bootstrap(): Promise<void> {
         : peopleController
           ? peopleController.getStats()
           : null,
+    getScaffoldStats: () => (scaffoldController ? scaffoldController.getStats() : null),
+    verifyScaffoldLifecycle: async () => {
+      const scaffoldMod = await import('./models/scaffolding');
+      const geometriesBefore = renderer.info.memory.geometries;
+      const texturesBefore = renderer.info.memory.textures;
+      const probe = scaffoldMod.createScaffoldBatchRenderer();
+      const probeSites = scaffoldMod.buildShowcaseStaticScaffolds(worldHistory.present);
+      scene.add(probe.rootGroup);
+      // Repeated rebuilds + render to allocate GPU buffers, then clean dispose
+      probe.setSites(worldHistory.present, probeSites);
+      renderFrame();
+      const geometriesPeak = renderer.info.memory.geometries;
+      probe.setSites(worldHistory.present, probeSites.slice(0, 3));
+      renderFrame();
+      probe.clear();
+      probe.dispose();
+      renderFrame();
+      return {
+        geometriesBefore,
+        geometriesPeak,
+        geometriesAfter: renderer.info.memory.geometries,
+        texturesBefore,
+        texturesAfter: renderer.info.memory.textures,
+        disposed: probe.getStats().disposed,
+        remainingChildren: probe.rootGroup.children.length,
+      };
+    },
     getSceneryStats: () => ({
       hits: currentSceneHits,
       uniqueSceneIds: Array.from(new Set(currentSceneHits.map((h) => h.sceneId))),
@@ -1968,6 +2046,7 @@ async function bootstrap(): Promise<void> {
     ambientAudio.dispose();
     controlBar.dispose();
     grounding?.dispose();
+    scaffoldController?.dispose();
     townBuilder.dispose();
     residentSystem?.dispose();
     peopleController?.dispose();

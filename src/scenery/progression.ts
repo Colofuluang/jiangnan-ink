@@ -43,11 +43,13 @@ export function isSceneryPersistAllowed(
   peopleParam: string | null = null,
   seasonParam: string | null = null,
   festivalParam: string | null = null,
+  scaffoldParam: string | null = null,
 ): boolean {
   return (
     sessionPersistAllowed &&
     townParam === null &&
     peopleParam === null &&
+    scaffoldParam === null &&
     (seasonParam === null || seasonParam.trim().length === 0) &&
     (festivalParam === null || festivalParam.trim().length === 0)
   );

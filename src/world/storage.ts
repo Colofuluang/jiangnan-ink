@@ -29,7 +29,7 @@ export const WORLD_STORAGE_KEY = 'jiangnan-ink:world:v3';
 export const V2_STORAGE_KEY = 'jiangnan-ink:world:v2';
 export function isWorldPersistAllowed(search: string, hash: string): boolean {
   const params = new URLSearchParams(search);
-  return !hash.startsWith('#scroll') && !['town', 'season', 'festival', 'scenery', 'people', 'sceneryDebug', 'outline', 'cam', 'time', 'weather', 'focusProgress', 'mode', 'autonomyPreviewSteps', 'autonomySeed', 'waterway', 'personality'].some(key => params.has(key));
+  return !hash.startsWith('#scroll') && !['town', 'season', 'festival', 'scenery', 'people', 'scaffold', 'sceneryDebug', 'outline', 'cam', 'time', 'weather', 'focusProgress', 'mode', 'autonomyPreviewSteps', 'autonomySeed', 'waterway', 'personality'].some(key => params.has(key));
 }
 
 export const LEGACY_STORAGE_KEY = 'jiangnan-ink:world:v1';

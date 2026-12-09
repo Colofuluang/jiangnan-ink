@@ -7,6 +7,7 @@ import {
   getCell,
   gridToWorld,
   JiangnanWorld,
+  V2_GRID_SIZE,
 } from '../world/grid';
 import {
   getArchBridgeDeckY,
@@ -44,6 +45,18 @@ export const RESIDENT_ROLES = [
 
 export type ResidentRole = (typeof RESIDENT_ROLES)[number];
 
+/** Four autonomous Jiangnan artisan divisions (Step 36; boatman shared with classic residents). */
+export const ARTISAN_PERSON_ROLES = [
+  'carpenter',
+  'stonemason',
+  'gardener',
+  'boatman',
+] as const;
+
+export type ArtisanPersonRole = (typeof ARTISAN_PERSON_ROLES)[number];
+export type PersonRole = ResidentRole | ArtisanPersonRole;
+export type ArtisanAction = 'idle' | 'survey' | 'build';
+
 export const MAX_RESIDENT_COUNT = 120;
 
 /** Canonical Q-version Jiangnan resident proportions (~1.6m tall, ~1:3 head-to-body ratio). */
@@ -71,10 +84,16 @@ export interface ResidentPropFlags {
   waterSleeves?: boolean;
   boatOar?: boolean;
   lantern?: boolean;
+  carpenterSquare?: boolean;
+  carpenterInkPot?: boolean;
+  masonHammer?: boolean;
+  masonChisel?: boolean;
+  gardenHoe?: boolean;
+  gardenBasket?: boolean;
 }
 
 export interface ResidentRoleMeta {
-  readonly role: ResidentRole;
+  readonly role: PersonRole;
   readonly label: string;
   readonly isBoatRole: boolean;
   readonly bodyKind: GarmentBodyKind;
@@ -175,6 +194,50 @@ export const RESIDENT_ROLE_META: Record<ResidentRole, ResidentRoleMeta> = {
   },
 };
 
+export const ARTISAN_ROLE_META: Record<ArtisanPersonRole, ResidentRoleMeta> = {
+  carpenter: {
+    role: 'carpenter',
+    label: '木匠',
+    isBoatRole: false,
+    bodyKind: 'tunic',
+    headgear: 'bun',
+    defaultProps: { carpenterSquare: true, carpenterInkPot: true },
+    garmentColors: ['#c8b396', '#bfa98c', '#cdb99e'],
+    accentColors: [INK_PALETTE.mineralOchre, '#7d593c'],
+    trouserColors: ['#574c41', '#4f4840'],
+  },
+  stonemason: {
+    role: 'stonemason',
+    label: '石匠',
+    isBoatRole: false,
+    bodyKind: 'tunic',
+    headgear: 'bun',
+    defaultProps: { masonHammer: true, masonChisel: true },
+    garmentColors: ['#9faab3', '#94a0aa', '#a9b3ba'],
+    accentColors: [INK_PALETTE.mineralAzurite, '#566977'],
+    trouserColors: ['#464f57', '#4e555c'],
+  },
+  gardener: {
+    role: 'gardener',
+    label: '园丁',
+    isBoatRole: false,
+    bodyKind: 'tunic',
+    headgear: 'bambooHat',
+    defaultProps: { gardenHoe: true, gardenBasket: true },
+    garmentColors: ['#aab9a5', '#9fb09b', '#b5c2ae'],
+    accentColors: [INK_PALETTE.mineralMalachite, INK_PALETTE.mineralOchre],
+    trouserColors: ['#4d554a', '#53564c'],
+  },
+  boatman: RESIDENT_ROLE_META.boatman,
+};
+
+export const PERSON_ROLE_META: Record<PersonRole, ResidentRoleMeta> = {
+  ...RESIDENT_ROLE_META,
+  carpenter: ARTISAN_ROLE_META.carpenter,
+  stonemason: ARTISAN_ROLE_META.stonemason,
+  gardener: ARTISAN_ROLE_META.gardener,
+};
+
 export const RESIDENT_PART_NAMES = [
   'contactShadow',
   'head',
@@ -196,6 +259,12 @@ export const RESIDENT_PART_NAMES = [
   'waterSleeves',
   'boatOar',
   'handLantern',
+  'carpenterSquare',
+  'carpenterInkPot',
+  'masonHammer',
+  'masonChisel',
+  'gardenHoe',
+  'gardenBasket',
 ] as const;
 
 export type ResidentPartName = (typeof RESIDENT_PART_NAMES)[number];
@@ -217,11 +286,15 @@ export interface ResidentPose {
   scale?: number;
   visible?: boolean;
   props?: ResidentPropFlags;
+  /** Step 36: High-level artisan action ('survey' 驻足相地 | 'build' 挥臂营造 | 'idle'). */
+  artisanAction?: ArtisanAction;
+  /** Continuous [0, 1) cycle phase for artisanAction (static snapshot or Step 37 live loop). */
+  actionPhase?: number;
 }
 
 export interface ResidentDescriptor {
   id: string;
-  role: ResidentRole;
+  role: PersonRole;
   seed: number;
   pose: ResidentPose;
   /** Optional metadata tagging a boatman synced to a live watercraft. */
@@ -233,7 +306,7 @@ export interface PeopleBatchStats {
   maxCount: number;
   totalBatches: number;
   activeBatches: number;
-  roleCounts: Record<ResidentRole, number>;
+  roleCounts: Record<PersonRole, number>;
   partNames: readonly ResidentPartName[];
 }
 
@@ -867,6 +940,207 @@ function createHandLanternGeometry(): THREE.BufferGeometry {
   ]);
 }
 
+/** Carpenter's traditional wooden L-square (曲尺), held in right hand. */
+function createCarpenterSquareGeometry(): THREE.BufferGeometry {
+  const longArm = new THREE.BoxGeometry(0.042, 0.56, 0.024);
+  longArm.translate(0, 0.22, 0);
+
+  const shortArm = new THREE.BoxGeometry(0.32, 0.042, 0.024);
+  shortArm.translate(0.14, 0.48, 0);
+
+  const brassCorner = new THREE.BoxGeometry(0.064, 0.064, 0.03);
+  brassCorner.translate(0.01, 0.48, 0);
+
+  return mergeColoredGeometries([
+    { geo: longArm, color: '#a88354' },
+    { geo: shortArm, color: '#a88354' },
+    { geo: brassCorner, color: '#c4a15d' },
+  ]);
+}
+
+/** Carpenter's carved wooden ink-line marker pot (墨斗), held in left hand. */
+function createCarpenterInkPotGeometry(): THREE.BufferGeometry {
+  const body = new THREE.BoxGeometry(0.12, 0.1, 0.26);
+  body.translate(0, 0, 0.04);
+
+  const inkWell = new THREE.CylinderGeometry(0.048, 0.048, 0.04, 8);
+  inkWell.translate(0, 0.05, 0.1);
+
+  const reel = new THREE.CylinderGeometry(0.065, 0.065, 0.04, 10);
+  reel.rotateZ(Math.PI * 0.5);
+  reel.translate(0, 0.06, -0.04);
+
+  const crank = new THREE.CylinderGeometry(0.012, 0.012, 0.08, 6);
+  crank.rotateZ(Math.PI * 0.5);
+  crank.translate(0.055, 0.06, -0.04);
+
+  return mergeColoredGeometries([
+    { geo: body, color: '#785538' },
+    { geo: inkWell, color: '#262321' },
+    { geo: reel, color: '#b59362' },
+    { geo: crank, color: '#5c422c' },
+  ]);
+}
+
+/** Stonemason's traditional wooden-handle iron stone hammer (石锤), held in right hand. */
+function createMasonHammerGeometry(): THREE.BufferGeometry {
+  const handle = new THREE.CylinderGeometry(0.022, 0.026, 0.54, 8);
+  handle.translate(0, 0.2, 0);
+
+  const head = new THREE.BoxGeometry(0.12, 0.11, 0.25);
+  head.translate(0, 0.46, 0.02);
+
+  const collar = new THREE.BoxGeometry(0.07, 0.05, 0.07);
+  collar.translate(0, 0.39, 0);
+
+  return mergeColoredGeometries([
+    { geo: handle, color: '#856544' },
+    { geo: head, color: '#555d66' },
+    { geo: collar, color: '#3f454c' },
+  ]);
+}
+
+/** Stonemason's forged iron stone chisel (凿子), held in left hand. */
+function createMasonChiselGeometry(): THREE.BufferGeometry {
+  const grip = new THREE.CylinderGeometry(0.022, 0.024, 0.14, 8);
+  grip.translate(0, -0.02, 0);
+
+  const shaft = new THREE.CylinderGeometry(0.018, 0.02, 0.24, 6);
+  shaft.translate(0, 0.16, 0);
+
+  const tip = new THREE.ConeGeometry(0.022, 0.08, 4);
+  tip.translate(0, 0.31, 0);
+
+  return mergeColoredGeometries([
+    { geo: grip, color: '#7a5d41' },
+    { geo: shaft, color: '#616a73' },
+    { geo: tip, color: '#848e96' },
+  ]);
+}
+
+/** Gardener's traditional wooden-handle curved iron hoe (花锄), held in right hand. */
+function createGardenHoeGeometry(): THREE.BufferGeometry {
+  const handle = new THREE.CylinderGeometry(0.02, 0.022, 1.08, 8);
+  handle.translate(0, 0.34, 0);
+
+  const blade = new THREE.BoxGeometry(0.2, 0.032, 0.17);
+  blade.rotateX(0.32);
+  blade.translate(0, 0.86, 0.085);
+
+  const neck = new THREE.CylinderGeometry(0.024, 0.026, 0.09, 6);
+  neck.translate(0, 0.84, 0.01);
+
+  return mergeColoredGeometries([
+    { geo: handle, color: '#8e714c' },
+    { geo: blade, color: '#5b6369' },
+    { geo: neck, color: '#454b50' },
+  ]);
+}
+
+/** Gardener's woven bamboo back basket with seedling sprigs (竹篓), attached on back of torso. */
+function createGardenBasketGeometry(): THREE.BufferGeometry {
+  const basketPts: THREE.Vector2[] = [
+    new THREE.Vector2(0.001, -0.18),
+    new THREE.Vector2(0.11, -0.18),
+    new THREE.Vector2(0.16, 0.02),
+    new THREE.Vector2(0.185, 0.18),
+    new THREE.Vector2(0.165, 0.18),
+    new THREE.Vector2(0.105, -0.14),
+    new THREE.Vector2(0.001, -0.14),
+  ];
+  const basket = new THREE.LatheGeometry(basketPts, 12);
+
+  const rim = new THREE.TorusGeometry(0.175, 0.016, 6, 12);
+  rim.rotateX(Math.PI * 0.5);
+  rim.translate(0, 0.18, 0);
+
+  const sprigA = new THREE.SphereGeometry(0.095, 8, 6);
+  sprigA.scale(1.1, 0.85, 0.95);
+  sprigA.translate(-0.04, 0.21, -0.02);
+
+  const sprigB = new THREE.SphereGeometry(0.085, 8, 6);
+  sprigB.scale(0.95, 1.05, 0.95);
+  sprigB.translate(0.06, 0.23, 0.02);
+
+  const blossom = new THREE.SphereGeometry(0.042, 6, 6);
+  blossom.translate(0.01, 0.28, -0.04);
+
+  return mergeColoredGeometries([
+    { geo: basket, color: '#b79b6f' },
+    { geo: rim, color: '#8c724b' },
+    { geo: sprigA, color: INK_PALETTE.mineralMalachite },
+    { geo: sprigB, color: '#6b8c6b' },
+    { geo: blossom, color: '#e3b5b5' },
+  ]);
+}
+
+export interface ComputedArtisanPose {
+  readonly bobY: number;
+  readonly torsoPitch: number;
+  readonly headYaw: number;
+  readonly leftArmSwing: number;
+  readonly rightArmSwing: number;
+  readonly leftArmOut: number;
+  readonly rightArmOut: number;
+  readonly leftLegSwing: number;
+  readonly rightLegSwing: number;
+}
+
+/**
+ * Pure pose evaluator for Step 36/37 autonomous artisans:
+ * - 'survey' (驻足相地): thoughtful forward lean, scanning head turn, measuring gesture
+ * - 'build'  (挥臂营造): braced stance with continuous phase-driven overhead/forward tool swing
+ */
+export function computeArtisanActionPose(
+  role: PersonRole,
+  action: ArtisanAction,
+  phase = 0.28,
+): ComputedArtisanPose {
+  const p = ((phase % 1) + 1) % 1;
+  const tau = p * Math.PI * 2;
+  if (action === 'survey') {
+    const scan = Math.cos(tau);
+    const isOar = role === 'boatman';
+    return {
+      bobY: 0,
+      torsoPitch: 0.12,
+      headYaw: 0.28 * scan,
+      leftArmSwing: isOar ? -0.52 : -0.82,
+      rightArmSwing: isOar ? -0.68 : -0.96,
+      leftArmOut: -0.14,
+      rightArmOut: 0.28,
+      leftLegSwing: -0.11,
+      rightLegSwing: 0.12,
+    };
+  }
+  if (action === 'build') {
+    const swing = Math.sin(tau);
+    const isOar = role === 'boatman';
+    return {
+      bobY: Math.max(0, swing) * 0.032,
+      torsoPitch: 0.17 - swing * 0.07,
+      headYaw: -0.08 * swing,
+      leftArmSwing: isOar ? -0.86 + swing * 0.22 : -0.92 + swing * 0.16,
+      rightArmSwing: isOar ? -1.18 - swing * 0.56 : -1.48 - swing * 0.72,
+      leftArmOut: -0.16,
+      rightArmOut: 0.26,
+      leftLegSwing: -0.22,
+      rightLegSwing: 0.24,
+    };
+  }
+  return {
+    bobY: 0,
+    torsoPitch: 0,
+    headYaw: 0,
+    leftArmSwing: 0,
+    rightArmSwing: 0,
+    leftArmOut: -0.1,
+    rightArmOut: 0.1,
+    leftLegSwing: 0,
+    rightLegSwing: 0,
+  };
+}
+
 function createContactShadowTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') {
     return null;
@@ -909,10 +1183,10 @@ function createStylizedVertexMaterial(options?: {
 }
 
 function resolveEffectiveProps(
-  role: ResidentRole,
+  role: PersonRole,
   pose: ResidentPose,
 ): ResidentPropFlags {
-  const defaults = RESIDENT_ROLE_META[role].defaultProps;
+  const defaults = PERSON_ROLE_META[role].defaultProps;
   if (!pose.props) {
     return defaults;
   }
@@ -953,6 +1227,12 @@ export function createPeopleBatchRenderer(
     waterSleeves: createWaterSleeveGeometry(),
     boatOar: createBoatOarGeometry(),
     handLantern: createHandLanternGeometry(),
+    carpenterSquare: createCarpenterSquareGeometry(),
+    carpenterInkPot: createCarpenterInkPotGeometry(),
+    masonHammer: createMasonHammerGeometry(),
+    masonChisel: createMasonChiselGeometry(),
+    gardenHoe: createGardenHoeGeometry(),
+    gardenBasket: createGardenBasketGeometry(),
   };
   geometries.contactShadow.rotateX(-Math.PI * 0.5);
 
@@ -1021,6 +1301,12 @@ export function createPeopleBatchRenderer(
     waterSleeves: clampedMax * 2,
     boatOar: clampedMax,
     handLantern: clampedMax,
+    carpenterSquare: clampedMax,
+    carpenterInkPot: clampedMax,
+    masonHammer: clampedMax,
+    masonChisel: clampedMax,
+    gardenHoe: clampedMax,
+    gardenBasket: clampedMax,
   };
 
   const batchMaterials: Record<ResidentPartName, THREE.Material> = {
@@ -1044,6 +1330,12 @@ export function createPeopleBatchRenderer(
     waterSleeves: sharedDoubleMat,
     boatOar: sharedSolidMat,
     handLantern: lanternMat,
+    carpenterSquare: sharedSolidMat,
+    carpenterInkPot: sharedSolidMat,
+    masonHammer: sharedSolidMat,
+    masonChisel: sharedSolidMat,
+    gardenHoe: sharedSolidMat,
+    gardenBasket: sharedSolidMat,
   };
 
   const batches = {} as Record<ResidentPartName, THREE.InstancedMesh>;
@@ -1129,11 +1421,18 @@ export function createPeopleBatchRenderer(
         continue;
       }
 
-      const meta = RESIDENT_ROLE_META[role];
+      const meta = PERSON_ROLE_META[role];
       const props = resolveEffectiveProps(role, pose);
-      const bobY = pose.bobY ?? 0;
-      const torsoPitch = pose.torsoPitch ?? (role === 'washerwoman' ? 0.16 : role === 'fisherman' ? 0.08 : 0);
-      const headYaw = pose.headYaw ?? 0;
+      const actionPose =
+        pose.artisanAction && pose.artisanAction !== 'idle'
+          ? computeArtisanActionPose(role, pose.artisanAction, pose.actionPhase ?? 0.28)
+          : null;
+      const bobY = pose.bobY ?? actionPose?.bobY ?? 0;
+      const torsoPitch =
+        pose.torsoPitch ??
+        actionPose?.torsoPitch ??
+        (role === 'washerwoman' ? 0.16 : role === 'fisherman' ? 0.08 : 0);
+      const headYaw = pose.headYaw ?? actionPose?.headYaw ?? 0;
 
       // Ground contact shadow stays anchored to ground Y regardless of bobY
       vPos.set(pose.x, pose.y + 0.018, pose.z);
@@ -1194,8 +1493,8 @@ export function createPeopleBatchRenderer(
       }
 
       // Legs (hip pivot at y = 0.40)
-      const leftLegSwing = pose.leftLegSwing ?? 0;
-      const rightLegSwing = pose.rightLegSwing ?? 0;
+      const leftLegSwing = pose.leftLegSwing ?? actionPose?.leftLegSwing ?? 0;
+      const rightLegSwing = pose.rightLegSwing ?? actionPose?.rightLegSwing ?? 0;
       cTmp.set(trouserHex);
 
       vPos.set(-RESIDENT_METRICS.hipHalfX, RESIDENT_METRICS.hipY, 0);
@@ -1246,15 +1545,19 @@ export function createPeopleBatchRenderer(
         defaultRightSwing = -0.82;
         defaultLeftSwing = -0.68;
         defaultRightOut = 0.22;
+      } else if (props.carpenterSquare || props.masonHammer || props.gardenHoe) {
+        defaultRightSwing = -0.96;
+        defaultLeftSwing = -0.78;
+        defaultRightOut = 0.22;
       }
       if (props.lantern && !props.umbrella) {
         defaultLeftSwing = -0.92;
       }
 
-      const leftArmSwing = pose.leftArmSwing ?? defaultLeftSwing;
-      const rightArmSwing = pose.rightArmSwing ?? defaultRightSwing;
-      const leftArmOut = pose.leftArmOut ?? defaultLeftOut;
-      const rightArmOut = pose.rightArmOut ?? defaultRightOut;
+      const leftArmSwing = pose.leftArmSwing ?? actionPose?.leftArmSwing ?? defaultLeftSwing;
+      const rightArmSwing = pose.rightArmSwing ?? actionPose?.rightArmSwing ?? defaultRightSwing;
+      const leftArmOut = pose.leftArmOut ?? actionPose?.leftArmOut ?? defaultLeftOut;
+      const rightArmOut = pose.rightArmOut ?? actionPose?.rightArmOut ?? defaultRightOut;
 
       cTmp.set(meta.bodyKind === 'ruqun' ? '#efe9df' : garmentHex);
 
@@ -1352,12 +1655,75 @@ export function createPeopleBatchRenderer(
       }
 
       if (props.boatOar) {
-        vPos.set(0.18, 0.72, 0.25);
-        eTemp.set(0.32, 0, -0.42, 'YXZ');
+        if (pose.artisanAction && pose.artisanAction !== 'idle') {
+          vPos.set(0.02, -0.36, 0.05);
+          eTemp.set(0.75, 0, -0.18, 'YXZ');
+          qTemp.setFromEuler(eTemp);
+          mLocal.compose(vPos, qTemp, vScale);
+          mPart.multiplyMatrices(mArmR, mLocal);
+          pushInstance(counts, 'boatOar', mPart, cWhite);
+        } else {
+          vPos.set(0.18, 0.72, 0.25);
+          eTemp.set(0.32, 0, -0.42, 'YXZ');
+          qTemp.setFromEuler(eTemp);
+          mLocal.compose(vPos, qTemp, vScale);
+          mPart.multiplyMatrices(mTorso, mLocal);
+          pushInstance(counts, 'boatOar', mPart, cWhite);
+        }
+      }
+
+      if (props.carpenterSquare) {
+        vPos.set(0.01, -0.38, 0.04);
+        eTemp.set(0.88, -0.22, -0.12, 'YXZ');
+        qTemp.setFromEuler(eTemp);
+        mLocal.compose(vPos, qTemp, vScale);
+        mPart.multiplyMatrices(mArmR, mLocal);
+        pushInstance(counts, 'carpenterSquare', mPart, cWhite);
+      }
+
+      if (props.carpenterInkPot) {
+        vPos.set(0, -0.39, 0.05);
+        eTemp.set(0.76, 0.15, 0, 'YXZ');
+        qTemp.setFromEuler(eTemp);
+        mLocal.compose(vPos, qTemp, vScale);
+        mPart.multiplyMatrices(mArmL, mLocal);
+        pushInstance(counts, 'carpenterInkPot', mPart, cWhite);
+      }
+
+      if (props.masonHammer) {
+        vPos.set(0.01, -0.38, 0.04);
+        eTemp.set(0.94, 0, -0.1, 'YXZ');
+        qTemp.setFromEuler(eTemp);
+        mLocal.compose(vPos, qTemp, vScale);
+        mPart.multiplyMatrices(mArmR, mLocal);
+        pushInstance(counts, 'masonHammer', mPart, cWhite);
+      }
+
+      if (props.masonChisel) {
+        vPos.set(0, -0.39, 0.05);
+        eTemp.set(0.95, 0.18, 0.12, 'YXZ');
+        qTemp.setFromEuler(eTemp);
+        mLocal.compose(vPos, qTemp, vScale);
+        mPart.multiplyMatrices(mArmL, mLocal);
+        pushInstance(counts, 'masonChisel', mPart, cWhite);
+      }
+
+      if (props.gardenHoe) {
+        vPos.set(0.02, -0.38, 0.05);
+        eTemp.set(0.86, 0.12, -0.16, 'YXZ');
+        qTemp.setFromEuler(eTemp);
+        mLocal.compose(vPos, qTemp, vScale);
+        mPart.multiplyMatrices(mArmR, mLocal);
+        pushInstance(counts, 'gardenHoe', mPart, cWhite);
+      }
+
+      if (props.gardenBasket) {
+        vPos.set(0, 0.72, -0.24);
+        eTemp.set(-0.12, 0, 0, 'YXZ');
         qTemp.setFromEuler(eTemp);
         mLocal.compose(vPos, qTemp, vScale);
         mPart.multiplyMatrices(mTorso, mLocal);
-        pushInstance(counts, 'boatOar', mPart, cWhite);
+        pushInstance(counts, 'gardenBasket', mPart, cWhite);
       }
 
       if (props.lantern) {
@@ -1451,12 +1817,12 @@ export function createPeopleBatchRenderer(
     getLanternHaloCount: () =>
       lanternHaloMesh.visible ? lanternHaloMesh.count : 0,
     getStats: () => {
-      const roleCounts = {} as Record<ResidentRole, number>;
-      for (const role of RESIDENT_ROLES) {
+      const roleCounts = {} as Record<PersonRole, number>;
+      for (const role of Object.keys(PERSON_ROLE_META) as PersonRole[]) {
         roleCounts[role] = 0;
       }
       for (const r of currentResidents) {
-        roleCounts[r.role] += 1;
+        roleCounts[r.role] = (roleCounts[r.role] ?? 0) + 1;
       }
       let activeBatches = 0;
       for (const name of RESIDENT_PART_NAMES) {
@@ -1906,4 +2272,99 @@ export function buildStressStaticPeople(
   }
 
   return result;
+}
+
+/**
+ * Curated 4-artisan lineup for ?town=showcase&scaffold=static:
+ * lines up carpenter, stonemason, gardener, and boatman in side-by-side pairs
+ * showing both 'survey' (驻足相地) and 'build' (挥臂营造) poses on the open showcase promenade.
+ */
+export function buildShowcaseStaticArtisans(
+  world: JiangnanWorld,
+): ResidentDescriptor[] {
+  const residents: ResidentDescriptor[] = [];
+  const off = Math.floor((world.cols - V2_GRID_SIZE) / 2);
+  // Open flat courtyard at v2 col 15, row 16 (centered in 40x40 -> col 19, row 20)
+  const centerCell = gridToWorld(world, 15 + off, 16 + off);
+  const baseY = STAGE_LAYOUT.houseTerraceY + 0.025;
+  const pairSpacing = 2.65;
+  const withinPair = 1.08;
+  const startX = centerCell.x - ((ARTISAN_PERSON_ROLES.length - 1) * pairSpacing) * 0.5;
+
+  ARTISAN_PERSON_ROLES.forEach((role, idx) => {
+    const pairCenterX = startX + idx * pairSpacing;
+    // Left figure: 驻足相地 (survey)
+    residents.push({
+      id: `showcase-artisan-${role}-survey`,
+      role,
+      seed: 3601 + idx * 83,
+      pose: {
+        x: pairCenterX - withinPair * 0.5,
+        y: baseY,
+        z: centerCell.z + 0.25,
+        yaw: 0.22,
+        artisanAction: 'survey',
+        actionPhase: 0.12,
+      },
+    });
+    // Right figure: 挥臂营造 (build)
+    residents.push({
+      id: `showcase-artisan-${role}-build`,
+      role,
+      seed: 3651 + idx * 83,
+      pose: {
+        x: pairCenterX + withinPair * 0.5,
+        y: baseY,
+        z: centerCell.z - 0.12,
+        yaw: -0.26,
+        artisanAction: 'build',
+        actionPhase: 0.28,
+      },
+    });
+  });
+
+  return residents;
+}
+
+/**
+ * Contextual artisan vignettes placed beside active scaffold sites on ?scaffold=static.
+ */
+export function buildSiteContextArtisans(
+  world: JiangnanWorld,
+  sites: ReadonlyArray<{ readonly col: number; readonly row: number; readonly scale: string; readonly stage: string }>,
+  timeOfDay: TimeOfDay = 'day',
+): ResidentDescriptor[] {
+  const residents: ResidentDescriptor[] = [];
+  const baseY = STAGE_LAYOUT.houseTerraceY + 0.025;
+  sites.forEach((site, idx) => {
+    const c = gridToWorld(world, site.col, site.row);
+    const role: ArtisanPersonRole =
+      site.scale === 'tower'
+        ? 'carpenter'
+        : site.scale === 'double'
+          ? 'carpenter'
+          : idx % 3 === 0
+            ? 'stonemason'
+            : idx % 3 === 1
+              ? 'gardener'
+              : 'boatman';
+    const action: ArtisanAction = site.stage === 'stake' ? 'survey' : 'build';
+    const cell = getCell(world, site.col, site.row);
+    const y = cell?.terrain === 'islet' ? STAGE_LAYOUT.pagodaIslet.topY + 0.025 : baseY;
+    residents.push({
+      id: `scaffold-artisan-${idx}`,
+      role,
+      seed: 3800 + idx * 71,
+      pose: {
+        x: c.x + (site.scale === 'double' ? 1.2 : -1.55),
+        y,
+        z: c.z + 3.05,
+        yaw: Math.PI * 0.88,
+        artisanAction: action,
+        actionPhase: 0.28,
+        props: timeOfDay === 'night' && action === 'survey' ? { lantern: true } : undefined,
+      },
+    });
+  });
+  return residents;
 }
