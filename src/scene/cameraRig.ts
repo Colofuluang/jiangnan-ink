@@ -48,6 +48,7 @@ export function createCameraRig(
   let currentAspect = 1;
   let activeOrthoMode: 'overview' | 'build' = initial === 'build' ? 'build' : 'overview';
   let userAdjustedOrtho = false;
+  let fitBridgeAfterResize: (() => void) | null = null;
   let framingBounds: ContentBounds3D = initialBounds ?? {
     minX: bounds.minX,
     maxX: bounds.maxX,
@@ -114,10 +115,12 @@ export function createCameraRig(
     if (camera === orthographic && !userAdjustedOrtho) {
       applyOrthoImmediate(solveOrthoFraming(activeOrthoMode));
     }
+    if (camera === perspective) fitBridgeAfterResize?.();
   };
   resize(element.clientWidth || window.innerWidth, element.clientHeight || window.innerHeight);
 
   const cancel = (): void => {
+    fitBridgeAfterResize = null;
     if (transition) {
       transition = null;
     }
@@ -152,7 +155,26 @@ export function createCameraRig(
       userAdjustedOrtho = false;
     }
     const nextCamera = isOrtho ? orthographic : perspective;
-    const preset = CAMERA_PRESETS[name];
+    let preset = CAMERA_PRESETS[name];
+    if (name === 'bridge' && currentAspect < 1) {
+      // Fit bridge and distant finial together without a fisheye portrait FOV.
+      const target = new THREE.Vector3(1.8, 6, -15);
+      const direction = new THREE.Vector3(...preset.position).sub(new THREE.Vector3(...preset.target)).normalize();
+      direction.y = 0.20; direction.normalize();
+      const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize();
+      const up = new THREE.Vector3().crossVectors(direction, right).normalize();
+      const tan = Math.tan(THREE.MathUtils.degToRad(preset.fov / 2));
+      let distance = 24;
+      for (const point of [[-8, 1, 2], [8, 8, 2], [11, 25, -54], [11, 1, -54]]) {
+        const relative = new THREE.Vector3(...point as [number, number, number]).sub(target);
+        distance = Math.max(distance, relative.dot(direction) + Math.max(
+          Math.abs(relative.dot(right)) / (tan * currentAspect * 0.78),
+          Math.abs(relative.dot(up)) / (tan * 0.76),
+        ));
+      }
+      const position = target.clone().addScaledVector(direction, distance);
+      preset = { ...preset, position: position.toArray() as [number, number, number], target: target.toArray() as [number, number, number] };
+    }
     const orthoFraming = isOrtho ? solveOrthoFraming(activeOrthoMode) : null;
     if (orthoFraming) {
       lastFraming = orthoFraming;
@@ -223,6 +245,7 @@ export function createCameraRig(
     }
     controls.update();
     clamp();
+    fitBridgeAfterResize = name === 'bridge' ? () => setPreset('bridge', 0) : null;
   };
 
   /**
@@ -299,6 +322,7 @@ export function createCameraRig(
 
   const setView = (pos: readonly [number, number, number], target: readonly [number, number, number], fov?: number): void => {
     setPreset('bridge', 0);
+    fitBridgeAfterResize = null;
     camera.position.set(...pos);
     controls.target.set(...target);
     if (fov !== undefined) perspective.fov = fov;

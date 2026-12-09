@@ -34,7 +34,13 @@ export function createInstanceBatches(root: THREE.Group) {
     let unit: THREE.BufferGeometry;
     let key: string;
     const local = new THREE.Matrix4();
-    if (g instanceof THREE.BoxGeometry || g instanceof THREE.PlaneGeometry) {
+    if (g.userData.jiangnanGableSize) {
+      const [x, y, z] = g.userData.jiangnanGableSize as [number, number, number];
+      key = 'jiangnan-gable-prism';
+      unit = g.clone().scale(1 / x, 1 / y, 1 / z);
+      unit.computeVertexNormals();
+      local.makeScale(x, y, z);
+    } else if (g instanceof THREE.BoxGeometry || g instanceof THREE.PlaneGeometry) {
       g.computeBoundingBox();
       const size = g.boundingBox!.getSize(new THREE.Vector3());
       const center = g.boundingBox!.getCenter(new THREE.Vector3());

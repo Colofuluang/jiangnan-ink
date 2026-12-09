@@ -1,7 +1,7 @@
 # 项目进度存档：一隅江南（PROGRESS.md）
 
 > 最后更新：2026-12-09
-> 当前阶段：**Phase 8 v5.0 进行中（Step 31 已提交 `60cdded`；Step 32 已提交 `ed814e1`；Step 33 的 6 张对比图、9 张补验图与暮色明信片已由用户逐张验收通过，规划窗口已勾选 PLAN.md，本轮完成独立提交收尾；下一步：Step 34 建筑破盲墙与错落造型、云朵团块树篱、江南炊烟与半岛窄水巷，须先重读文档并审 3 句话方案）**
+> 当前阶段：**Phase 8 v5.0 进行中（Step 31 已提交 `60cdded`；Step 32 已提交 `ed814e1`；Step 33 已提交 `d8f8a63`；Step 34 全部 6 张规定实拍图与 4 张补验图已由用户逐张验收通过并勾选 `PLAN.md`，本轮完成独立提交收尾；下一步：Step 35 自治江南 A｜半岛窄水巷水脉生成、城池性格基因与纯函数涌现决策引擎，须先重读文档并审 3 句话方案）**
 
 ## 一、架构转向说明与当前状态
 
@@ -127,8 +127,29 @@
       | `poemModal-B44XgNxF.js` | 5,279 |
       | `vendor-three-addons-LRHcE0KI.js` | 3,889 |
 
-    - **验证、范围与独立提交归档**：**57 项浏览器/GPU 检查 + 6 项 Step 33 数据检查**通过（`consoleErrors=pageErrors=0`），含真实窗纸、掠视角、纸底 8 位可见性、DPR1/2、异常恢复与完整释放；独立只读复核提出的掠视角与真实窗纸覆盖问题经先失败后修复的 GPU 回归验证；收尾串行复跑 **`typecheck / lint（0 warning）/ 全量 npm test / build（0 体积警告）`**，日志位于 `.context/step33-closeout/`；本次仅提交 Step 33 业务/验证文件及用户已验收的 PLAN/PROGRESS 同内容快照（仓库内 `docs/`，父目录 `Little City/docs/` 仍为主文档），零 `._*` 混入、未触碰 `littlecity.io-main/`、未实现 Step 34，本段随 Step 33 独立收尾提交归档。
-- **下一步**：重读四份最新文档，针对 **Phase 8 Step 34（画风进阶 C｜建筑破盲墙与分段错落、云朵团块树篱、江南袅袅炊烟与半岛窄水巷画卷）** 先提交 **3 句话方案**，待用户回复“开始”后实施；本轮仅完成 Step 33 收尾。
+    - **验证、范围与独立提交归档**：**57 项浏览器/GPU 检查 + 6 项 Step 33 数据检查**通过（`consoleErrors=pageErrors=0`），含真实窗纸、掠视角、纸底 8 位可见性、DPR1/2、异常恢复与完整释放；独立只读复核提出的掠视角与真实窗纸覆盖问题经先失败后修复的 GPU 回归验证；收尾串行复跑 **`typecheck / lint（0 warning）/ 全量 npm test / build（0 体积警告）`**，日志位于 `.context/step33-closeout/`；已独立提交 **`d8f8a63`**，零 `._*` 混入、未触碰 `littlecity.io-main/`。
+  - **Step 34（画风进阶 C｜建筑破盲墙与分段错落、云朵团块树篱、江南袅袅炊烟与半岛窄水巷画卷，已实拍验收通过，2026-12-09 收尾）**：
+    - **用户视觉验收**：用户已逐张通过 `.context/step34-shots/` 全部 **6 张规定实拍图**（`compare-town-peninsula-day.png`、`storybook-dusk-chimney-smoke.png`、`architecture-gable-no-blindwall-close.png`、`cloud-foliage-hedges-close.png`、`generators-three-layouts.png`、`mobile-390x844-storybook.png`）与 **4 张补验图**（`after/bridge-axis-day.png`、`mobile-bridge-axis.png`、`after/winter-foliage.png`、`after/full-platform.png`），并已在 `docs/PLAN.md` 勾选 Step 34 与写入验收备注；完整记录见 `.context/step34-shots/ACCEPTANCE.md`。
+    - **建筑破盲墙、云朵树篱、江南炊烟与半岛窄水巷**：民居三变体、茶楼与长屋山墙/背立面补齐青砖/青石勒脚、深木廊柱与厚门楣窗框，长屋保留整体移动语义、内部按格错落封火山墙与高低退台且山墙棱柱纳入 `InstancedMesh` 合批；垂柳/桃树升级饱满多球云朵团块，新增合批圆冠乔木、岸边圆灌木与院落修剪矮绿篱并完整接入四季季相与冬雪；新增 `src/life/chimneySmoke.ts` 单批 `InstancedMesh` 淡白水墨炊烟（仅自矮巧青瓦瓦烟口升起，显式豁免描边与高度图接地，兼容移屋跟随、专注清寂态隐去与完整 `dispose()`）；重绘 `blueprints.ts` 默认画卷与 `generator.ts` 三套格局为连贯曲岸半岛 + 蜿蜒 1 格窄水巷 + 小桥埠头 + 外阔深水长码头 + 沿河石灯暖点，默认正交框景由 `zoom 2.423` 拉近至 `2.840`（保留手动缩至 `zoom 1.000` 40×40 全台基能力，桌面与 `390×844` 移动端桥畔古塔塔刹黄金轴线无遮挡）。
+    - **性能与渲染对比（基线 `d8f8a63` vs Step 34，`?outline=1` 生产预览 1440×900）**：
+      - 默认正交 `overview`：**`drawCalls 1538 → 1423`（-7.5%）**，`captureCalls 751 → 693`，实时帧率 **`36.61 → 34.07 fps`**（均帧 `27.31 → 29.35 ms`，P95 `33.40 ms`），`staticBakes = 1`；
+      - 桥畔透视 `bridge`：**`drawCalls 986 → 943`（-4.4%）**，`captureCalls 477 → 455`，实时帧率 **`54.82 → 36.49 fps`**（均帧 `18.24 → 27.41 ms`，P95 `33.40 ms`），`staticBakes = 1`。
+    - **四幅画卷景谱命中与 `#scroll=v2` 长度（门禁 `< 4096`）**：默认画卷 **`2,471` 字符 / 9 景**（`bridge-willow-stream`、`zigzag-lotus-breeze`、`bamboo-rock-pavilion`、`waterside-opera-echo`、`rainy-waterside-stage`、`corridor-listening-rain`、`islet-pagoda-dusk`、`night-dock-lantern`、`moonlit-canal-houses`）；双河十字水镇 **`1,697` 字符 / 5 景**；环湖孤洲古塔 **`1,641` 字符 / 8 景**；曲水茶街园林 **`1,634` 字符 / 5 景**。
+    - **全线 JS Chunk 字节表（门禁 `< 500,000 B`，0 体积警告）**：
+
+      | JS chunk | 基线 (`d8f8a63`) | Step 34（B） | 增量 |
+      |---|---:|---:|---:|
+      | `index-D6PFy4zn.js`（主入口） | 427,302 | **436,131** | +8,829 |
+      | `vendor-three-renderer-Cfm3dgzW.js` | 321,510 | **321,510** | 0 |
+      | `vendor-three-core-Ccn8fQbw.js` | 214,531 | **214,531** | 0 |
+      | `vendor-orbit-controls-BEQIyHmL.js` | 19,163 | **19,163** | 0 |
+      | `postcardModal-LXhiqzL5.js` | 9,460 | **9,460** | 0 |
+      | `sceneryAlbumModal-DzD2yxok.js` | 7,053 | **7,053** | 0 |
+      | `poemModal-DwbFsYp3.js` | 5,279 | **5,279** | 0 |
+      | `vendor-three-addons-LRHcE0KI.js` | 3,889 | **3,889** | 0 |
+
+    - **验证、隔离与独立提交归档**：**16 项 GPU 专项检查**（合批实例验证、长屋分段、矮瓦烟口、炊烟单批/排除描边与接地/移屋跟随/清寂隐去/拆建与 `dispose()` 清理、四季冬雪、`staticBakes=1`、390×844 桥塔塔刹安全框）+**27 项实拍与 12 组调试/分享参数零写盘隔离检查**（覆盖 `?outline=0/1`、`?cam=overview`、`?time=dusk`、`?weather=rain`、`?season=winter`、`?focusProgress=0.05`、`?town=default/crossCanal`、新版 `#scroll=v2`、旧版 `#scroll=v1`、畸形 `#scroll=v2.bad`，0 次 `localStorage` 写盘，三套存档 `world:v3` / `scenery` / `autonomy:v1` 完整保留）+**16 项 Step 34 数据检查**全部通过，`consoleErrors = pageErrors = 0`；四项门禁 **`typecheck / lint（0 warning）/ 全量 npm test / build（0 体积警告）`**全绿；本次独立提交仅包含 Step 34 相关文件及已验收的 `docs/PLAN.md`、`docs/PROGRESS.md` 同内容快照，零 `._*` 混入、未触碰 `littlecity.io-main/`。
+- **下一步**：重读四份最新文档，针对 **Phase 8 Step 35（自治江南 A｜半岛窄水巷水脉生成、城池性格基因与纯函数涌现决策引擎）** 先提交 **3 句话方案**，待用户回复“开始”后实施；本轮仅完成 Step 34 收尾。
 
 ---
 

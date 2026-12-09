@@ -842,6 +842,7 @@ function buildDock(
   bridgeMats: ArchBridgeMaterials,
   houseMats: SharedHouseMaterials,
   bgMats: SharedBridgeGardenMaterials,
+  deckLen = 4.04,
 ): void {
   const { bankTopY, riverBedY } = STAGE_LAYOUT;
   const deckTopY = 0.78;
@@ -877,7 +878,6 @@ function buildDock(
 
   // Timber pier frame & stringers extending from z = -1.68 to z = +2.36
   const deckStartZ = -halfSpan + stepCount * stepDepth;
-  const deckLen = 4.04;
   const deckMidZ = deckStartZ + deckLen * 0.5;
   for (const sx of [-1.46, -0.52, 0.52, 1.46] as const) {
     addBox(
@@ -887,7 +887,8 @@ function buildDock(
       houseMats.darkWoodMat,
     );
   }
-  const beamZs = [-1.22, -0.04, 1.14, 2.14];
+  const beamCount = Math.ceil(deckLen / 1.3) + 1;
+  const beamZs = Array.from({ length: beamCount }, (_, i) => -1.22 + i * (deckLen - 0.68) / (beamCount - 1));
   for (const bz of beamZs) {
     addBox(
       root,
@@ -898,7 +899,7 @@ function buildDock(
   }
 
   // 12 individual weathered timber deck planks with crisp shadow gaps
-  const plankCount = 12;
+  const plankCount = Math.ceil(deckLen / 0.34);
   const plankStride = deckLen / plankCount;
   for (let i = 0; i < plankCount; i += 1) {
     addBox(
@@ -1478,7 +1479,7 @@ export function buildBridgeGardenItem(
       buildPaifang(root, bridgeMats, houseMats, bgMats, anchor);
       break;
     case 'dock':
-      buildDock(root, bridgeMats, houseMats, bgMats);
+      buildDock(root, bridgeMats, houseMats, bgMats, spec.dockLength);
       break;
     case 'bamboo':
       buildBambooGrove(root, spec.seed, bgMats, swayItems);

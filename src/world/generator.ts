@@ -6,6 +6,7 @@ import {
   createBaseWorld,
   Facing,
   getCell,
+  getStructureFootprint,
   GRID_SIZE,
   V2_GRID_OFFSET,
   HouseVariant,
@@ -900,5 +901,71 @@ export function generateJiangnanTown(
       break;
   }
 
-  return { world, layout, seed };
+  return { world: shapePeninsulaScroll(world, layoutId), layout, seed };
+}
+
+/** Visual scroll composition only: connected banks, intimate water lanes and open outer harbours. */
+export function shapePeninsulaScroll(source: JiangnanWorld, preset: TownLayoutPreset | 'default'): JiangnanWorld {
+  let world = source;
+  const reserved = new Set<number>();
+  for (const cell of source.cells) if (cell.structure.type !== 'none') {
+    for (const p of getStructureFootprint(cell.col, cell.row, cell.structure)) reserved.add(p.row * source.cols + p.col);
+  }
+  const terrain = (col: number, row: number, value: TerrainType, carveHouse = false): void => {
+    const x = col + V2_GRID_OFFSET, z = row + V2_GRID_OFFSET, index = z * source.cols + x;
+    const cell = world.cells[index];
+    if (!cell || cell.terrain === 'islet' || cell.terrain === value) return;
+    const removeHouse = carveHouse && cell.structure.type === 'house' && (cell.structure.spanCells ?? 1) === 1;
+    if (reserved.has(index) && !removeHouse) return;
+    const cells = [...world.cells]; cells[index] = { ...cell, terrain: value, structure: removeHouse ? { type: 'none' } : cell.structure }; world = { ...world, cells };
+  };
+  if (preset === 'default') {
+    // Join side quarters by headlands; the classic central river stays untouched.
+    for (const [lo, hi] of [[6, 25]]) for (let c = lo!; c <= hi!; c++) terrain(c, 10, 'stoneBank');
+    for (let r = 12; r <= 24; r++) {
+      const west = r < 16 ? 5 : r < 21 ? 4 : 5;
+      const east = r < 15 ? 26 : r < 20 ? 27 : 26;
+      terrain(west, r, 'stoneBank'); terrain(east, r, 'stoneBank');
+    }
+    for (const [c, r] of [[9, 16], [9, 17], [9, 18], [22, 14], [22, 15], [22, 16]]) terrain(c!, r!, 'water');
+  } else if (preset === 'crossCanal') {
+    for (let r = 7; r <= 24; r++) {
+      const edge = r < 12 ? 6 : r < 20 ? 5 : 6;
+      terrain(edge, r, 'stoneBank'); terrain(31 - edge, r, 'stoneBank');
+    }
+    for (let c = 12; c <= 18; c++) terrain(c, 6, 'stoneBank');
+    for (const c of [5, 6, 25, 26]) for (const r of [15, 16]) terrain(c, r, 'stoneBank');
+    // Keep the broad cross-river boat reach; a winding one-cell lane cuts through the west garden.
+    for (let r = 8; r <= 14; r++) terrain(5, r, 'stoneBank');
+    for (const [c, r] of [[6,8],[6,9],[6,10],[7,10],[7,11],[7,12],[6,12],[6,13],[6,14]]) terrain(c!, r!, 'water', true);
+  } else if (preset === 'ringLakePagoda') {
+    // A continuous C-shaped lake peninsula opens south into a deep-water harbour.
+    for (const r of [5, 6]) for (const c of [14, 15, 16, 17]) terrain(c, r, 'stoneBank');
+    for (const [c0, c1] of [[7, 10], [21, 24]]) {
+      for (const r of [9, 10, 19, 20]) for (let c = c0!; c <= c1!; c++) terrain(c, r, 'stoneBank');
+    }
+    for (let c = 6; c <= 25; c++) terrain(c, c < 11 || c > 20 ? 6 : 5, 'stoneBank');
+    for (const r of [8, 9]) terrain(16, r, 'stoneBank');
+    for (const c of [6, 7, 9, 10, 21, 23, 24, 25]) terrain(c, 15, 'stoneBank');
+    for (const c of [5, 26]) for (const r of [14, 15]) terrain(c, r, 'stoneBank');
+  } else {
+    for (let r = 8; r <= 24; r++) {
+      const edge = r < 12 ? 6 : r < 19 ? 5 : 6;
+      terrain(edge, r, 'stoneBank'); terrain(31 - edge, r, 'stoneBank');
+    }
+
+  }
+  // Warm punctuation on empty shore cells, never on reserved house footprints.
+  let lamps = world.cells.filter(c => c.structure.type === 'stoneLantern').length;
+  for (let r = 7; r <= 25 && lamps < 20; r++) for (let c = 5; c <= 27 && lamps < 20; c++) {
+    const cell = getCell(world, c + V2_GRID_OFFSET, r + V2_GRID_OFFSET);
+    if (cell?.terrain !== 'stoneBank' || cell.structure.type !== 'none' || (c + r) % 3) continue;
+    if (![[c - 1, r], [c + 1, r], [c, r - 1], [c, r + 1]].some(([x, z]) => isWater(world, x!, z!))) continue;
+    const next = tryPlace(world, c, r, { type: 'stoneLantern' });
+    if (next !== world) { world = next; lamps++; }
+  }
+  for (const [c, r] of preset === 'default' ? [[7, 27], [24, 27]] : preset === 'ringLakePagoda' ? [[9, 25], [23, 25]] : [[8, 25], [23, 25]]) {
+    if (isWater(world, c!, r!) && isLand(world, c!, r! - 1)) world = tryPlace(world, c!, r!, { type: 'dock', facing: 'S' });
+  }
+  return world;
 }

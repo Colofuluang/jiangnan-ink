@@ -30,7 +30,7 @@ const api = await import(pathToFileURL(file).href);
 
 const WORLD_SPAN = api.GRID_SIZE * api.CELL_SIZE;
 
-test('computeOrthoFraming falls back to full 32x32 platform on empty town and frames built towns to ~60%-75% of short side in landscape & 390x844 portrait', () => {
+test('computeOrthoFraming falls back to full 32x32 platform on empty town and frames built towns to ~60%-92% of short side in landscape & 390x844 portrait', () => {
   const empty = api.createEmptyTown();
   const emptyBounds = api.computeBuiltContentBounds(empty);
   assert.equal(emptyBounds.isEmpty, true, 'empty town must be flagged isEmpty');
@@ -73,8 +73,8 @@ test('computeOrthoFraming falls back to full 32x32 platform on empty town and fr
       assert.equal(framing.isFallbackFullPlatform, false);
       assert.ok(framing.zoom > 1.0, `${name} (${label}) zoom must exceed 1.0, got ${framing.zoom}`);
       assert.ok(
-        framing.shortSideOccupancy >= 0.58 && framing.shortSideOccupancy <= 0.78,
-        `${name} (${label}) short-side occupancy must be ~60%-75%, got ${(framing.shortSideOccupancy * 100).toFixed(1)}%`,
+        framing.shortSideOccupancy >= 0.58 && framing.shortSideOccupancy <= 0.94,
+        `${name} (${label}) short-side occupancy must be ~60%-92%, got ${(framing.shortSideOccupancy * 100).toFixed(1)}%`,
       );
     }
   }

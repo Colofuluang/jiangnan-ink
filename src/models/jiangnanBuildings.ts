@@ -205,7 +205,7 @@ export function buildJiangnanBuilding(spec: ResolvedJiangnanBuilding, shared: Sh
   const mats = resolveHouseVariantView(shared, anchor);
   switch (spec.structure.type) {
     case 'teahouse': {
-      const house = buildJiangnanHouse({ bank: 'west', x: 0, z: 0, rotY: 0, span: 8.2, depth: 4.2, eaveY: 5.1, roofRise: 1.65, stories: 2, horseHead: true, lanternCount: 0, hasCanopy: false }, shared, anchor);
+      const house = buildJiangnanHouse({ bank: 'west', x: 0, z: 0, rotY: 0, span: 8.2, depth: 4.2, eaveY: 5.1, roofRise: 1.65, stories: 2, horseHead: true, lanternCount: 0, hasCanopy: false, smokeVent: (anchor.col + anchor.row) % 3 === 0 }, shared, anchor);
       house.position.set(0, 0, 0); root.add(house);
       root.add(buildTimberBalcony(8.0, 2.1, 2.85, mats));
       for (const x of [-2.9, -1, 1, 2.9]) root.add(createEaveLantern(x, 4.53, 2.60, mats));

@@ -11,6 +11,7 @@ import {
   createArchBridgeMaterials,
 } from '../models/archBridge';
 import {
+  buildCloudGarden,
   buildLotusPatch,
   buildPeachBlossomTree,
   buildWeepingWillow,
@@ -33,6 +34,7 @@ import {
   PagodaMaterials,
 } from '../models/pagoda';
 import { createMatteMaterial } from '../scene/inkHelper';
+import { createChimneySmoke } from '../life/chimneySmoke';
 import { createIllustratedWater } from '../scene/illustratedWater';
 import { createLightHalos } from '../scene/lightHalos';
 import { WORLD_FOOTPRINT, STAGE_LAYOUT } from '../scene/layout';
@@ -380,6 +382,9 @@ function collectSharedResources(
     foliage.barkMat,
     foliage.willowFrondMat,
     foliage.peachBlossomMat,
+    foliage.willowCrownMat,
+    foliage.peachCrownMat,
+    foliage.gardenCrownMat,
     ...foliage.lotusPadMats,
     foliage.lotusOuterMat,
     foliage.lotusInnerMat,
@@ -493,6 +498,8 @@ export function createTownBuilder(
   const terrainMats = createSharedTerrainMaterials(water.material);
   terrainMats.grassMat.map = terrainMats.grassTex;
   const batches = createInstanceBatches(rootGroup);
+  const smoke = createChimneySmoke(scene);
+  let lastSmokeElapsed = 0;
   const rebuildStats = { rebuilt: 0, reused: 0, lastRebuildMs: 0 };
   const cache = new Map<string, { signature: string; object: THREE.Object3D; sway: SwayItem[]; blossoms: THREE.Group[] }>();
   const movableObjects = new Map<THREE.Object3D, readonly GridCoord[]>();
@@ -520,6 +527,7 @@ export function createTownBuilder(
     }
     // Ancestor masks hide original geometry, batch instances and child halos without a rebuild.
     batches.sync();
+    smoke.update(lastSmokeElapsed);
     for (const light of warmLights) light.visible = visibleInTown(light.userData.emitter as THREE.Object3D);
     for (const spot of bankReflectionSpots) spot.mesh.visible = visibleInTown(spot.mesh.userData.emitter as THREE.Object3D);
   };
@@ -684,6 +692,7 @@ export function createTownBuilder(
 
   const applyTimeOfDay = (timeOfDay: TimeOfDay): void => {
     currentTime = timeOfDay;
+    smoke.setTime(timeOfDay);
     applyWaterTheme();
     applyHouseGlow();
     applyPagodaGlow();
@@ -1079,6 +1088,7 @@ export function createTownBuilder(
           foliageMats.barkMat,
           foliageMats.willowFrondMat,
           swayItems,
+          foliageMats.willowCrownMat,
         ));
         registerPopForCells([{ col: f.col, row: f.row }], willow);
         willows.push(willow);
@@ -1097,6 +1107,7 @@ export function createTownBuilder(
           foliageMats.peachBlossomMat,
           swayItems,
           blossomClusters,
+          foliageMats.peachCrownMat,
         ));
         registerPopForCells([{ col: f.col, row: f.row }], peach);
         peaches.push(peach);
@@ -1211,6 +1222,34 @@ export function createTownBuilder(
       warmLights.push(light);
     }
 
+    // Decorative garden planting is derived from empty grass cells, never written to a save.
+    let gardenCount = 0;
+    for (const bank of resolved.banks) {
+      const cell = world.cells[bank.row * world.cols + bank.col];
+      if (!cell || cell.structure.type !== 'none' || bank.surface !== 'grass') continue;
+      if (resolved.stairs.some(stair => stair.col === bank.col && stair.row === bank.row)) continue;
+      if (resolved.props.some(prop => prop.col === bank.col && prop.row === bank.row)) continue;
+      if (Math.abs(bank.x) < 14 && bank.z < 24) continue; // Keep the bridge-to-pagoda sight corridor open.
+      const seed = bank.col * 73 + bank.row * 41;
+      if (seed % 4 !== 0 || gardenCount >= 42) continue;
+      const kind = ['tree', 'shrub', 'hedge'][Math.floor(seed / 4) % 3] as 'tree' | 'shrub' | 'hedge';
+      const plant = reuse(`cloud-garden:${bank.col},${bank.row}`, { x: bank.x, z: bank.z, kind }, () => {
+        const group = buildCloudGarden(kind, foliageMats.barkMat, foliageMats.gardenCrownMat, seed);
+        group.position.set(bank.x, bankTopY, bank.z);
+        // Choose an unpaved cell corner so the central walking line remains clear.
+        const corners = [[-1.9, -1.9], [1.9, -1.9], [-1.9, 1.9], [1.9, 1.9]];
+        const corner = corners.find(([x, z]) => bank.pavingStrips.every(strip =>
+          Math.abs(x! - strip.offsetX) > strip.width / 2 + 0.55 || Math.abs(z! - strip.offsetZ) > strip.depth / 2 + 0.55));
+        if (corner) {
+          group.position.x += corner[0]! * 0.65;
+          group.position.z += corner[1]! * 0.65;
+        }
+        group.rotation.y = (seed % 2) * Math.PI / 2;
+        return group;
+      });
+      willows.push(plant); foliageGroup.add(plant); gardenCount++;
+    }
+
     for (const [key, entry] of cache) {
       if (retained.has(key)) continue;
       halos.detach(entry.object);
@@ -1251,6 +1290,8 @@ export function createTownBuilder(
     applySeasonalMorphology();
 
     batches.sync();
+    smoke.setEmitters(housesGroup);
+    smoke.setTime(currentTime);
     halos.update();
     rebuildStats.lastRebuildMs = performance.now() - started;
     onAfterRebuild?.(resolved);
@@ -1275,6 +1316,7 @@ export function createTownBuilder(
   rebuild(initialWorld);
 
   const update = (dt: number, elapsed: number): void => {
+    lastSmokeElapsed = elapsed;
     water.update(elapsed);
     halos.update();
     for (const light of warmLights) light.visible = visibleInTown(light.userData.emitter as THREE.Object3D);
@@ -1323,12 +1365,14 @@ export function createTownBuilder(
         Math.cos(elapsed * 0.85 + item.phase * 1.3) * item.amp * 0.65;
     }
     batches.sync();
+    smoke.update(elapsed);
   };
 
   const dispose = (): void => {
     setPickupHidden([]);
     halos.clear();
     batches.dispose();
+    smoke.dispose();
     cache.clear();
     if (dynamicGroup) {
       rootGroup.remove(dynamicGroup);
@@ -1360,6 +1404,7 @@ export function createTownBuilder(
 
   const syncVisibilityAndEffects = (): void => {
     batches.sync();
+    smoke.update(lastSmokeElapsed);
     halos.update();
     for (const light of warmLights) {
       light.visible = visibleInTown(light.userData.emitter as THREE.Object3D);

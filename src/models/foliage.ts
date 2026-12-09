@@ -55,6 +55,9 @@ export interface SharedFoliageMaterials {
   barkMat: THREE.MeshStandardMaterial;
   willowTex: THREE.CanvasTexture;
   willowFrondMat: THREE.MeshStandardMaterial;
+  willowCrownMat: THREE.MeshStandardMaterial;
+  peachCrownMat: THREE.MeshStandardMaterial;
+  gardenCrownMat: THREE.MeshStandardMaterial;
   peachTex: THREE.CanvasTexture;
   peachBlossomMat: THREE.MeshStandardMaterial;
   lotusPadMats: THREE.MeshStandardMaterial[];
@@ -79,6 +82,9 @@ export function createSharedFoliageMaterials(): SharedFoliageMaterials {
       roughness: 0.92,
       seasonalRole: 'willow',
     }),
+    willowCrownMat: createMatteMaterial({ color: '#678455', seasonalRole: 'willowCrown' }),
+    peachCrownMat: createMatteMaterial({ color: '#d8aaa9', seasonalRole: 'peachCrown' }),
+    gardenCrownMat: createMatteMaterial({ color: '#526e48', seasonalRole: 'gardenCrown' }),
     peachTex,
     peachBlossomMat: createMatteMaterial({
       map: peachTex,
@@ -108,248 +114,93 @@ function createRng(seed: number): () => number {
   };
 }
 
-/**
- * Builds a single drooping weeping willow (青绿垂柳) with leaning gnarled trunk,
- * arching boughs, and layered cascading willow-frond curtains (strictly no sphere/cone blobs).
- */
+/** Canonical spheres and cylinders are collected by the town-wide instance batches. */
+function cloud(root: THREE.Group, material: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number): void {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), material);
+  mesh.name = 'cloud-crown-lobe'; mesh.position.set(x, y, z); mesh.scale.set(sx, sy, sz);
+  mesh.castShadow = mesh.receiveShadow = true; root.add(mesh);
+}
+
+function timber(root: THREE.Group, mat: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, radius: number): void {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 1, 1, 7), mat);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.scale.set(radius, a.distanceTo(b), radius);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  mesh.castShadow = mesh.receiveShadow = true; root.add(mesh);
+}
+
 export function buildWeepingWillow(
-  spec: WillowSpec,
-  barkMat: THREE.MeshStandardMaterial,
-  frondMat: THREE.MeshStandardMaterial,
-  swayItems: SwayItem[],
+  spec: WillowSpec, barkMat: THREE.MeshStandardMaterial, frondMat: THREE.MeshStandardMaterial,
+  swayItems: SwayItem[], crownMat: THREE.MeshStandardMaterial = barkMat,
 ): THREE.Group {
-  const rng = createRng(spec.seed);
-  const tree = new THREE.Group();
-  tree.position.set(spec.x, spec.y, spec.z);
-
-  const s = spec.scale;
-
-  // 1. Gently leaning curved willow trunk (微倾曲干)
-  const trunkH = 3.55 * s;
-  const p0 = new THREE.Vector3(0, -0.08, 0);
-  const p1 = new THREE.Vector3(spec.leanX * 0.45 * s, trunkH * 0.48, spec.leanZ * 0.45 * s);
-  const p2 = new THREE.Vector3(spec.leanX * 1.05 * s, trunkH, spec.leanZ * 1.05 * s);
-  const trunkCurve = new THREE.CatmullRomCurve3([p0, p1, p2]);
-  const trunkGeo = new THREE.TubeGeometry(trunkCurve, 10, 0.17 * s, 7, false);
-  // Gently taper the trunk from root flare to crown fork
-  const posAttr = trunkGeo.attributes.position;
-  if (posAttr) {
-    for (let i = 0; i < posAttr.count; i += 1) {
-      const vy = posAttr.getY(i);
-      const t = THREE.MathUtils.clamp(vy / trunkH, 0, 1);
-      const center = trunkCurve.getPoint(t);
-      const scaleRad = 1.28 - 0.55 * t;
-      posAttr.setX(i, center.x + (posAttr.getX(i) - center.x) * scaleRad);
-      posAttr.setZ(i, center.z + (posAttr.getZ(i) - center.z) * scaleRad);
-    }
-    posAttr.needsUpdate = true;
-    trunkGeo.computeVertexNormals();
-  }
-  const trunkMesh = new THREE.Mesh(trunkGeo, barkMat);
-  trunkMesh.castShadow = true;
-  trunkMesh.receiveShadow = true;
-  tree.add(trunkMesh);
-
-  // 2. 5 arching primary boughs radiating gracefully outward like a fountain
-  const boughCount = 5;
-  const frondGeo = new THREE.PlaneGeometry(0.68 * s, 2.55 * s);
-  // Shift pivot to top of frond so curtains hang naturally from boughs and sway at tips
-  frondGeo.translate(0, -1.275 * s, 0);
-
-  for (let b = 0; b < boughCount; b += 1) {
-    const baseAngle = (b / boughCount) * Math.PI * 2 + rng() * 0.45;
-    const reach = (1.55 + rng() * 0.72) * s;
-    const archPeak = (0.78 + rng() * 0.45) * s;
-    const tipDrop = (0.18 + rng() * 0.28) * s;
-
-    const dirX = Math.cos(baseAngle);
-    const dirZ = Math.sin(baseAngle);
-
-    const b0 = p2.clone();
-    const b1 = new THREE.Vector3(
-      p2.x + dirX * reach * 0.52 + spec.leanX * 0.25 * s,
-      p2.y + archPeak,
-      p2.z + dirZ * reach * 0.52 + spec.leanZ * 0.25 * s,
-    );
-    const b2 = new THREE.Vector3(
-      p2.x + dirX * reach + spec.leanX * 0.45 * s,
-      p2.y + archPeak - tipDrop,
-      p2.z + dirZ * reach + spec.leanZ * 0.45 * s,
-    );
-
-    const boughCurve = new THREE.CatmullRomCurve3([b0, b1, b2]);
-    const boughMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(boughCurve, 7, 0.055 * s, 5, false),
-      barkMat,
-    );
-    boughMesh.castShadow = true;
-    tree.add(boughMesh);
-
-    // 3. Cascading willow-frond curtains hung along each arching bough
-    const curtainsPerBough = 6;
-    for (let c = 0; c < curtainsPerBough; c += 1) {
-      const ct = 0.28 + (c / (curtainsPerBough - 1)) * 0.72;
-      const anchor = boughCurve.getPoint(ct);
-      const jitterX = (rng() - 0.5) * 0.34 * s;
-      const jitterZ = (rng() - 0.5) * 0.34 * s;
-
-      const curtainPivot = new THREE.Group();
-      curtainPivot.name = 'willow-curtain';
-      curtainPivot.position.set(
-        anchor.x + jitterX,
-        anchor.y + 0.06 * s,
-        anchor.z + jitterZ,
-      );
-
-      // Crossed pair of slender drooping frond cards so willow reads airy from any angle
-      const lenScale = 0.72 + rng() * 0.52;
-      const cardA = new THREE.Mesh(frondGeo, frondMat);
-      cardA.rotation.y = rng() * Math.PI;
-      cardA.scale.set(0.85 + rng() * 0.3, lenScale, 1);
-      curtainPivot.add(cardA);
-
-      const cardB = new THREE.Mesh(frondGeo, frondMat);
-      cardB.rotation.y = cardA.rotation.y + Math.PI * 0.52;
-      cardB.scale.set(0.8 + rng() * 0.3, lenScale * 0.94, 1);
-      curtainPivot.add(cardB);
-
-      const baseRotX = (rng() - 0.5) * 0.08;
-      const baseRotZ = (rng() - 0.5) * 0.08;
-      curtainPivot.rotation.set(baseRotX, 0, baseRotZ);
-      tree.add(curtainPivot);
-
-      swayItems.push({
-        object: curtainPivot,
-        baseRotX,
-        baseRotZ,
-        phase: rng() * Math.PI * 2,
-        amp: 0.035 + rng() * 0.032,
-      });
+  const rng = createRng(spec.seed), s = spec.scale;
+  const tree = new THREE.Group(); tree.position.set(spec.x, spec.y, spec.z);
+  const fork = new THREE.Vector3(spec.leanX * s, 3.25 * s, spec.leanZ * s);
+  timber(tree, barkMat, new THREE.Vector3(0, -0.05, 0), fork, 0.19 * s);
+  const crown = new THREE.Group(); crown.name = 'willow-cloud-crown'; tree.add(crown);
+  const frondGeo = new THREE.PlaneGeometry(0.64 * s, 2.10 * s); frondGeo.translate(0, -1.05 * s, 0);
+  for (let i = 0; i < 5; i++) {
+    const angle = i * Math.PI * 0.4 + 0.2;
+    const tip = new THREE.Vector3(fork.x + Math.cos(angle) * 1.23 * s, fork.y + (i % 2 ? 0.35 : 0.65) * s, fork.z + Math.sin(angle) * 1.23 * s);
+    timber(tree, barkMat, fork, tip, 0.07 * s);
+    cloud(crown, crownMat, tip.x, tip.y, tip.z, 1.28 * s, 0.94 * s, 1.20 * s);
+    for (let j = 0; j < 4; j++) {
+      const a = angle + (j - 1.5) * 0.48;
+      const pivot = new THREE.Group(); pivot.name = 'willow-curtain';
+      pivot.position.set(tip.x + Math.cos(a) * 0.72 * s, tip.y - 0.18 * s, tip.z + Math.sin(a) * 0.72 * s);
+      for (const turn of [0, Math.PI / 2]) {
+        const card = new THREE.Mesh(frondGeo, frondMat); card.rotation.y = a + turn;
+        card.scale.set(1, 0.8 + rng() * 0.45, 1); pivot.add(card);
+      }
+      tree.add(pivot); swayItems.push({ object: pivot, baseRotX: 0, baseRotZ: 0, phase: rng() * 6.28, amp: 0.025 });
     }
   }
-
-  // Central upper crown sprigs to crown the fork gently without turning into a sphere
-  for (let i = 0; i < 4; i += 1) {
-    const a = (i / 4) * Math.PI * 2 + 0.3;
-    const pivot = new THREE.Group();
-    pivot.name = 'willow-curtain';
-    pivot.position.set(
-      p2.x + Math.cos(a) * 0.42 * s,
-      p2.y + 0.72 * s,
-      p2.z + Math.sin(a) * 0.42 * s,
-    );
-    const card = new THREE.Mesh(frondGeo, frondMat);
-    card.rotation.y = a;
-    card.scale.set(0.9, 0.76, 1);
-    pivot.add(card);
-    tree.add(pivot);
-    swayItems.push({
-      object: pivot,
-      baseRotX: 0,
-      baseRotZ: 0,
-      phase: rng() * Math.PI * 2,
-      amp: 0.025,
-    });
-  }
-
   return tree;
 }
 
-/**
- * Builds a restrained Jiangnan pale-pink peach blossom tree (淡粉桃花树)
- * with gnarled dark twigs and sparse airy blossom sprigs.
- */
 export function buildPeachBlossomTree(
-  spec: PeachSpec,
-  barkMat: THREE.MeshStandardMaterial,
-  blossomMat: THREE.MeshStandardMaterial,
-  swayItems: SwayItem[],
-  blossomClusters: THREE.Group[],
+  spec: PeachSpec, barkMat: THREE.MeshStandardMaterial, blossomMat: THREE.MeshStandardMaterial,
+  swayItems: SwayItem[], blossomClusters: THREE.Group[], crownMat: THREE.MeshStandardMaterial = blossomMat,
 ): THREE.Group {
-  const rng = createRng(spec.seed);
-  const tree = new THREE.Group();
-  tree.position.set(spec.x, spec.y, spec.z);
-  tree.rotation.y = spec.rotY;
-
-  const s = spec.scale;
-
-  // Slender curving trunk
-  const trunkH = 2.15 * s;
-  const p0 = new THREE.Vector3(0, -0.06, 0);
-  const p1 = new THREE.Vector3(0.18 * s, trunkH * 0.52, -0.08 * s);
-  const p2 = new THREE.Vector3(0.32 * s, trunkH, 0.06 * s);
-  const trunkCurve = new THREE.CatmullRomCurve3([p0, p1, p2]);
-  const trunk = new THREE.Mesh(
-    new THREE.TubeGeometry(trunkCurve, 8, 0.1 * s, 6, false),
-    barkMat,
-  );
-  trunk.castShadow = true;
-  tree.add(trunk);
-
-  const sprigGeo = new THREE.PlaneGeometry(1.15 * s, 1.15 * s);
-
-  // 4 slender spreading branches with sparse blossom clusters
-  const branches = [
-    { dx: 1.05, dy: 0.85, dz: 0.45 },
-    { dx: -0.92, dy: 0.96, dz: 0.55 },
-    { dx: 0.25, dy: 1.08, dz: -0.95 },
-    { dx: -0.58, dy: 0.65, dz: -0.68 },
-  ];
-
-  for (const br of branches) {
-    const mid = new THREE.Vector3(
-      p2.x + br.dx * 0.5 * s,
-      p2.y + br.dy * 0.55 * s,
-      p2.z + br.dz * 0.5 * s,
-    );
-    const tip = new THREE.Vector3(
-      p2.x + br.dx * s,
-      p2.y + br.dy * s,
-      p2.z + br.dz * s,
-    );
-    const branchCurve = new THREE.CatmullRomCurve3([p2, mid, tip]);
-    const branchMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(branchCurve, 6, 0.042 * s, 5, false),
-      barkMat,
-    );
-    branchMesh.castShadow = true;
-    tree.add(branchMesh);
-
-    // 2 airy crossed blossom sprig cards along the outer branch
-    for (const t of [0.62, 1.0] as const) {
-      const anchor = branchCurve.getPoint(t);
-      const cluster = new THREE.Group();
-      cluster.position.copy(anchor);
-
-      const cardA = new THREE.Mesh(sprigGeo, blossomMat);
-      cardA.rotation.set(
-        (rng() - 0.5) * 0.35,
-        rng() * Math.PI,
-        (rng() - 0.5) * 0.35,
-      );
-      cluster.add(cardA);
-
-      const cardB = new THREE.Mesh(sprigGeo, blossomMat);
-      cardB.rotation.set(
-        (rng() - 0.5) * 0.35,
-        cardA.rotation.y + Math.PI * 0.48,
-        (rng() - 0.5) * 0.35,
-      );
-      cluster.add(cardB);
-
-      tree.add(cluster);
-      blossomClusters.push(cluster);
-      swayItems.push({
-        object: cluster,
-        baseRotX: cluster.rotation.x,
-        baseRotZ: cluster.rotation.z,
-        phase: rng() * Math.PI * 2,
-        amp: 0.018,
-      });
+  const s = spec.scale, rng = createRng(spec.seed);
+  const tree = new THREE.Group(); tree.position.set(spec.x, spec.y, spec.z); tree.rotation.y = spec.rotY;
+  const fork = new THREE.Vector3(0.22 * s, 2.4 * s, 0);
+  timber(tree, barkMat, new THREE.Vector3(0, -0.05, 0), fork, 0.15 * s);
+  const crown = new THREE.Group(); crown.name = 'peach-cloud-crown'; tree.add(crown);
+  for (let i = 0; i < 5; i++) {
+    const a = i * Math.PI * 0.4, reach = i === 4 ? 0.35 : 1.0;
+    const x = Math.cos(a) * reach * s, z = Math.sin(a) * reach * s, y = (3.15 + (i % 2) * 0.45) * s;
+    timber(tree, barkMat, fork, new THREE.Vector3(x, y, z), 0.055 * s);
+    cloud(crown, crownMat, x, y, z, 1.12 * s, 0.96 * s, 1.06 * s);
+    const cluster = new THREE.Group(); cluster.position.set(x, y + 0.50 * s, z); tree.add(cluster);
+    for (let j = 0; j < 4; j++) {
+      const floret = new THREE.Mesh(new THREE.PlaneGeometry(0.66 * s, 0.66 * s), blossomMat);
+      floret.position.set((rng() - 0.5) * s, rng() * 0.4 * s, (rng() - 0.5) * s);
+      floret.rotation.set(-0.4, rng() * Math.PI, 0); cluster.add(floret);
     }
+    blossomClusters.push(cluster); swayItems.push({ object: cluster, baseRotX: 0, baseRotZ: 0, phase: rng() * 6.28, amp: 0.012 });
   }
-
   return tree;
+}
+
+/** 香樟/乌桕, rounded bank shrubs and clipped courtyard hedges, without new save types. */
+export function buildCloudGarden(kind: 'tree' | 'shrub' | 'hedge', bark: THREE.MeshStandardMaterial, leaf: THREE.MeshStandardMaterial, seed: number): THREE.Group {
+  const root = new THREE.Group(); root.name = `cloud-garden-${kind}`;
+  const rng = createRng(seed);
+  if (kind === 'tree') {
+    timber(root, bark, new THREE.Vector3(0, -0.08, 0), new THREE.Vector3(0.15, 3.5, 0), 0.18);
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 0.4;
+      cloud(root, leaf, Math.cos(a) * 0.82, 3.8 + (i % 2) * 0.45, Math.sin(a) * 0.82, 1.17, 1.14, 1.12);
+    }
+  } else if (kind === 'shrub') {
+    for (let i = 0; i < 3; i++) cloud(root, leaf, (i - 1) * 0.66, 0.58 + rng() * 0.16, (rng() - 0.5) * 0.42, 0.82, 0.68, 0.74);
+  } else {
+    // Low rectangular core with rounded shoulders reads as a gardener's clipped hedge.
+    const core = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.68, 0.72), leaf); core.position.y = 0.36; root.add(core);
+    for (let i = 0; i < 5; i++) cloud(root, leaf, (i - 2) * 0.78, 0.70, 0, 0.56, 0.28, 0.48);
+  }
+  return root;
 }
 
 /**
@@ -508,6 +359,8 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
     barkMat,
     willowFrondMat,
     peachBlossomMat,
+    willowCrownMat,
+    peachCrownMat,
     lotusPadMats,
     lotusOuterMat,
     lotusInnerMat,
@@ -521,7 +374,7 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
   const lotusPatches: THREE.Group[] = [];
 
   for (const spec of WILLOW_SPECS) {
-    const tree = buildWeepingWillow(spec, barkMat, willowFrondMat, swayItems);
+    const tree = buildWeepingWillow(spec, barkMat, willowFrondMat, swayItems, willowCrownMat);
     willows.push(tree);
     group.add(tree);
   }
@@ -533,6 +386,7 @@ export function createJiangnanFoliage(scene: THREE.Scene): FoliageController {
       peachBlossomMat,
       swayItems,
       blossomClusters,
+      peachCrownMat,
     );
     peaches.push(tree);
     group.add(tree);

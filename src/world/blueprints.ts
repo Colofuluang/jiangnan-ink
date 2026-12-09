@@ -8,6 +8,7 @@ import {
   V2_GRID_OFFSET,
   TerrainType,
 } from './grid';
+import { shapePeninsulaScroll } from './generator';
 
 /**
  * Creates a tranquil empty Jiangnan water-town stage:
@@ -714,7 +715,7 @@ export function createDefaultTown(): JiangnanWorld {
     }
   }
 
-  return world;
+  return shapePeninsulaScroll(world, 'default');
 }
 
 /** Session-only curated 21-style Jiangnan garden gallery; never replaces the player's default blueprint. */

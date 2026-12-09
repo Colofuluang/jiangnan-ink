@@ -15,6 +15,9 @@ export type SeasonalRole =
   | 'roof'
   | 'willow'
   | 'peach'
+  | 'willowCrown'
+  | 'peachCrown'
+  | 'gardenCrown'
   | 'bamboo'
   | 'lotusPad'
   | 'lotusFlower';

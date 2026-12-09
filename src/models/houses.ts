@@ -28,6 +28,9 @@ export interface HousesController {
 }
 
 export interface HouseSpec {
+  sectionCount?: number;
+  omitRightGable?: boolean;
+  smokeVent?: boolean;
   variant?: HouseVariant;
   bank: 'west' | 'east';
   rotY?: number;
@@ -292,6 +295,7 @@ function createGablePrismGeometry(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.computeVertexNormals();
+  geo.userData.jiangnanGableSize = [span, rise, depth];
   return geo;
 }
 
@@ -431,13 +435,34 @@ export function buildJiangnanHouse(
   baseMats: SharedHouseMaterials,
   anchorCell?: HouseAnchorCoord,
 ): THREE.Group {
+  const sections = spec.sectionCount ?? 1;
+  if (sections > 1) {
+    const group = new THREE.Group();
+    group.name = 'stepped-longhouse';
+    group.userData.houseVariant = spec.variant;
+    const pitch = (spec.span + 0.55) / sections;
+    for (let i = 0; i < sections; i++) {
+      const part = buildJiangnanHouse({ ...spec, sectionCount: 1, x: 0, z: 0, rotY: 0,
+        span: pitch - 0.06, eaveY: spec.eaveY + [0, 0.38, -0.12, 0.22][i % 4]!,
+        depth: spec.depth - (i % 2) * 0.22, omitRightGable: i < sections - 1,
+        lanternCount: Math.min(2, spec.lanternCount), smokeVent: i === 1 }, baseMats,
+      anchorCell ? { col: anchorCell.col + i, row: anchorCell.row } : undefined);
+      part.name = 'longhouse-section';
+      part.position.set((i - (sections - 1) / 2) * pitch, 0, (i % 2) * -0.16);
+      group.add(part);
+    }
+    group.position.set(spec.x, STAGE_LAYOUT.houseTerraceY, spec.z);
+    group.rotation.y = spec.rotY ?? (spec.bank === 'west' ? Math.PI / 2 : -Math.PI / 2);
+    return group;
+  }
   if (spec.variant === 'shopResidence') {
     const group = new THREE.Group();
     group.userData.houseVariant = spec.variant;
     for (const rear of [false, true]) {
       const part = buildJiangnanHouse({ ...spec, variant: undefined, x: 0, z: 0, rotY: 0,
         depth: 2.45, eaveY: rear ? 5.15 : 3.2, roofRise: rear ? 1.25 : 1.05,
-        stories: rear ? 2 : 1, lanternCount: rear ? 0 : spec.lanternCount, hasCanopy: false }, baseMats, anchorCell);
+        stories: rear ? 2 : 1, lanternCount: rear ? 0 : spec.lanternCount, hasCanopy: false,
+        smokeVent: rear ? spec.smokeVent : false }, baseMats, anchorCell);
       part.name = rear ? 'residence-volume' : 'shop-volume';
       part.position.set(0, 0, rear ? -1.48 : 1.48);
       group.add(part);
@@ -599,7 +624,54 @@ export function buildJiangnanHouse(
   if (horseHead) {
     const hhX = halfSpan + 0.12;
     house.add(createHorseHeadWall(-hhX, depth, eaveY, roofRise, mats));
-    house.add(createHorseHeadWall(hhX, depth, eaveY, roofRise, mats));
+    if (!spec.omitRightGable) house.add(createHorseHeadWall(hhX, depth, eaveY, roofRise, mats));
+  }
+
+  // Every exposed elevation has a masonry foot, deep timber joinery and small lattice openings.
+  const detail = (root: THREE.Group, w: number, h: number, d: number, x: number, y: number, z: number, material: THREE.Material, name: string): void => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    mesh.name = name; mesh.position.set(x, y, z); mesh.castShadow = mesh.receiveShadow = true; root.add(mesh);
+  };
+  const windowFrame = (root: THREE.Group, width: number, y: number): void => {
+    detail(root, width, 0.84, 0.10, 0, y, 0, mats.windowMat, 'small-lattice-window');
+    for (const side of [-1, 1]) {
+      detail(root, width + 0.24, 0.14, 0.24, 0, y + side * 0.47, 0.06, mats.darkWoodMat, 'deep-window-lintel');
+      detail(root, 0.13, 0.88, 0.20, side * (width / 2 + 0.05), y, 0.05, mats.darkWoodMat, 'deep-window-jamb');
+    }
+  };
+  for (const sign of [-1, 1]) {
+    const facade = new THREE.Group(); facade.name = 'detailed-gable';
+    facade.position.set(sign * (halfSpan + (horseHead ? 0.285 : 0.035)), 0, 0);
+    facade.rotation.y = sign * Math.PI / 2;
+    detail(facade, depth + 0.18, 0.78, 0.12, 0, 0.78, 0, mats.plinthMat, 'gable-masonry-foot');
+    windowFrame(facade, Math.min(1.4, depth * 0.30), Math.min(eaveY - 0.70, 3.0));
+    detail(facade, depth * 0.72, 0.17, 0.20, 0, eaveY - 0.2, 0.02, mats.darkWoodMat, 'timber-weatherboard');
+    house.add(facade);
+  }
+  const rearBays = Math.max(1, Math.round(span / 3.8));
+  for (let i = 0; i < rearBays; i++) {
+    const rear = new THREE.Group(); rear.name = 'detailed-rear-elevation';
+    rear.position.set((i - (rearBays - 1) / 2) * span / rearBays, 0, -halfDepth - 0.04);
+    rear.rotation.y = Math.PI;
+    windowFrame(rear, Math.min(1.45, span / rearBays * 0.5), stories === 2 ? 3.8 : 2.2);
+    house.add(rear);
+  }
+  detail(house, span + 0.12, 0.82, 0.14, 0, 0.78, -halfDepth - 0.03, mats.plinthMat, 'rear-masonry-foot');
+  for (const x of [-halfSpan * 0.90, halfSpan * 0.90]) {
+    detail(house, 0.19, eaveY - 0.42, 0.22, x, (eaveY + 0.42) / 2, halfDepth + 0.12, mats.darkWoodMat, 'exposed-veranda-post');
+  }
+  const ventAllowed = spec.smokeVent ?? (anchorCell && (anchorCell.col * 17 + anchorCell.row * 31) % 5 === 0);
+  if (ventAllowed) {
+    const vent = new THREE.Group(); vent.name = 'low-tile-smoke-vent';
+    vent.position.set(span * 0.22, eaveY + roofRise - 0.15, -0.48);
+    detail(vent, 0.74, 0.34, 0.58, 0, 0.13, 0, mats.plinthMat, 'low-grey-tile-throat');
+    detail(vent, 0.62, 0.12, 0.02, 0, 0.17, 0.30, mats.darkWoodMat, 'vent-dark-opening');
+    for (const sign of [-1, 1]) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.10, 0.48), mats.slateCapMat);
+      cap.position.set(0, 0.43, sign * 0.20); cap.rotation.x = sign * 0.3; cap.name = 'vent-small-tile-cap'; vent.add(cap);
+    }
+    const emitter = new THREE.Object3D(); emitter.name = 'chimney-smoke-emitter'; emitter.position.set(0, 0.56, 0); vent.add(emitter);
+    house.add(vent);
   }
 
   // 5. Ground-floor dark timber shopfront & plank doors (+Z canal elevation)

@@ -190,6 +190,7 @@ export interface ResolvedJiangnanBuilding {
 }
 
 export interface ResolvedBridgeGardenItem {
+  readonly dockLength?: number;
   readonly kind: BridgeGardenType;
   readonly col: number;
   readonly row: number;
@@ -1224,6 +1225,7 @@ function resolveHousesAndWalls(
         col: c.col,
         row: c.row,
       }));
+      spec = { ...spec, sectionCount: count };
       houses.push({
         cells: coords,
         spec,
@@ -2160,6 +2162,7 @@ export function resolvePaifangContext(
 }
 
 export interface DockContext {
+  readonly deckLength: number;
   readonly facing: Facing;
   readonly rotY: number;
   readonly bankCol: number;
@@ -2211,18 +2214,21 @@ export function resolveDockContext(
   }
 
   const d = DOCK_DIRS[chosen];
+  const deepHarbour = [1, 2].every(step => [-1, 0, 1].every(side =>
+    isOpenWater(col + d.waterDc * step + d.waterDr * side, row + d.waterDr * step - d.waterDc * side)));
   const center = gridToWorld(world, col, row);
   const berthCol = col + d.waterDc;
   const berthRow = row + d.waterDr;
   return {
+    deckLength: deepHarbour ? 9.8 : 4.04,
     facing: chosen,
     rotY: facingToRadians(chosen),
     bankCol: col + d.bankDc,
     bankRow: row + d.bankDr,
     berthCol,
     berthRow,
-    berthX: center.x + d.waterDc * (world.cellSize * 0.68),
-    berthZ: center.z + d.waterDr * (world.cellSize * 0.68),
+    berthX: center.x + d.waterDc * (world.cellSize * 0.68) + (deepHarbour ? d.waterDr * 2.9 : 0),
+    berthZ: center.z + d.waterDr * (world.cellSize * 0.68) - (deepHarbour ? d.waterDc * 2.9 : 0),
     heading: facingToRadians(chosen),
   };
 }
@@ -2429,6 +2435,7 @@ export function resolveJiangnanTown(
     let rotY = facingToRadians(fallbackFacing);
     let abutNegX: boolean | undefined;
     let abutPosX: boolean | undefined;
+    let dockLength: number | undefined;
 
     if (kind === 'zigzagBridge' || kind === 'flatBridge') {
       const ctx = resolveFootBridgeContext(world, cell.col, cell.row, fallbackFacing);
@@ -2440,6 +2447,7 @@ export function resolveJiangnanTown(
     } else if (kind === 'dock') {
       const dockCtx = resolveDockContext(world, cell.col, cell.row, fallbackFacing);
       rotY = dockCtx.rotY;
+      dockLength = dockCtx.deckLength;
       dockBerths.push({
         dockCol: cell.col,
         dockRow: cell.row,
@@ -2461,6 +2469,7 @@ export function resolveJiangnanTown(
       rotY,
       seed,
       isletFoundation: cell.terrain === 'islet',
+      ...(dockLength !== undefined ? { dockLength } : {}),
       ...(abutNegX !== undefined ? { abutNegX } : {}),
       ...(abutPosX !== undefined ? { abutPosX } : {}),
     });

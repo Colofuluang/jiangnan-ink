@@ -275,8 +275,8 @@ export function computeOrthoFraming(
   // Choose fill targets so the unpadded built town sits cleanly at ~63%~73% of the viewport short side
   // while leaving breathing room for top focus bar and bottom control/build bars.
   const isPortrait = aspect < 1;
-  const fillW = isPortrait ? 0.78 : mode === 'build' ? 0.80 : 0.82;
-  const fillH = isPortrait ? 0.72 : mode === 'build' ? 0.72 : 0.76;
+  const fillW = isPortrait ? 0.86 : mode === 'build' ? 0.80 : 0.92;
+  const fillH = isPortrait ? 0.76 : mode === 'build' ? 0.72 : 0.94;
 
   const zoomW = (fillW * baseViewWidth) / paddedW;
   const zoomH = (fillH * baseViewHeight) / paddedH;

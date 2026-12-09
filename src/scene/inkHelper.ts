@@ -166,6 +166,9 @@ export function applyStylizedGrade(
 const STYLIZED_SHADER_CACHE_KEY = 'jiangnan-stylized-diorama-v3-step11';
 
 function buildSeasonalRoleParsGlsl(role: SeasonalRole): string {
+  if (role === 'willowCrown' || role === 'peachCrown' || role === 'gardenCrown') {
+    return `${buildSeasonalRoleParsGlsl(role === 'peachCrown' ? 'peach' : 'willow')}\nuniform float uSeasonRoofSnow;`;
+  }
   switch (role) {
     case 'grass':
       return /* glsl */ `
@@ -209,6 +212,13 @@ uniform float uSeasonRoofSnow;
 }
 
 function buildSeasonalRoleAlbedoGlsl(role: SeasonalRole): string {
+  if (role === 'willowCrown' || role === 'peachCrown' || role === 'gardenCrown') {
+    return `${buildSeasonalRoleAlbedoGlsl(role === 'peachCrown' ? 'peach' : 'willow')}
+      vec3 jCrownN = normalize(inverseTransformDirection(geometryNormal, viewMatrix));
+      float jCrownSnow = smoothstep(0.28, 0.84, jCrownN.y) * uSeasonRoofSnow * 0.82;
+      jiangnanAlbedo = mix(jiangnanAlbedo, vec3(0.76, 0.81, 0.85), jCrownSnow);
+    `;
+  }
   switch (role) {
     case 'grass':
       return /* glsl */ `
