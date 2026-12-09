@@ -1,3 +1,4 @@
+import type { ChapterEvent, TownChapter } from './chapters';
 import type { CellStructure, JiangnanWorld, StructureType } from '../world/grid';
 import { createMulberry32, fnv1aHash } from '../ai/localPoemEngine';
 
@@ -156,6 +157,10 @@ export interface AutonomyState {
   readonly personality: CityPersonality;
   readonly step: number;
   readonly rngState: number;
+  readonly chapter: TownChapter;
+  readonly chapterStartedAt: number;
+  readonly settled: boolean;
+  readonly chapterEvents: readonly ChapterEvent[];
   readonly world: JiangnanWorld;
   /** Per-cell cooldown step index to prevent local renovation/retirement thrashing. */
   readonly cellCooldownUntil: Readonly<Record<string, number>>;

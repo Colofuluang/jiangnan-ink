@@ -1,9 +1,11 @@
+import { getChapterLabel, TownChapter } from '../autonomy/chapters';
 import * as THREE from 'three';
 import { createAutonomyAudio } from '../audio/autonomyAudio';
 import {
   AutonomyChronicleEntry,
   buildChronicleHistory,
   createChronicleEntryFromDecision,
+  createChapterChronicleEntries,
   prependChronicleEntry,
 } from '../autonomy/chronicle';
 import {
@@ -108,6 +110,8 @@ export interface AutonomyRuntimeSnapshot {
     readonly bridgeWaterway: number;
   };
   readonly step: number;
+  readonly chapter: TownChapter;
+  readonly chapterLabel: string;
   readonly phase: ConstructionPhase;
   readonly activeArtisan: ArtisanRole | null;
   readonly activeTarget: { readonly col: number; readonly row: number; readonly type: StructureType; readonly kind: AutonomyDecision['kind'] } | null;
@@ -359,6 +363,7 @@ export function createAutonomyRuntime(
   let commitCount = 0;
   let hiddenTicksIgnored = 0;
   let idleElapsed = 0;
+  let manualAdvance = false;
   let activeTask: ActiveConstructionTask | null = null;
   let resetCounter = 0;
   let activeLure: GroundLureState | null = null;
@@ -473,6 +478,7 @@ export function createAutonomyRuntime(
       timeOfDay,
       waterwayLabel: getWaterwayLabel(state.waterway),
       step: state.step,
+      chapterLabel: getChapterLabel(state.chapter),
       statusText: buildStatusLine(activeTask?.phase ?? 'idle', activeTask, {
         carryingArtisan: interaction?.getCarryingArtisan() ?? null,
         armedLureKind: interaction?.getArmedLureKind() ?? null,
@@ -555,6 +561,7 @@ export function createAutonomyRuntime(
       timeOfDay,
       waterwayLabel: getWaterwayLabel(state.waterway),
       step: state.step,
+      chapterLabel: getChapterLabel(state.chapter),
       statusText: buildStatusLine('idle', null, {
         carryingArtisan: null,
         armedLureKind: null,
@@ -836,6 +843,12 @@ export function createAutonomyRuntime(
             targetZ: approach.targetZ,
           };
           syncChronicleUI();
+        } else {
+          const checkpointNeeded = nextState.chapter !== state.chapter || nextState.settled !== state.settled;
+          state = nextState;
+          if (persistAllowed && checkpointNeeded) saveAutonomyState(state);
+          for (const milestone of createChapterChronicleEntries(state)) chronicleEntries = prependChronicleEntry(chronicleEntries, milestone);
+          syncChronicleUI();
         }
       }
       updateArtisanPoses(stepDt, elapsed);
@@ -915,6 +928,7 @@ export function createAutonomyRuntime(
           state.seed,
         );
         chronicleEntries = prependChronicleEntry(chronicleEntries, newEntry);
+        for (const milestone of createChapterChronicleEntries(state)) chronicleEntries = prependChronicleEntry(chronicleEntries, milestone);
         if (persistAllowed) {
           saveAutonomyState(state);
         }
@@ -947,7 +961,7 @@ export function createAutonomyRuntime(
     if (clampedDt <= 0) {
       return;
     }
-    stepPhaseMachine(clampedDt, elapsed);
+    if (manualAdvance || !previewParams || previewParams.steps === 0) stepPhaseMachine(clampedDt, elapsed);
     interaction?.update(clampedDt, elapsed);
   };
 
@@ -1027,6 +1041,8 @@ export function createAutonomyRuntime(
       bridgeWaterway: state.personality.bridgeWaterway,
     },
     step: state.step,
+    chapter: state.chapter,
+    chapterLabel: getChapterLabel(state.chapter),
     phase: activeTask?.phase ?? 'idle',
     activeArtisan: activeTask?.decision.artisan ?? null,
     activeTarget: activeTask
@@ -1070,12 +1086,14 @@ export function createAutonomyRuntime(
     const stepSize = 0.05;
     let remaining = clampedSec;
     let simElapsed = 0;
+    manualAdvance = true;
     while (remaining > 1e-6) {
       const dt = Math.min(stepSize, remaining);
       simElapsed += dt;
       update(dt, simElapsed, isPageVisible);
       remaining -= dt;
     }
+    manualAdvance = false;
     return getSnapshot();
   };
 

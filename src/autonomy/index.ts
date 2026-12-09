@@ -79,3 +79,6 @@ export type {
   GroundLureState,
   ResolvedDropCell,
 } from './intervention';
+
+export { analyzeTownSpace, getTownFacings, isSpatiallyLegal, findTownSpaceViolations } from './spatial';
+export { getChapterLabel, getLandOpenRatio } from './chapters';

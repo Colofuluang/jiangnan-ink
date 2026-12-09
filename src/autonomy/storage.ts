@@ -1,3 +1,4 @@
+import { ChapterEvent, inferChapter, TownChapter } from './chapters';
 import {
   CELL_SIZE,
   Facing,
@@ -367,6 +368,26 @@ export function validateAutonomyPayload(raw: unknown): AutonomyState | null {
     recentDecisions.push(validated);
   }
 
+  // Additive v1 metadata: old saves are normalized in memory without replacing their world or PRNG.
+  if (raw.settled !== undefined && typeof raw.settled !== 'boolean') return null;
+  const chapter = raw.chapter === undefined ? inferChapter(raw.step) : raw.chapter;
+  if (typeof chapter !== 'number' || !Number.isInteger(chapter) || chapter < 1 || chapter > 5) return null;
+  const started = raw.chapterStartedAt === undefined ? 0 : raw.chapterStartedAt;
+  if (typeof started !== 'number' || !Number.isInteger(started) || started < 0 || started > raw.step) return null;
+  let events: ChapterEvent[] = [];
+  if (raw.chapterEvents === undefined) {
+    events = Array.from({ length: chapter }, (_, i) => ({ chapter: (i + 1) as TownChapter, step: 0 }));
+  } else {
+    if (!Array.isArray(raw.chapterEvents) || raw.chapterEvents.length !== chapter) return null;
+    let previousStep = -1;
+    for (const [i, event] of raw.chapterEvents.entries()) {
+      if (!isPlainObject(event) || hasForbiddenOwnKey(event) || event.chapter !== i + 1 ||
+        typeof event.step !== 'number' || !Number.isInteger(event.step) || event.step < 0 || event.step < previousStep || event.step > raw.step) return null;
+      events.push(Object.freeze({ chapter: event.chapter as TownChapter, step: event.step }));
+      previousStep = event.step;
+    }
+  }
+  if (events[0]?.step !== 0 || events[events.length - 1]?.step !== started) return null;
   return Object.freeze({
     version: AUTONOMY_SCHEMA_VERSION,
     seed: raw.seed,
@@ -374,6 +395,10 @@ export function validateAutonomyPayload(raw: unknown): AutonomyState | null {
     personality,
     step: raw.step,
     rngState: raw.rngState,
+    chapter: chapter as TownChapter,
+    chapterStartedAt: started,
+    settled: raw.settled === true,
+    chapterEvents: Object.freeze(events),
     world,
     cellCooldownUntil: Object.freeze(sanitizedCooldowns),
     lastRenovationStep: raw.lastRenovationStep,

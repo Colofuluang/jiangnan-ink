@@ -11,6 +11,7 @@ export interface AutonomyChronicleViewState {
   readonly timeOfDay: TimeOfDay;
   readonly waterwayLabel: string;
   readonly step: number;
+  readonly chapterLabel: string;
   readonly statusText: string;
   readonly audioEnabled: boolean;
   readonly inspirationActive: boolean;
@@ -382,6 +383,7 @@ export function createAutonomyChronicle(
 
     audioEnabled = state.audioEnabled;
     armedLureKind = state.armedLureKind;
+    titleEl.textContent = `水乡记事 · ${state.chapterLabel}`;
     metaEl.textContent = state.inspirationActive
       ? `${state.waterwayLabel} · 第 ${state.step} 记 · 灵感态`
       : `${state.waterwayLabel} · 第 ${state.step} 记`;

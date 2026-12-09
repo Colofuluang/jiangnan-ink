@@ -78,6 +78,30 @@ export function parseTownLayoutParam(
   return null;
 }
 
+const STREET_BUILDINGS = new Set(['house', 'teahouse', 'operaStage', 'watersideCorridor']);
+const STREET_PASSABLE = new Set(['none', 'willow', 'peach', 'stoneLantern', 'paifang']);
+function keepsGeneratorLane(world: JiangnanWorld, col: number, row: number, structure: CellStructure): boolean {
+  const footprint = getStructureFootprint(col, row, structure);
+  // Full footprints may never cover the front threshold of a previously placed street building.
+  if (!STREET_PASSABLE.has(structure.type)) for (const cell of world.cells) {
+    if (!STREET_BUILDINGS.has(cell.structure.type)) continue;
+    const f = cell.structure.facing ?? 'S';
+    const dc = f === 'E' ? 1 : f === 'W' ? -1 : 0, dr = f === 'S' ? 1 : f === 'N' ? -1 : 0;
+    for (const p of getStructureFootprint(cell.col, cell.row, cell.structure)) {
+      if (footprint.some(q => q.col === p.col + dc && q.row === p.row + dr)) return false;
+    }
+  }
+  if (STREET_BUILDINGS.has(structure.type)) {
+    const f = structure.facing ?? 'S';
+    const dc = f === 'E' ? 1 : f === 'W' ? -1 : 0, dr = f === 'S' ? 1 : f === 'N' ? -1 : 0;
+    for (const p of footprint) {
+      const front = getCell(world, p.col + dc, p.row + dr);
+      if (!front || (front.terrain !== 'water' && !STREET_PASSABLE.has(front.structure.type))) return false;
+    }
+  }
+  return true;
+}
+
 function tryPlace(
   world: JiangnanWorld,
   col: number,
@@ -90,7 +114,7 @@ function tryPlace(
     row: row + V2_GRID_OFFSET,
     structure,
   };
-  if (!canApply(world, action).ok) {
+  if (!keepsGeneratorLane(world, action.col, action.row, structure) || !canApply(world, action).ok) {
     return world;
   }
   return applyEdit(world, action);
@@ -188,7 +212,8 @@ function placeLonghouseRun(
   variant: HouseVariant,
 ): JiangnanWorld {
   let next = world;
-  for (const [col, row] of cells) {
+  for (const [index, [col, row]] of cells.entries()) {
+    if (index % 4 === 3) continue;
     next = tryPlace(next, col, row, {
       type: 'house',
       facing,

@@ -1,3 +1,5 @@
+import { chapterAllows, nextChapter } from './chapters';
+import { analyzeTownSpace, getTownFacings, isSpatiallyLegal } from './spatial';
 import {
   applyEdit,
   canApply,
@@ -149,6 +151,10 @@ export function createAutonomyState(options: CreateAutonomyOptions = {}): Autono
     personality,
     step: 0,
     rngState: (seed ^ 0x9e3779b9) >>> 0,
+    chapter: 1,
+    chapterStartedAt: 0,
+    settled: false,
+    chapterEvents: Object.freeze([{ chapter: 1 as const, step: 0 }]),
     world,
     cellCooldownUntil: Object.freeze({}),
     lastRenovationStep: -10,
@@ -287,6 +293,10 @@ export function stepAutonomy(
 } {
   const { world, personality, step } = state;
   const cells = world.cells;
+  const space = analyzeTownSpace(world);
+  const chapter = nextChapter(state);
+  const chapterEvents = chapter === state.chapter ? state.chapterEvents : Object.freeze([...state.chapterEvents, Object.freeze({ chapter, step: step + 1 })]);
+  const progressState = { chapter, chapterEvents, chapterStartedAt: chapter === state.chapter ? state.chapterStartedAt : step + 1 };
   const totalCells = GRID_COLS * GRID_ROWS;
 
   // 1. Single O(1600) scan to build fast local spatial indices
@@ -397,7 +407,8 @@ export function stepAutonomy(
 
   const landRatio = landOccupied / Math.max(1, landTotal);
   const waterRatio = waterOccupied / Math.max(1, waterTotal);
-  const allowNewLandBuild = landRatio < 0.56;
+  const settled = state.settled || (chapter === 5 && landRatio >= 0.50);
+  const allowNewLandBuild = !settled && landRatio < 0.50;
   const allowNewWaterBuild = waterRatio < 0.135;
 
   // Personality-modulated soft targets (keeping heavy decoration density within Step 31 perf budget)
@@ -439,7 +450,20 @@ export function stepAutonomy(
       (context.dropFocus || context.lure || context.inspirationActive),
   );
   const pushCandidate = (rawCandidate: CandidateAction): void => {
+    if (!chapterAllows(chapter, rawCandidate.structure, rawCandidate.kind)) return;
+    if (!isSpatiallyLegal(world, rawCandidate, space)) return;
+    const landCost = getStructureFootprint(rawCandidate.col, rawCandidate.row, rawCandidate.structure)
+      .filter(p => cells[idxOf(p.col, p.row)]?.terrain !== 'water').length;
+    const previousCost = rawCandidate.kind === 'build' ? 0 : getStructureFootprint(rawCandidate.col, rawCandidate.row, cells[idxOf(rawCandidate.col, rawCandidate.row)]!.structure)
+      .filter(p => cells[idxOf(p.col, p.row)]?.terrain !== 'water').length;
+    const additionalLand = landCost - previousCost;
+    if (additionalLand > 0 && (landOccupied + additionalLand) / Math.max(1, landTotal) > 0.55) return;
     let c = rawCandidate;
+    if (chapter === 4) {
+      const t = rawCandidate.structure.type;
+      if (isGardenType(t)) c = { ...c, score: c.score + 2.4 };
+      else if (t === 'house' && rawCandidate.kind === 'build') c = { ...c, score: c.score - 1.5 };
+    }
     if (hasContext) {
       const bonus = computeInterventionScoreBonus(
         {
@@ -451,7 +475,7 @@ export function stepAutonomy(
         context,
       );
       if (bonus !== 0) {
-        c = { ...rawCandidate, score: rawCandidate.score + bonus };
+        c = { ...c, score: c.score + bonus };
       }
     }
     if (candidates.length < topLimit) {
@@ -648,14 +672,14 @@ export function stepAutonomy(
           (acc, d) => acc + (cells[idxOf(col + d.dc, row + d.dr)]!.terrain === 'islet' ? 1 : 0),
           0,
         );
-        if (pagodaCount === 0 && step >= 10 && isletNeighbors >= 3) {
+        if (pagodaCount === 0 && chapter === 5 && isletNeighbors >= 3) {
           pushCandidate({
             kind: 'build',
             col,
             row,
             structure: { type: 'pagoda', facing: 'S' },
             previousType: 'none',
-            score: 3.6 + pGarden * 0.4 + pBridge * 0.3,
+            score: 8.6 + pGarden * 0.4 + pBridge * 0.3,
             reason: '孤洲立塔',
           });
         } else if (pagodaCount >= 1 && willowPeachCount < maxWillowPeach && step >= 30) {
@@ -732,6 +756,12 @@ export function stepAutonomy(
           }
         }
 
+        if (chapter === 5 && st === 'house' && cell.structure.houseVariant !== 'cottage1F') {
+          const variant: HouseVariant = cell.structure.houseVariant === 'shopResidence' ? 'balcony2F' : 'shopResidence';
+          pushCandidate({ kind: 'renovate', col, row, structure: { ...cell.structure, houseVariant: variant },
+            previousType: st, score: 1.6 + pMarket * 1.4 + cellVitality * 0.3, reason: '老街修葺' });
+        }
+
         // 2) Prime waterfront balcony2F -> operaStage (rare, marketOpera driven)
         if (
           st === 'house' &&
@@ -757,7 +787,7 @@ export function stepAutonomy(
         }
 
         // 3) Retire-to-garden: dense house cluster -> serene bamboo/taihuRock/pavilion/willow/courtyardWall
-        if (st === 'house' && adjHouses >= 3 && houseCount >= 16) {
+        if (st === 'house' && adjHouses >= 2 && houseCount >= 16) {
           const gardenOptions: CellStructure[] = [];
           if (bambooCount < maxBamboo) gardenOptions.push({ type: 'bamboo' });
           if (rockCount < maxRocks) gardenOptions.push({ type: 'taihuRock' });
@@ -797,10 +827,11 @@ export function stepAutonomy(
       }
 
       // --- D. Empty stoneBank cell: new emergent construction ---
-      if (!allowNewLandBuild || reserved[idx]) continue;
+      if (!allowNewLandBuild || reserved[idx] || space.doors[idx] || (space.street[idx] && !space.gaps[idx])) continue;
 
       let waterCount = 0;
-      let primaryWaterFacing: Facing = FOUR_DIRS[(col + row) & 3]!.facing;
+      const spatialFacings = getTownFacings(world, col, row, space);
+      let primaryWaterFacing: Facing = spatialFacings[0] ?? 'S';
       let adjBridge = false;
       let bridgeFacing: Facing = 'S';
       for (let d = 0; d < 4; d += 1) {
@@ -955,27 +986,9 @@ export function stepAutonomy(
 
       // D6. Houses (cottage1F / balcony2F / shopResidence) with strict anti-long-box constraint!
       if (cellVitality > 0.25 || isWaterfront || adjHouses >= 1) {
-        // Choose facing: prefer water-facing, or turn facing naturally if ridge run would exceed 2
-        const preferredFacings: Facing[] = isWaterfront
-          ? [
-              primaryWaterFacing,
-              FOUR_DIRS[(FOUR_DIRS.findIndex((d) => d.facing === primaryWaterFacing) + 1) % 4]!.facing,
-            ]
-          : [
-              FOUR_DIRS[(col + row) % 4]!.facing,
-              FOUR_DIRS[(col + row + 1) % 4]!.facing,
-            ];
-
-        let chosenFacing: Facing | null = null;
-        let runLen = 99;
-        for (const f of preferredFacings) {
-          const candidateRun = computeSameFacingHouseRunIfPlaced(world, col, row, f);
-          // HARD CONSTRAINT: never allow >= 4 contiguous same-facing houses!
-          if (candidateRun <= 3 && candidateRun < runLen) {
-            chosenFacing = f;
-            runLen = candidateRun;
-          }
-        }
+        // Keep the shore/street direction; end a full street segment instead of twisting its next house.
+        const chosenFacing = spatialFacings.find(f => computeSameFacingHouseRunIfPlaced(world, col, row, f) <= 3) ?? null;
+        const runLen = chosenFacing ? computeSameFacingHouseRunIfPlaced(world, col, row, chosenFacing) : 0;
 
         if (chosenFacing !== null) {
           const vRoll = nextRand();
@@ -986,6 +999,7 @@ export function stepAutonomy(
             variant = vRoll < 0.58 ? 'cottage1F' : vRoll < 0.82 ? 'balcony2F' : 'shopResidence';
           }
 
+          if (chapter === 2) variant = 'cottage1F';
           // Strongly favor 1-2 cell runs; penalize 3-cell runs and overly crowded pockets
           const runPenalty = runLen === 3 ? 0.95 : 0;
           const clusterPenalty = adjHouses >= 4 ? 1.15 : adjHouses === 3 ? 0.35 : 0;
@@ -1138,7 +1152,7 @@ export function stepAutonomy(
 
   if (candidates.length === 0) {
     return {
-      nextState: Object.freeze({ ...state, rngState }),
+      nextState: Object.freeze({ ...state, ...progressState, settled, step: step + 1, rngState }),
       decision: null,
     };
   }
@@ -1171,7 +1185,7 @@ export function stepAutonomy(
   }
   if (!chosen) {
     return {
-      nextState: Object.freeze({ ...state, rngState }),
+      nextState: Object.freeze({ ...state, ...progressState, settled, step: step + 1, rngState }),
       decision: null,
     };
   }
@@ -1179,7 +1193,7 @@ export function stepAutonomy(
 
   if (nextWorld === world) {
     return {
-      nextState: Object.freeze({ ...state, rngState }),
+      nextState: Object.freeze({ ...state, ...progressState, settled, step: step + 1, rngState }),
       decision: null,
     };
   }
@@ -1213,6 +1227,8 @@ export function stepAutonomy(
   const nextState: AutonomyState = Object.freeze({
     ...state,
     step: nextStep,
+    ...progressState,
+    settled,
     rngState,
     world: nextWorld,
     cellCooldownUntil: Object.freeze(nextCooldowns),
@@ -1241,8 +1257,6 @@ export function runAutonomySteps(
     curr = nextState;
     if (decision) {
       decisions.push(decision);
-    } else {
-      break;
     }
   }
   return {

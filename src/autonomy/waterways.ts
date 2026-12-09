@@ -1,11 +1,5 @@
 import { createMulberry32 } from '../ai/localPoemEngine';
-import {
-  createBaseWorld,
-  GRID_COLS,
-  GRID_ROWS,
-  JiangnanWorld,
-  TerrainType,
-} from '../world/grid';
+import { createBaseWorld, GRID_COLS, GRID_ROWS, JiangnanWorld, TerrainType } from '../world/grid';
 import type { WaterwayArchetype } from './types';
 
 export interface WaterwayGeometryStats {
@@ -17,419 +11,55 @@ export interface WaterwayGeometryStats {
   readonly landComponents: readonly number[];
   readonly waterRatio: number;
 }
+const FOUR_DIRS: ReadonlyArray<readonly [number, number]> = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 
-const FOUR_DIRS: ReadonlyArray<readonly [number, number]> = [
-  [-1, 0],
-  [1, 0],
-  [0, -1],
-  [0, 1],
-];
-
-function inGrid(col: number, row: number): boolean {
-  return col >= 0 && col < GRID_COLS && row >= 0 && row < GRID_ROWS;
-}
-
-function idxOf(col: number, row: number): number {
-  return row * GRID_COLS + col;
-}
-
-/**
- * Carves a 1-cell (optionally 2-cell at bends) meandering water channel through the terrain buffer.
- */
-function carveChannel(
-  grid: TerrainType[],
-  points: ReadonlyArray<readonly [number, number]>,
-  widenEvery: number,
-): void {
-  for (let i = 0; i < points.length; i += 1) {
-    const [c, r] = points[i]!;
-    if (!inGrid(c, r)) continue;
-    grid[idxOf(c, r)] = 'water';
-    if (widenEvery > 0 && i > 2 && i < points.length - 3 && i % widenEvery === 0) {
-      const next = points[i + 1];
-      if (next) {
-        const dc = next[0] - c;
-        const dr = next[1] - r;
-        const wc = dr !== 0 ? c + 1 : c;
-        const wr = dc !== 0 ? r + 1 : r;
-        if (inGrid(wc, wr)) {
-          grid[idxOf(wc, wr)] = 'water';
-        }
-      }
-    }
-  }
-}
-
-/**
- * Generates an organic 4-connected meandering path from rowStart to rowEnd (or colStart to colEnd).
- */
-function buildMeanderVertical(
-  baseCol: number,
-  rowStart: number,
-  rowEnd: number,
-  amp: number,
-  freq: number,
-  phase: number,
-): Array<readonly [number, number]> {
-  const pts: Array<readonly [number, number]> = [];
-  let prevCol: number | null = null;
-  for (let row = rowStart; row <= rowEnd; row += 1) {
-    const t = (row - rowStart) / Math.max(1, rowEnd - rowStart);
-    const col = Math.max(
-      5,
-      Math.min(
-        GRID_COLS - 6,
-        Math.round(baseCol + Math.sin(t * Math.PI * freq + phase) * amp),
-      ),
-    );
-    if (prevCol !== null && prevCol !== col) {
-      const step = col > prevCol ? 1 : -1;
-      for (let c: number = prevCol; c !== col; c += step) {
-        pts.push([c, row - 1]);
-      }
-    }
-    pts.push([col, row]);
-    prevCol = col;
-  }
-  return pts;
-}
-
-function buildMeanderHorizontal(
-  baseRow: number,
-  colStart: number,
-  colEnd: number,
-  amp: number,
-  freq: number,
-  phase: number,
-): Array<readonly [number, number]> {
-  const pts: Array<readonly [number, number]> = [];
-  let prevRow: number | null = null;
-  for (let col = colStart; col <= colEnd; col += 1) {
-    const t = (col - colStart) / Math.max(1, colEnd - colStart);
-    const row = Math.max(
-      5,
-      Math.min(
-        GRID_ROWS - 6,
-        Math.round(baseRow + Math.sin(t * Math.PI * freq + phase) * amp),
-      ),
-    );
-    if (prevRow !== null && prevRow !== row) {
-      const step = row > prevRow ? 1 : -1;
-      for (let r: number = prevRow; r !== row; r += step) {
-        pts.push([col - 1, r]);
-      }
-    }
-    pts.push([col, row]);
-    prevRow = row;
-  }
-  return pts;
-}
-
-/**
- * Places a classic organic 5-cell river islet surrounded by a clear water moat.
- */
-function placeDistantIslet(grid: TerrainType[], centerCol: number, centerRow: number): void {
-  // Ensure a 2-cell water moat around the islet so it stays a true distant islet
-  for (let dr = -3; dr <= 3; dr += 1) {
-    for (let dc = -3; dc <= 3; dc += 1) {
-      const c = centerCol + dc;
-      const r = centerRow + dr;
-      if (!inGrid(c, r)) continue;
-      if (Math.abs(dc) + Math.abs(dr) <= 3) {
-        grid[idxOf(c, r)] = 'water';
-      }
-    }
-  }
-  const isletOffsets: ReadonlyArray<readonly [number, number]> = [
-    [0, 0],
-    [-1, 0],
-    [1, 0],
-    [0, -1],
-    [0, 1],
-  ];
-  for (const [dc, dr] of isletOffsets) {
-    const c = centerCol + dc;
-    const r = centerRow + dr;
-    if (inGrid(c, r)) {
-      grid[idxOf(c, r)] = 'islet';
-    }
-  }
-}
-
-/**
- * Removes tiny detached stoneBank fragments and keeps at most `maxComponents` coherent peninsulas.
- */
-function pruneTinyLandFragments(grid: TerrainType[], maxComponents = 2, minCells = 24): void {
-  const visited = new Uint8Array(GRID_COLS * GRID_ROWS);
-  const components: Array<number[]> = [];
-
-  for (let i = 0; i < grid.length; i += 1) {
-    if (grid[i] !== 'stoneBank' || visited[i]) continue;
-    const comp: number[] = [];
-    const queue: number[] = [i];
-    visited[i] = 1;
-    for (let q = 0; q < queue.length; q += 1) {
-      const curr = queue[q]!;
-      comp.push(curr);
-      const col = curr % GRID_COLS;
-      const row = Math.floor(curr / GRID_COLS);
-      for (const [dc, dr] of FOUR_DIRS) {
-        const nc = col + dc;
-        const nr = row + dr;
-        if (!inGrid(nc, nr)) continue;
-        const ni = idxOf(nc, nr);
-        if (!visited[ni] && grid[ni] === 'stoneBank') {
-          visited[ni] = 1;
-          queue.push(ni);
-        }
-      }
-    }
-    components.push(comp);
-  }
-
-  components.sort((a, b) => b.length - a.length);
-  for (let i = 0; i < components.length; i += 1) {
-    const comp = components[i]!;
-    if (i >= maxComponents || comp.length < minCells) {
-      for (const cellIdx of comp) {
-        grid[cellIdx] = 'water';
-      }
-    }
-  }
-
-  // Smooth out isolated 1-cell peninsulas sticking out on 3 sides of water (reduces jagged pixel noise)
-  for (let pass = 0; pass < 1; pass += 1) {
-    const toWater: number[] = [];
-    for (let row = 1; row < GRID_ROWS - 1; row += 1) {
-      for (let col = 1; col < GRID_COLS - 1; col += 1) {
-        const i = idxOf(col, row);
-        if (grid[i] !== 'stoneBank') continue;
-        let bankNeighbors = 0;
-        for (const [dc, dr] of FOUR_DIRS) {
-          if (grid[idxOf(col + dc, row + dr)] === 'stoneBank') bankNeighbors += 1;
-        }
-        if (bankNeighbors <= 1) {
-          toWater.push(i);
-        }
-      }
-    }
-    for (const i of toWater) {
-      grid[i] = 'water';
-    }
-  }
-}
-
-/**
- * Generates one of four natural Jiangnan waterway archetypes on the 40x40 grid.
- * Emphasizes coherent curving peninsulas + 1-2 cell meandering narrow water alleys +
- * clean ferry narrows + open outer harbor + a distant river islet.
- */
-export function generateWaterwayWorld(
-  archetype: WaterwayArchetype,
-  seed: number,
-): JiangnanWorld {
+/** Long reaches turn only at broad bends; every main-river cross-section stays two cells wide. */
+export function generateWaterwayWorld(archetype: WaterwayArchetype, seed: number): JiangnanWorld {
   const rng = createMulberry32((seed ^ 0x2f6e2b1) >>> 0);
-  const grid: TerrainType[] = new Array<TerrainType>(GRID_COLS * GRID_ROWS).fill('water');
-
-  const phaseA = rng() * Math.PI * 2;
-  const phaseB = rng() * Math.PI * 2;
-  const shiftX = Math.round((rng() - 0.5) * 2.2);
-  const shiftZ = Math.round((rng() - 0.5) * 2.2);
-  const flipX = rng() > 0.5 ? 1 : -1;
-
-  // Step 1: Sculpt organic outer peninsula silhouette (strictly non-rectangular)
-  const cx = 19.5 + shiftX * 0.5;
-  const cz = 19.5 + shiftZ * 0.5;
-
-  for (let row = 4; row <= GRID_ROWS - 5; row += 1) {
-    for (let col = 4; col <= GRID_COLS - 5; col += 1) {
-      const dx = (col - cx) / 13.4;
-      const dz = (row - cz) / 12.8;
-      const angle = Math.atan2(dz, dx);
-      const organicRadius =
-        1.0 +
-        0.12 * Math.sin(angle * 2 + phaseA) +
-        0.08 * Math.cos(angle * 3 + phaseB) +
-        0.05 * Math.sin(angle * 5 - phaseA);
-      const dist = Math.hypot(dx, dz);
-
-      if (archetype === 'clearLakeIslet') {
-        // Crescent / horseshoe peninsula wrapping a calm inner lake
-        const lakeCx = cx + flipX * 2.0;
-        const lakeCz = cz - 0.6;
-        const ldx = (col - lakeCx) / 5.0;
-        const ldz = (row - lakeCz) / 4.6;
-        const lakeDist = Math.hypot(ldx, ldz) - 0.08 * Math.sin(Math.atan2(ldz, ldx) * 3 + phaseB);
-        // Open southern harbor mouth into the lake
-        const harborMouth =
-          row >= Math.round(cz + 3) && Math.abs(col - (lakeCx + flipX * 1.5)) <= 1.8;
-        if (dist <= organicRadius * 1.18 && lakeDist >= 0.94 && !harborMouth) {
-          grid[idxOf(col, row)] = 'stoneBank';
-        }
-      } else {
-        // Organic broad landmass before carving natural canals & harbor bays
-        if (dist <= organicRadius * 1.02) {
-          grid[idxOf(col, row)] = 'stoneBank';
-        }
-      }
-    }
+  const grid: TerrainType[] = new Array(GRID_COLS * GRID_ROWS).fill('water');
+  const shift = Math.floor(rng() * 3) - 1;
+  const flip = rng() < 0.5 ? -1 : 1;
+  const bank = (c: number, r: number, t: TerrainType): void => {
+    if (c >= 0 && r >= 0 && c < GRID_COLS && r < GRID_ROWS) grid[r * GRID_COLS + c] = t;
+  };
+  const center = (r: number): number => 19 + shift + flip * (r < 14 ? -1 : r < 25 ? 0 : 1);
+  for (let r = 6; r <= 33; r++) {
+    const inset = r < 8 || r > 31 ? 2 : r < 10 || r > 29 ? 1 : 0;
+    for (let c = center(r) - 12 + inset; c <= center(r) + 13 - inset; c++) bank(c, r, 'stoneBank');
   }
-
-  // Step 2: Carve outer open harbor cove (south-west or south-east) for long timber piers & boats
-  const harborCol = Math.round(cx - flipX * 6.5);
-  const harborRow = Math.round(cz + 9.2);
-  for (let row = harborRow - 3; row <= GRID_ROWS - 2; row += 1) {
-    for (let col = harborCol - 4; col <= harborCol + 4; col += 1) {
-      if (!inGrid(col, row)) continue;
-      if (Math.hypot((col - harborCol) / 4.2, (row - harborRow) / 3.4) <= 1.0) {
-        grid[idxOf(col, row)] = 'water';
-      }
-    }
+  for (let r = 4; r <= 35; r++) {
+    const c = center(r);
+    for (let x = Math.min(c, center(r - 1)); x <= Math.max(c, center(r - 1)) + 1; x++) bank(x, r, 'water');
+    // A two-row elbow preserves the two-cell navigable corridor through every turn.
+    if (center(r + 1) !== c) for (let x = Math.min(c, center(r + 1)); x <= Math.max(c, center(r + 1)) + 1; x++) bank(x, r, 'water');
   }
-
-  // Step 3: Carve archetype-specific meandering 1-2 cell narrow water alleys & ferry narrows
-  if (archetype === 'windingCanal') {
-    const mainCanal = buildMeanderVertical(
-      Math.round(cx + flipX * 0.5),
-      4,
-      GRID_ROWS - 5,
-      2.6 * flipX,
-      1.75,
-      phaseA * 0.5,
-    );
-    carveChannel(grid, mainCanal, 8);
-
-    // Side meandering narrow water-alley cove cutting partway into the larger peninsula (no severance)
-    const branchRow = Math.round(cz - 1.5 + (rng() - 0.5) * 3);
-    const branchStart = flipX > 0 ? Math.round(cx + 1) : Math.round(cx - 8);
-    const branchEnd = flipX > 0 ? Math.round(cx + 8) : Math.round(cx - 1);
-    const sideAlley = buildMeanderHorizontal(branchRow, branchStart, branchEnd, 1.3, 1.4, phaseB);
-    carveChannel(grid, sideAlley, 0);
-
-    placeDistantIslet(grid, Math.round(cx + flipX * 11), Math.round(cz - 10));
-  } else if (archetype === 'twinStreams') {
-    // Two meandering 1-cell streams converging into a central inner bay and flowing south to the harbor
-    const mergeCol = Math.round(cx);
-    const mergeRow = Math.round(cz + 1);
-
-    // West stream (from NW outer water to central bay)
-    const westStream: Array<readonly [number, number]> = [];
-    for (let step = 0; step <= 14; step += 1) {
-      const t = step / 14;
-      const c = Math.round(cx - 9 + t * 9 + Math.sin(t * Math.PI * 1.5 + phaseA) * 1.2);
-      const r = Math.round(cz - 11 + t * 12);
-      westStream.push([c, r]);
-      if (step > 0) {
-        const prev = westStream[westStream.length - 2]!;
-        if (prev[0] !== c && prev[1] !== r) westStream.push([prev[0], r]);
+  const branch = (side: number, start: number, end: number, junction: number): void => {
+    // One narrow parallel water alley divides a broad bank into two 4–6-cell-deep street blocks.
+    // Both tips stop inside the bank, preserving one coherent peninsula on each river bank.
+    for (let r = start; r <= end; r++) {
+      const c = center(r) + side * 6 + (side > 0 ? 1 : 0);
+      bank(c, r, 'water');
+      if (r > start) {
+        const previous = center(r - 1) + side * 6 + (side > 0 ? 1 : 0);
+        for (let x = Math.min(c, previous); x <= Math.max(c, previous); x++) bank(x, r, 'water');
       }
     }
-    carveChannel(grid, westStream, 0);
-
-    // East stream (curving inlet from NE into central bay, stopping 2 cells inside north edge so northern peninsula stays cohesive)
-    const eastStream: Array<readonly [number, number]> = [];
-    for (let step = 0; step <= 10; step += 1) {
-      const t = step / 10;
-      const c = Math.round(cx + 7 - t * 7 + Math.cos(t * Math.PI * 1.4 + phaseB) * 1.1);
-      const r = Math.round(cz - 6 + t * 7);
-      eastStream.push([c, r]);
-      if (step > 0) {
-        const prev = eastStream[eastStream.length - 2]!;
-        if (prev[0] !== c && prev[1] !== r) eastStream.push([c, prev[1]]);
-      }
-    }
-    carveChannel(grid, eastStream, 0);
-
-    // Central bay (2x2 confluence) + southern outlet canal
-    for (let dr = 0; dr <= 1; dr += 1) {
-      for (let dc = -1; dc <= 0; dc += 1) {
-        if (inGrid(mergeCol + dc, mergeRow + dr)) {
-          grid[idxOf(mergeCol + dc, mergeRow + dr)] = 'water';
-        }
-      }
-    }
-    const outlet = buildMeanderVertical(mergeCol, mergeRow + 1, GRID_ROWS - 4, 1.5 * flipX, 1.2, phaseB);
-    carveChannel(grid, outlet, 6);
-
-    placeDistantIslet(grid, Math.round(cx + flipX * 10), Math.round(cz + 10));
-  } else if (archetype === 'clearLakeIslet') {
-    // Carve three 1-cell narrow water alleys piercing the crescent peninsula shoulders into the clear lake
-    const westAlley = buildMeanderHorizontal(
-      Math.round(cz - 2),
-      5,
-      Math.round(cx - flipX * 2),
-      1.3,
-      1.5,
-      phaseA,
-    );
-    carveChannel(grid, westAlley, 0);
-
-    const northAlley = buildMeanderVertical(
-      Math.round(cx - flipX * 3),
-      5,
-      Math.round(cz - 4),
-      1.2,
-      1.3,
-      phaseB,
-    );
-    carveChannel(grid, northAlley, 0);
-
-    const southAlley = buildMeanderHorizontal(
-      Math.round(cz + 5),
-      Math.round(cx - 10),
-      Math.round(cx + 1),
-      1.1,
-      1.3,
-      phaseA + 0.8,
-    );
-    carveChannel(grid, southAlley, 0);
-
-    // Prominent 5-cell islet inside the clear lake
-    placeDistantIslet(grid, Math.round(cx + flipX * 2), Math.round(cz - 1));
-  } else {
-    // canalNetwork: primary meandering N-S canal + two non-severing meandering 1-cell side creeks (港汊)
-    const mainCanal = buildMeanderVertical(
-      Math.round(cx - flipX * 0.5),
-      4,
-      GRID_ROWS - 5,
-      2.1 * flipX,
-      1.9,
-      phaseA,
-    );
-    carveChannel(grid, mainCanal, 0);
-
-    const westCreek = buildMeanderHorizontal(
-      Math.round(cz - 3),
-      Math.round(cx - 8),
-      Math.round(cx - 1),
-      1.2,
-      1.4,
-      phaseB,
-    );
-    carveChannel(grid, westCreek, 0);
-
-    const eastCreek = buildMeanderHorizontal(
-      Math.round(cz + 3),
-      Math.round(cx + 1),
-      Math.round(cx + 8),
-      1.2,
-      1.4,
-      phaseA + 1.1,
-    );
-    carveChannel(grid, eastCreek, 0);
-
-    placeDistantIslet(grid, Math.round(cx + flipX * 11), Math.round(cz - 9));
+    const c = center(junction);
+    for (let x = side < 0 ? c - 6 : c + 1; x <= (side < 0 ? c : c + 7); x++) bank(x, junction, 'water');
+  };
+  if (archetype === 'windingCanal') { branch(-flip, 9, 29, 17); branch(flip, 11, 30, 25); }
+  else if (archetype === 'twinStreams') { branch(-flip, 9, 28, 13); branch(flip, 10, 30, 23); }
+  else if (archetype === 'canalNetwork') { branch(-1, 9, 30, 16); branch(1, 9, 30, 27); }
+  else {
+    for (let r = 17; r <= 22; r++) for (let c = center(r) - 2; c <= center(r) + 3; c++) bank(c, r, 'water');
+    branch(-flip, 9, 29, 12); branch(flip, 10, 30, 27);
   }
-
-  // Step 4: Clean up tiny detached fragments so land remains 1-2 coherent curving peninsulas
-  pruneTinyLandFragments(grid, 2, 24);
-
-  return createBaseWorld((col, row) => grid[idxOf(col, row)] ?? 'water');
+  const ic = archetype === 'clearLakeIslet' ? center(20) : 29 + shift;
+  const ir = archetype === 'clearLakeIslet' ? 20 : 3;
+  for (const [dc, dr] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) bank(ic + dc!, ir + dr!, 'islet');
+  return createBaseWorld((c, r) => grid[r * GRID_COLS + c] ?? 'water');
 }
 
-/**
- * Analyzes waterway connectivity, narrow water alleys, ferry narrows, and peninsula coherence.
- */
 export function analyzeWaterwayGeometry(world: JiangnanWorld): WaterwayGeometryStats {
   const { cols, rows, cells } = world;
   let waterCells = 0;

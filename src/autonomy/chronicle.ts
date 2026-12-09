@@ -1,3 +1,4 @@
+import { getChapterLabel } from './chapters';
 import { fnv1aHash } from '../ai/localPoemEngine';
 import { GRID_COLS, GRID_ROWS, StructureType } from '../world/grid';
 import {
@@ -17,7 +18,10 @@ export interface AutonomyChronicleEntry {
   readonly col: number;
   readonly row: number;
   readonly artisan: ArtisanRole | 'origin';
-  readonly kind: AutonomyDecisionKind | 'origin';
+  readonly kind: AutonomyDecisionKind | 'origin' | 'chapter';
+  readonly semanticKey?: string;
+  readonly count?: number;
+  readonly alternatives?: readonly string[];
   readonly tag: string;
   readonly text: string;
 }
@@ -166,12 +170,14 @@ export function createChronicleEntryFromDecision(
   const salt = `${decision.step}:${decision.col},${decision.row}:${decision.structure.type}`;
 
   let text: string;
+  let variants: readonly string[] = [];
   if (decision.kind === 'renovate') {
     const lines = [
       `老巷旧舍拆旧换新，${artisanLabel}搭竹架起成一座${name}。`,
       `${artisanLabel}拂去旧瓦，于原址翻造${name}，街巷气象一新。`,
       `烟火渐稠，旧屋退场，${artisanLabel}顺势新构${name}。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (decision.kind === 'retireToGarden') {
     const lines = [
@@ -179,6 +185,7 @@ export function createChronicleEntryFromDecision(
       `旧屋让路与清风，${artisanLabel}于巷隅点缀${name}，疏影横斜。`,
       `水镇不求满铺，${artisanLabel}化旧屋为${name}，院落更显清幽。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (
     decision.structure.type === 'archBridge' ||
@@ -190,18 +197,21 @@ export function createChronicleEntryFromDecision(
       `水巷收束处，${artisanLabel}合榫砌就${name}，桥影映入碧波。`,
       `一桥飞架窄水巷，${artisanLabel}落成${name}，桥头渐聚烟火。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (decision.structure.type === 'dock') {
     const lines = [
       `${artisanLabel}临深水打桩系缆，新开一座${name}，待乌篷停泊。`,
       `外港水阔，${artisanLabel}筑就${name}，水路往来由此贯通。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (decision.structure.type === 'pagoda') {
     const lines = [
       `远岸孤洲起高架，${artisanLabel}层层收分，终成${name}镇守水口。`,
       `孤洲之上竹架渐落，${artisanLabel}立起${name}，翘角飞檐入云端。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (
     decision.structure.type === 'teahouse' ||
@@ -211,6 +221,7 @@ export function createChronicleEntryFromDecision(
       `桥畔街市渐熟，${artisanLabel}起杉木架落成${name}，引得邻里驻足。`,
       `${artisanLabel}临水构筑${name}，待暮色掌灯，便有茶香戏韵。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (decision.structure.type === 'house') {
     const lines = [
@@ -218,30 +229,35 @@ export function createChronicleEntryFromDecision(
       `粉墙黛瓦错落相接，${artisanLabel}沿巷添置${name}，渐成水乡人家。`,
       `杉木竹架揭去，${artisanLabel}筑就${name}，暖窗临水照青石。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (decision.structure.type === 'stoneLantern') {
     const lines = [
       `${artisanLabel}于水岸石阶旁立起${name}，入夜便添一星暖光。`,
       `青石雕琢成${name}，${artisanLabel}安于河埠转角照亮归舟。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (decision.structure.type === 'paifang') {
     const lines = [
       `${artisanLabel}跨青石街口立起${name}，坊巷格局由此分明。`,
       `四柱三间石坊落成，${artisanLabel}为水镇街口题立${name}。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else if (decision.structure.type === 'watersideCorridor') {
     const lines = [
       `${artisanLabel}临水架空起${name}，凭栏听雨，廊影随波微漾。`,
       `岸边添设一折${name}，${artisanLabel}细作卷棚与美人靠。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   } else {
     const lines = [
       `${artisanLabel}顺势留白，于水岸庭隅点缀${name}，满眼江南生机。`,
       `青苔岸旁，${artisanLabel}悉心布置${name}，与粉墙黛瓦相映成趣。`,
     ] as const;
+    variants = lines;
     text = pickVariant(lines, seed, salt);
   }
 
@@ -254,6 +270,15 @@ export function createChronicleEntryFromDecision(
     kind: decision.kind,
     tag,
     text,
+    alternatives: Object.freeze([...variants,
+      `${artisanLabel}循水街旧势，添置${name}，与近旁屋园相映。`,
+      `${name}于老街一隅落成，清风与烟火又得安处。`,
+      `顺着水势续成${name}，街坊景致渐次丰盈。`,
+      `此番营成${name}，仍留小巷通往河埠。`,
+      `${artisanLabel}收起墨斗，${name}已入水乡画卷。`,
+    ]),
+    semanticKey: `${decision.kind}:${decision.structure.type}:${decision.structure.houseVariant ?? ''}`,
+    count: 1,
   });
 }
 
@@ -264,16 +289,22 @@ export function buildChronicleHistory(
   state: AutonomyState,
   maxEntries: number = AUTONOMY_CHRONICLE_CAP,
 ): readonly AutonomyChronicleEntry[] {
-  const entries: AutonomyChronicleEntry[] = [];
-  for (let i = state.recentDecisions.length - 1; i >= 0; i -= 1) {
-    const d = state.recentDecisions[i]!;
-    entries.push(createChronicleEntryFromDecision(d, state.seed));
-    if (entries.length >= maxEntries - 1) {
-      break;
-    }
-  }
-  entries.push(createOriginChronicleEntry(state));
-  return Object.freeze(entries.slice(0, maxEntries));
+  let entries: readonly AutonomyChronicleEntry[] = [createOriginChronicleEntry(state)];
+  const milestones = createChapterChronicleEntries(state);
+  const events = [...state.recentDecisions.map(d => createChronicleEntryFromDecision(d, state.seed)), ...milestones]
+    .sort((a, b) => a.step - b.step || (a.kind === 'chapter' ? -1 : 1));
+  for (const entry of events) entries = prependChronicleEntry(entries, entry, maxEntries);
+  return entries;
+}
+
+export function createChapterChronicleEntries(state: AutonomyState): readonly AutonomyChronicleEntry[] {
+  const focus = findWaterwayFocusCell(state);
+  return state.chapterEvents.map(event => Object.freeze({
+    id: `chapter-${state.seed}-${event.chapter}`,
+    step: event.step, col: focus.col, row: focus.row,
+    artisan: 'origin' as const, kind: 'chapter' as const, tag: '新章',
+    text: getChapterLabel(event.chapter),
+  }));
 }
 
 export function prependChronicleEntry(
@@ -281,8 +312,23 @@ export function prependChronicleEntry(
   nextEntry: AutonomyChronicleEntry,
   maxEntries: number = AUTONOMY_CHRONICLE_CAP,
 ): readonly AutonomyChronicleEntry[] {
-  if (entries.length > 0 && entries[0]!.id === nextEntry.id) {
-    return entries;
-  }
-  return Object.freeze([nextEntry, ...entries].slice(0, maxEntries));
+  if (entries.some(entry => entry.id === nextEntry.id)) return entries;
+  const limit = Math.max(0, Math.trunc(maxEntries));
+  if (!limit) return Object.freeze([]);
+  const previous = entries[0];
+  const merging = previous && nextEntry.semanticKey && previous.semanticKey === nextEntry.semanticKey;
+  const rest = merging ? entries.slice(1) : entries;
+  let text = nextEntry.text;
+  const recentTexts = new Set(rest.slice(0, 6).map(entry => entry.text.replace(/（沿巷接续 \d+ 记）$/, '')));
+  if (recentTexts.has(text)) text = nextEntry.alternatives?.find(line => !recentTexts.has(line)) ?? text;
+  const count = merging ? (previous.count ?? 1) + (nextEntry.count ?? 1) : nextEntry.count;
+  const next = Object.freeze({ ...nextEntry, count, text: merging ? `${text}（沿巷接续 ${count} 记）` : text });
+  const combined = [next, ...rest];
+  // Honor small caller caps too; full history keeps all milestones plus the origin.
+  const pinned = combined.filter(entry => entry.id !== next.id && (entry.kind === 'chapter' || entry.kind === 'origin'));
+  const origin = pinned.find(entry => entry.kind === 'origin');
+  const priority = [...(origin ? [origin] : []), ...pinned.filter(entry => entry.kind === 'chapter')];
+  const protectedIds = new Set([next.id, ...priority.slice(0, limit - 1).map(entry => entry.id)]);
+  let regularBudget = limit - protectedIds.size;
+  return Object.freeze(combined.filter(entry => protectedIds.has(entry.id) || (entry.kind !== 'chapter' && entry.kind !== 'origin' && regularBudget-- > 0)).slice(0, limit));
 }
