@@ -8,6 +8,7 @@ export interface ControlBarState {
   season: Season;
   viewMode: ViewMode;
   buildMode: boolean;
+  readOnly?: boolean;
   lanternCount: number;
   sceneryFoundCount: number;
   sceneryTotalCount: number;
@@ -20,6 +21,7 @@ export interface ControlBarCallbacks {
   onReleaseLantern: () => void;
   onViewChange: (viewMode: ViewMode) => void;
   onToggleBuildMode: () => void;
+  onShareScroll: () => void;
   onOpenSceneryAlbum: () => void;
   onOpenPoemModal: () => void;
   onOpenPostcardModal: () => void;
@@ -225,6 +227,13 @@ export function createControlBar(
   postcardGroup.appendChild(postcardBtn);
   nav.appendChild(postcardGroup);
 
+  const shareGroup = createGroup();
+  const shareBtn = document.createElement('button');
+  shareBtn.type = 'button'; shareBtn.className = 'ink-btn ink-btn-share';
+  shareBtn.dataset.action = 'share-scroll'; shareBtn.textContent = '分享画卷';
+  bindClick(shareBtn, () => callbacks.onShareScroll());
+  shareGroup.appendChild(shareBtn);
+  nav.appendChild(shareGroup);
   container.appendChild(nav);
 
   // Global keyboard shortcuts with full IME & editable-field protection
@@ -300,6 +309,8 @@ export function createControlBar(
       btn.setAttribute('aria-pressed', String(active));
     }
 
+    buildBtn.disabled = state.readOnly ?? false;
+    buildBtn.title = state.readOnly ? '只读游览，复刻后可营造' : '';
     buildBtn.classList.toggle('is-active', state.buildMode);
     buildBtn.setAttribute('aria-pressed', String(state.buildMode));
 

@@ -1,3 +1,5 @@
+import { decodeShareHash, encodeShareHash } from './world/share';
+import { createShareScroll } from './ui/shareScroll';
 import * as THREE from 'three';
 import { STAGE_LAYOUT } from './scene/layout';
 import './style/base.css';
@@ -347,10 +349,16 @@ function bootstrap(): void {
     throw new Error('Missing #app root element');
   }
 
-  const params = new URLSearchParams(window.location.search);
+  // Even a malformed share opens an isolated fallback, never a visitor's writable save.
+  const shareRequested = window.location.hash.startsWith('#scroll');
+  const shared = shareRequested ? decodeShareHash(window.location.hash) : null;
+  const readOnly = shareRequested;
+  const returningFromShare = window.history.state?.jiangnanShareReturn === true;
+  if (returningFromShare) window.history.replaceState(null, '', window.location.href);
+  const params = new URLSearchParams(shareRequested ? '' : window.location.search);
   const rawCamParam = params.get('cam');
   const initialBuildMode =
-    params.get('build') === '1' || params.get('build') === 'true';
+    !readOnly && (params.get('build') === '1' || params.get('build') === 'true');
   const camName: CameraPresetName =
     rawCamParam !== null
       ? parseCameraPreset(rawCamParam)
@@ -363,12 +371,12 @@ function bootstrap(): void {
   const seedParam = params.get('seed');
   const rawSeasonParam = params.get('season');
   const hasSeasonParam = hasSeasonDebugParam(rawSeasonParam);
-  let season: Season = parseSeason(rawSeasonParam);
+  let season: Season = shared?.ok ? shared.ambience.season : parseSeason(rawSeasonParam);
   const rawFestivalParam = params.get('festival');
   const hasFestivalParam = hasFestivalDebugParam(rawFestivalParam);
   let festival: FestivalId = resolveActiveFestival(rawFestivalParam);
-  let timeOfDay: TimeOfDay = parseTimeOfDay(params.get('time'));
-  let weather: WeatherType = parseWeather(params.get('weather'));
+  let timeOfDay: TimeOfDay = shared?.ok ? shared.ambience.timeOfDay : parseTimeOfDay(params.get('time'));
+  let weather: WeatherType = shared?.ok ? shared.ambience.weather : parseWeather(params.get('weather'));
   let viewMode: ViewMode = camName === 'overview' ? 'overview' : 'bridge';
   let buildMode = initialBuildMode;
   const initialLanterns = parseLanternCount(params.get('lanterns'));
@@ -378,10 +386,10 @@ function bootstrap(): void {
   const initialPoemQuery = params.get('poem')?.trim() ?? '';
   const openPoemModalInitially = params.get('poemModal') === '1';
   const openPostcardInitially = params.get('postcard') === '1';
-  const sceneryDebugEnabled = parseSceneryDebugParam(window.location.search);
-  const scenerySession = loadSessionScenery(window.location.search);
+  const sceneryDebugEnabled = parseSceneryDebugParam(shareRequested ? '' : window.location.search);
+  const scenerySession = loadSessionScenery(shareRequested ? '' : window.location.search);
   const sceneryPersistAllowed = isSceneryPersistAllowed(
-    scenerySession.persistAllowed,
+    scenerySession.persistAllowed && !readOnly,
     townParam,
     peopleParam,
     rawSeasonParam,
@@ -424,7 +432,9 @@ function bootstrap(): void {
   container.appendChild(renderer.domElement);
 
   // Step 7: Data-driven JiangnanWorld + immutable History stack + TownBuilder
-  const initialLoad = resolveInitialWorld(townParam, seedParam);
+  const initialLoad = shareRequested
+    ? { world: shared?.ok ? shared.world : createDefaultTown(), source: 'default' as const, recoveredFromError: !shared?.ok }
+    : resolveInitialWorld(townParam, seedParam);
   let worldHistory: WorldHistory = createHistory(initialLoad.world);
 
   const cameraRig = createCameraRig(
@@ -646,7 +656,7 @@ function bootstrap(): void {
       {
         isInitialBaseline,
         seedFoundOnBaseline:
-          isInitialBaseline &&
+          isInitialBaseline && !readOnly && !returningFromShare &&
           scenerySession.source !== 'url-reset' &&
           townParam === null,
       },
@@ -709,6 +719,7 @@ function bootstrap(): void {
     persist: boolean,
     highlightCell?: { col: number; row: number },
   ): void => {
+    if (readOnly) return;
     worldHistory = nextHistory;
     townBuilder.rebuild(worldHistory.present, highlightCell);
     refreshSceneryState();
@@ -769,6 +780,7 @@ function bootstrap(): void {
       season,
       viewMode,
       buildMode,
+      readOnly,
       lanternCount: lanterns.getCount(),
       sceneryFoundCount: Object.keys(scenerySave.found).length,
       sceneryTotalCount: SCENERY_CATALOG.length,
@@ -817,6 +829,7 @@ function bootstrap(): void {
     lanterns.setTimeOfDay(timeOfDay);
     festivalSystem?.setTimeOfDay(timeOfDay);
     ambientAudio.setWeather(weather);
+    shareScroll.setTheme(timeOfDay);
     focusBar.setTheme(timeOfDay);
     poemInscription.setTheme(timeOfDay);
     poemModal.setTheme(timeOfDay);
@@ -939,11 +952,11 @@ function bootstrap(): void {
     },
   });
 
-  const isBuildInteractionBlocked = (): boolean => isAnyModalOpen() || focusOverlayOpen;
+  const isBuildInteractionBlocked = (): boolean => readOnly || isAnyModalOpen() || focusOverlayOpen;
   const isAnyModalOpen = (): boolean =>
     poemModal.isOpen() ||
     postcardModal.isOpen() ||
-    (sceneryAlbumModal?.isOpen() ?? false);
+    (sceneryAlbumModal?.isOpen() ?? false) || shareScroll.isConfirming();
 
   const playSoundForAction = (action: WorldEditAction): void => {
     if (action.kind === 'clearStructure') {
@@ -975,6 +988,7 @@ function bootstrap(): void {
     action: WorldEditAction,
     cell: { col: number; row: number },
   ): void => {
+    if (readOnly) return;
     const nextWorld = applyEdit(worldHistory.present, action);
     if (nextWorld === worldHistory.present) {
       return;
@@ -990,6 +1004,7 @@ function bootstrap(): void {
   };
 
   const handleStrokeStart = (): void => {
+    if (readOnly) return;
     inDragStroke = true;
     strokeBaseWorld = worldHistory.present;
     strokeWorkingWorld = worldHistory.present;
@@ -999,6 +1014,7 @@ function bootstrap(): void {
     action: WorldEditAction,
     cell: { col: number; row: number },
   ): void => {
+    if (readOnly) return;
     const current = strokeWorkingWorld ?? worldHistory.present;
     const nextWorld = applyEdit(current, action);
     if (nextWorld === current) {
@@ -1018,7 +1034,7 @@ function bootstrap(): void {
     if (base && finalWorld && finalWorld !== base) {
       worldHistory = pushHistory(worldHistory, finalWorld);
       refreshSceneryState();
-      if (!hasSeasonParam && !hasFestivalParam && townParam === null && peopleParam === null) {
+      if (!readOnly && !hasSeasonParam && !hasFestivalParam && townParam === null && peopleParam === null) {
         saveWorld(worldHistory.present);
       }
       grounding?.requestBake();
@@ -1031,6 +1047,7 @@ function bootstrap(): void {
   let generatedTownCounter = 0;
 
   const replaceWholeTown = (nextWorld: JiangnanWorld, notice?: string): void => {
+    if (readOnly) return;
     builderInput.cancelPickup();
     deferredCeremonies = [];
     syncHotspotsToResidents([]);
@@ -1080,6 +1097,7 @@ function bootstrap(): void {
   };
 
   const handleUndo = (): boolean => {
+    if (readOnly) return false;
     builderInput.cancelPickup();
     if (!canUndo(worldHistory)) {
       return false;
@@ -1092,6 +1110,7 @@ function bootstrap(): void {
   };
 
   const handleRedo = (): boolean => {
+    if (readOnly) return false;
     builderInput.cancelPickup();
     if (!canRedo(worldHistory)) {
       return false;
@@ -1104,6 +1123,7 @@ function bootstrap(): void {
   };
 
   const setBuildMode = (nextMode: boolean, animate = true): void => {
+    if (readOnly) return;
     if (nextMode === buildMode) {
       return;
     }
@@ -1520,6 +1540,32 @@ function bootstrap(): void {
     redo: handleRedo,
   };
 
+  const returnToMyScroll = (): void => {
+    // A one-load history flag prevents baseline scenery collection from mutating the album.
+    window.history.replaceState({ jiangnanShareReturn: true }, '', window.location.origin + window.location.pathname);
+    window.location.reload();
+  };
+  const shareScroll = createShareScroll(container, {
+    readonly: readOnly, valid: shared?.ok === true, timeOfDay,
+    onReturn: returnToMyScroll,
+    onClone: () => {
+      if (!readOnly || !shared?.ok) return false;
+      if (!saveWorld(shared.world)) {
+        shareScroll.notice('未能保存复刻画卷，原画卷与景谱均保留，请稍后重试');
+        return false;
+      }
+      returnToMyScroll();
+      return true;
+    },
+  });
+  if (shareRequested && shared && !shared.ok) {
+    shareScroll.notice('分享链接未能展开，已展示默认画卷；你的本地画卷未改动');
+  }
+  const handleHashChange = (): void => {
+    if (shareRequested || window.location.hash.startsWith('#scroll')) window.location.reload();
+  };
+  window.addEventListener('hashchange', handleHashChange);
+
   const controlBar = createControlBar(
     container,
     {
@@ -1528,6 +1574,7 @@ function bootstrap(): void {
       season,
       viewMode,
       buildMode,
+      readOnly,
       lanternCount: lanterns.getCount(),
       sceneryFoundCount: Object.keys(scenerySave.found).length,
       sceneryTotalCount: SCENERY_CATALOG.length,
@@ -1569,6 +1616,14 @@ function bootstrap(): void {
         }
         transitionToPreset(nextView, 1.05);
         syncControlBar();
+      },
+      onShareScroll: () => {
+        const result = encodeShareHash(worldHistory.present, { timeOfDay, weather, season });
+        if (!result.ok) {
+          shareScroll.notice(result.error === 'HASH_TOO_LONG' ? '这幅画卷细节较多，链接超过长度上限，请精简后再分享' : '画卷数据未通过检查，请恢复画卷后再分享');
+          return;
+        }
+        void shareScroll.copy(window.location.origin + window.location.pathname + result.hash);
       },
       onToggleBuildMode: () => {
         setBuildMode(!buildMode, true);
@@ -1772,6 +1827,8 @@ function bootstrap(): void {
     window.cancelAnimationFrame(rafId);
     deferredCeremonies = [];
     activeSceneryHotspots = [];
+    window.removeEventListener('hashchange', handleHashChange);
+    shareScroll.dispose();
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('beforeunload', handleUnload);
     renderer.domElement.removeEventListener('pointerdown', handleCanvasPointerDown);
