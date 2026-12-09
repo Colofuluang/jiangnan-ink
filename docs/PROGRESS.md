@@ -1,7 +1,7 @@
 # 项目进度存档：一隅江南（PROGRESS.md）
 
 > 最后更新：2026-12-09
-> 当前阶段：**Phase 8 v5.0 进行中（Step 31 已提交 `60cdded`；Step 32 已提交 `ed814e1`；Step 33 已提交 `d8f8a63`；Step 34 全部 6 张规定实拍图与 4 张补验图已由用户逐张验收通过并勾选 `PLAN.md`，本轮完成独立提交收尾；下一步：Step 35 自治江南 A｜半岛窄水巷水脉生成、城池性格基因与纯函数涌现决策引擎，须先重读文档并审 3 句话方案）**
+> 当前阶段：**Phase 8 v5.0 进行中（Step 31 已提交 `60cdded`；Step 32 已提交 `ed814e1`；Step 33 已提交 `d8f8a63`；Step 34 已提交 `a17d2e4`；Step 35 全部 3 套 150 步静态绘本演化快照与并排总览图已由用户逐张验收通过并勾选 `PLAN.md`，本轮完成独立提交收尾；下一步：Step 36 自治江南 B｜分工匠人造型与江南杉木竹篾施工棚架，须先重读文档并审 3 句话方案）**
 
 ## 一、架构转向说明与当前状态
 
@@ -148,8 +148,13 @@
       | `poemModal-DwbFsYp3.js` | 5,279 | **5,279** | 0 |
       | `vendor-three-addons-LRHcE0KI.js` | 3,889 | **3,889** | 0 |
 
-    - **验证、隔离与独立提交归档**：**16 项 GPU 专项检查**（合批实例验证、长屋分段、矮瓦烟口、炊烟单批/排除描边与接地/移屋跟随/清寂隐去/拆建与 `dispose()` 清理、四季冬雪、`staticBakes=1`、390×844 桥塔塔刹安全框）+**27 项实拍与 12 组调试/分享参数零写盘隔离检查**（覆盖 `?outline=0/1`、`?cam=overview`、`?time=dusk`、`?weather=rain`、`?season=winter`、`?focusProgress=0.05`、`?town=default/crossCanal`、新版 `#scroll=v2`、旧版 `#scroll=v1`、畸形 `#scroll=v2.bad`，0 次 `localStorage` 写盘，三套存档 `world:v3` / `scenery` / `autonomy:v1` 完整保留）+**16 项 Step 34 数据检查**全部通过，`consoleErrors = pageErrors = 0`；四项门禁 **`typecheck / lint（0 warning）/ 全量 npm test / build（0 体积警告）`**全绿；本次独立提交仅包含 Step 34 相关文件及已验收的 `docs/PLAN.md`、`docs/PROGRESS.md` 同内容快照，零 `._*` 混入、未触碰 `littlecity.io-main/`。
-- **下一步**：重读四份最新文档，针对 **Phase 8 Step 35（自治江南 A｜半岛窄水巷水脉生成、城池性格基因与纯函数涌现决策引擎）** 先提交 **3 句话方案**，待用户回复“开始”后实施；本轮仅完成 Step 34 收尾。
+    - **验证、隔离与独立提交归档**：**16 项 GPU 专项检查**（合批实例验证、长屋分段、矮瓦烟口、炊烟单批/排除描边与接地/移屋跟随/清寂隐去/拆建与 `dispose()` 清理、四季冬雪、`staticBakes=1`、390×844 桥塔塔刹安全框）+**27 项实拍与 12 组调试/分享参数零写盘隔离检查**（覆盖 `?outline=0/1`、`?cam=overview`、`?time=dusk`、`?weather=rain`、`?season=winter`、`?focusProgress=0.05`、`?town=default/crossCanal`、新版 `#scroll=v2`、旧版 `#scroll=v1`、畸形 `#scroll=v2.bad`，0 次 `localStorage` 写盘，三套存档 `world:v3` / `scenery` / `autonomy:v1` 完整保留）+**16 项 Step 34 数据检查**全部通过，`consoleErrors = pageErrors = 0`；四项门禁 **`typecheck / lint（0 warning）/ 全量 npm test / build（0 体积警告）`**全绿；已独立提交 **`a17d2e4`**，零 `._*` 混入、未触碰 `littlecity.io-main/`。
+  - **Step 35（自治江南 A｜半岛窄水巷水脉生成、城池性格基因与纯函数涌现决策引擎，已实拍验收通过，2026-12-09 收尾）**：
+    - **用户视觉验收**：用户已逐张通过 `.context/step35-shots/` 全部 **3 套 150 步静态绘本演化快照**（`01-windingCanal-marketOpera-150.png` 曲水穿镇×市井茶戏暮色、`02-clearLakeIslet-secludedGarden-150.png` 澄湖孤洲×隐逸园林晴昼、`03-twinStreams-bridgeWaterway-150.png` 双溪汇湾×百桥水运暮色）与并排总览图 `compare-three-autonomy-towns.png`，并已在 `docs/PLAN.md` 勾选 Step 35 与写入验收备注；完整记录见 `.context/step35-shots/ACCEPTANCE.md`。
+    - **零 DOM / 零 Three.js 纯函数涌现内核（`src/autonomy/`）**：新增 `types.ts`、`waterways.ts`、`planner.ts`、`storage.ts`、`index.ts`（静态扫描确认零 DOM、零 Three.js、零 `src/scenery` 作弊依赖）；`waterways.ts` 在 `40×40` 生成 4 类自然水文母型（曲水穿镇/双溪汇湾/澄湖孤洲/水网港汊），统一塑造连贯曲岸半岛（`1~2` 主连通块）+ 1~2 格蜿蜒窄水巷 + 渡口窄津 + 外港开阔水域 + 远岸 5 格孤洲；`planner.ts` 实现四类分工匠人（石匠/木匠/园丁/船夫）与连续性格基因权重向量、桥头/码头路径依赖、温度受控 Softmax 选址、防超长单调同向排屋硬约束（连续同向民居严格 `<= 3`）、带全局与单格冷却（`>= 60` 步）的原地拆旧翻新/退屋还园分叉，以及草苔/水面留白与重装饰密度软上限（零经济数值、零离线收益）；`storage.ts` 实现物理隔离的独立存档 `jiangnan-ink:autonomy:v1`（支持可注入 `StorageLike`、全字段白名单校验及坏 JSON / 越界格 / 非法枚举 / 原型污染安全回退）。
+    - **离线推演性能与性格分化实测（`tools/step35-data-check.mjs`）**：4 组 × 320 步共 **1,280 步**离线推演逐条独立回放 `canApply` 100% 合法、确定性逐字节复现，单步决策耗时均值 **`1.421 ms`**（中位数 `1.290 ms`、P95 `2.381 ms`，均 `< 3ms`），累计拆旧翻新 104 次、退屋还园 52 次零局部抖动；3 性格预设 × 4 种子 × 220 步均值显著分化——`marketOpera` 市井茶戏均值 **`81.75`**（翻新 `24.25`）、`secludedGarden` 园林均值 **`66.00`**（退屋还园 `17.25`）、`bridgeWaterway` 桥渡均值 **`15.50`**（对比另两组 `10.00`）。
+    - **按需动态分包、三存档零写盘与全线 Chunk 门禁**：`src/main.ts` 仅在 `?mode=autonomy` 时动态 `import('./autonomy')`，实测默认首页 `autonomyLoadedOnDefaultHome = false`、预览页 `autonomyLoadedOnPreview = true`；全线 9 个 JS chunk 均 **`< 500,000 B`**（0 体积警告），`autonomy` 独立 chunk **`29,059 B`**，主入口 `index` 仅 **`437,140 B`**（较 Step 34 `436,131 B` 仅 `+1,009 B`，余量 `62,860 B`）；实测 3 套 150 步快照与恶意超大参数 `?mode=autonomy&autonomyPreviewSteps=999999&waterway=bad&personality=hack` 均完成整数夹紧（`<= 300`）与枚举兜底，`Storage.setItem/removeItem/clear` 为 `0`、`world:v3` / `scenery` / `autonomy:v1` 三存档逐字节保留，`consoleErrors = pageErrors = 0`；四项门禁 `typecheck / lint（0 warning）/ 全量 npm test / build（0 体积警告）` 全绿，本次独立提交仅包含 Step 35 相关文件及已验收的 `docs/PLAN.md`、`docs/PROGRESS.md` 同内容快照，零 `._*` 混入、未触碰 `littlecity.io-main/`。
+- **下一步**：重读四份最新文档，针对 **Phase 8 Step 36（自治江南 B｜分工匠人造型与江南杉木竹篾施工棚架）** 先提交 **3 句话方案**，待用户回复“开始”后实施；本轮仅完成 Step 35 收尾。
 
 ---
 

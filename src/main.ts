@@ -246,6 +246,18 @@ declare global {
       ) => void;
       undo: () => boolean;
       redo: () => boolean;
+      getAutonomyPreviewStats: () => {
+        readonly seed: number;
+        readonly waterway: string;
+        readonly personality: {
+          readonly marketOpera: number;
+          readonly secludedGarden: number;
+          readonly bridgeWaterway: number;
+        };
+        readonly step: number;
+        readonly renovationCount: number;
+        readonly retireToGardenCount: number;
+      } | null;
     };
   }
 }
@@ -350,7 +362,7 @@ function resolveInitialWorld(
   };
 }
 
-function bootstrap(): void {
+async function bootstrap(): Promise<void> {
   const container = document.getElementById('app');
   if (!container) {
     throw new Error('Missing #app root element');
@@ -363,15 +375,18 @@ function bootstrap(): void {
   const returningFromShare = window.history.state?.jiangnanShareReturn === true;
   if (returningFromShare) window.history.replaceState(null, '', window.location.href);
   const params = new URLSearchParams(shareRequested ? '' : window.location.search);
+  const autonomyPreviewRequested = !shareRequested && params.get('mode') === 'autonomy';
   const rawCamParam = params.get('cam');
   const initialBuildMode =
-    !readOnly && (params.get('build') === '1' || params.get('build') === 'true');
+    !readOnly && !autonomyPreviewRequested && (params.get('build') === '1' || params.get('build') === 'true');
   const camName: CameraPresetName =
     rawCamParam !== null
       ? parseCameraPreset(rawCamParam)
       : initialBuildMode
         ? 'build'
-        : 'bridge';
+        : autonomyPreviewRequested
+          ? 'overview'
+          : 'bridge';
   const townParam = parseTownParam(params.get('town'));
   const peopleParam = parsePeopleParam(params.get('people'));
   const peopleCountParam = parsePeopleCountParam(params.get('peopleCount'));
@@ -393,9 +408,54 @@ function bootstrap(): void {
   const openPostcardInitially = params.get('postcard') === '1';
   const sceneryDebugEnabled = parseSceneryDebugParam(shareRequested ? '' : window.location.search);
   const sessionPersistAllowed = isWorldPersistAllowed(window.location.search, window.location.hash);
-  const initialLoad = shareRequested
-    ? { world: shared?.ok ? shared.world : createDefaultTown(), source: 'default' as const, recoveredFromError: !shared?.ok, migrationPending: false, scenerySourceSize: undefined }
-    : resolveInitialWorld(townParam, seedParam, sessionPersistAllowed);
+  let autonomyPreviewSummary: {
+    readonly seed: number;
+    readonly waterway: string;
+    readonly personality: {
+      readonly marketOpera: number;
+      readonly secludedGarden: number;
+      readonly bridgeWaterway: number;
+    };
+    readonly step: number;
+    readonly renovationCount: number;
+    readonly retireToGardenCount: number;
+  } | null = null;
+  let initialLoad: {
+    world: JiangnanWorld;
+    source: 'url-default' | 'url-empty' | 'url-showcase' | 'url-generated' | 'storage' | 'default';
+    recoveredFromError: boolean;
+    migrationPending?: boolean;
+    scenerySourceSize?: number;
+  };
+  if (autonomyPreviewRequested) {
+    const autonomyMod = await import('./autonomy');
+    const preview = autonomyMod.parseAutonomyPreviewParams(window.location.search);
+    const initialAutonomy = autonomyMod.createAutonomyState({
+      seed: preview?.seed ?? seedParam,
+      waterway: preview?.waterway,
+      personalityPreset: preview?.personalityPreset,
+    });
+    const evolved = autonomyMod.runAutonomySteps(initialAutonomy, preview?.steps ?? 0);
+    autonomyPreviewSummary = {
+      seed: evolved.finalState.seed,
+      waterway: evolved.finalState.waterway,
+      personality: evolved.finalState.personality,
+      step: evolved.finalState.step,
+      renovationCount: evolved.finalState.renovationCount,
+      retireToGardenCount: evolved.finalState.retireToGardenCount,
+    };
+    initialLoad = {
+      world: evolved.finalState.world,
+      source: 'url-generated',
+      recoveredFromError: false,
+      migrationPending: false,
+      scenerySourceSize: undefined,
+    };
+  } else if (shareRequested) {
+    initialLoad = { world: shared?.ok ? shared.world : createDefaultTown(), source: 'default', recoveredFromError: !shared?.ok, migrationPending: false, scenerySourceSize: undefined };
+  } else {
+    initialLoad = resolveInitialWorld(townParam, seedParam, sessionPersistAllowed);
+  }
   const worldPersistAllowed = sessionPersistAllowed && !initialLoad.migrationPending;
   const scenerySession = loadSessionScenery(shareRequested ? '' : window.location.search, undefined, undefined, undefined, initialLoad.scenerySourceSize);
   const sceneryPersistAllowed = isSceneryPersistAllowed(
@@ -1357,6 +1417,7 @@ function bootstrap(): void {
 
   // Expose town & build metrics + deterministic helpers for automated verification
   window.__JIANGNAN_DEBUG__ = {
+    getAutonomyPreviewStats: () => autonomyPreviewSummary,
     setOutlineEnabled: (enabled) => { inkOutline.setEnabled(enabled); renderFrame(); },
     getOutlineStats: inkOutline.getStats,
     getRenderingStats: () => ({
@@ -1923,4 +1984,4 @@ function bootstrap(): void {
   window.addEventListener('beforeunload', handleUnload);
 }
 
-bootstrap();
+void bootstrap();
