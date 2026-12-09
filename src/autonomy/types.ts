@@ -7,11 +7,17 @@ export const AUTONOMY_STORAGE_KEY = 'jiangnan-ink:autonomy:v1';
 export const AUTONOMY_PREVIEW_MAX_STEPS = 300;
 export const AUTONOMY_RECENT_DECISIONS_CAP = 24;
 
-export type WaterwayArchetype =
+export type ProceduralWaterwayArchetype =
   | 'windingCanal'
   | 'twinStreams'
   | 'clearLakeIslet'
   | 'canalNetwork';
+
+export type CustomWaterwayArchetype = 'blankWater' | 'blankBank';
+
+export type WaterwayArchetype =
+  | ProceduralWaterwayArchetype
+  | CustomWaterwayArchetype;
 
 export interface WaterwayArchetypeInfo {
   readonly id: WaterwayArchetype;
@@ -42,9 +48,33 @@ export const WATERWAY_ARCHETYPES: readonly WaterwayArchetypeInfo[] = Object.free
   }),
 ]);
 
+export const CUSTOM_WATERWAY_ARCHETYPES: readonly WaterwayArchetypeInfo[] = Object.freeze([
+  Object.freeze({
+    id: 'blankWater',
+    label: '净水自绘',
+    subtitle: '一纸澄波 · 筑岸塑洲由心而定',
+  }),
+  Object.freeze({
+    id: 'blankBank',
+    label: '素岸自绘',
+    subtitle: '一纸素岸 · 开河引渠随笔生镇',
+  }),
+]);
+
+export const ALL_WATERWAY_ARCHETYPES: readonly WaterwayArchetypeInfo[] = Object.freeze([
+  ...WATERWAY_ARCHETYPES,
+  ...CUSTOM_WATERWAY_ARCHETYPES,
+]);
+
 export const VALID_WATERWAY_ARCHETYPES: ReadonlySet<WaterwayArchetype> = new Set(
-  WATERWAY_ARCHETYPES.map((item) => item.id),
+  ALL_WATERWAY_ARCHETYPES.map((item) => item.id),
 );
+
+export function getWaterwayArchetypeInfo(id: WaterwayArchetype): WaterwayArchetypeInfo {
+  return (
+    ALL_WATERWAY_ARCHETYPES.find((item) => item.id === id) ?? WATERWAY_ARCHETYPES[0]!
+  );
+}
 
 export type ArtisanRole = 'stonemason' | 'carpenter' | 'gardener' | 'boatman';
 

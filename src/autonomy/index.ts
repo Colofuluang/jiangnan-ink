@@ -1,4 +1,5 @@
 export {
+  ALL_WATERWAY_ARCHETYPES,
   ARTISAN_SPECS,
   AUTONOMY_PREVIEW_MAX_STEPS,
   AUTONOMY_RECENT_DECISIONS_CAP,
@@ -6,7 +7,9 @@ export {
   AUTONOMY_STORAGE_KEY,
   clampAutonomyPreviewSteps,
   createCityPersonality,
+  CUSTOM_WATERWAY_ARCHETYPES,
   getArtisanForStructure,
+  getWaterwayArchetypeInfo,
   normalizeAutonomySeed,
   normalizePersonality,
   parseAutonomyPreviewParams,
@@ -27,7 +30,9 @@ export type {
   AutonomyPreviewParams,
   AutonomyState,
   CityPersonality,
+  CustomWaterwayArchetype,
   PersonalityPreset,
+  ProceduralWaterwayArchetype,
   WaterwayArchetype,
   WaterwayArchetypeInfo,
 } from './types';
@@ -82,3 +87,35 @@ export type {
 
 export { analyzeTownSpace, getTownFacings, isSpatiallyLegal, findTownSpaceViolations } from './spatial';
 export { getChapterLabel, getLandOpenRatio } from './chapters';
+export {
+  applySculptStroke,
+  applySculptWorldToAutonomyState,
+  diffWorlds,
+  enforceWorldStructuralIntegrity,
+  getExpandedStructureCells,
+  hasAnyLandCell,
+  interpolateGridLine,
+  previewSculptCell,
+  verifyWorldSculptLegality,
+} from './sculpt';
+export type {
+  SculptBrush,
+  SculptCellCoord,
+  SculptCellDiff,
+  SculptCellPreview,
+  SculptStrokeResult,
+} from './sculpt';
+export {
+  canRedoSculpt,
+  canUndoSculpt,
+  createSculptHistory,
+  pushSculptHistory,
+  redoSculptHistory,
+  SCULPT_HISTORY_LIMIT,
+  undoSculptHistory,
+} from './sculptHistory';
+export type {
+  SculptHistoryApplyResult,
+  SculptHistoryEntry,
+  SculptHistoryStack,
+} from './sculptHistory';

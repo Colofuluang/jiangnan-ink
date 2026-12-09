@@ -54,7 +54,8 @@ import type {
   AutonomyRuntimeSnapshot,
 } from './life/autonomyRuntime';
 import type { GroundLureKind } from './autonomy/intervention';
-import type { ArtisanRole } from './autonomy/types';
+import type { SculptBrush, SculptCellCoord } from './autonomy/sculpt';
+import type { ArtisanRole, CustomWaterwayArchetype } from './autonomy/types';
 import { createAtmosphere } from './scene/atmosphere';
 import {
   CameraPresetName,
@@ -293,6 +294,24 @@ declare global {
       placeAutonomyLure: (kind: GroundLureKind, col: number, row: number) => unknown;
       clearAutonomyLure: () => void;
       getAutonomyArtisanCell: (role: ArtisanRole) => { col: number; row: number } | null;
+      getActiveWorldSnapshot: () => JiangnanWorld;
+      getFreeHistorySerialized: () => string;
+      getOrbitControlsState: () => {
+        enabled: boolean;
+        enableRotate: boolean;
+        enablePan: boolean;
+        enableZoom: boolean;
+      };
+      setAutonomySculptMode: (enabled: boolean) => void;
+      setAutonomySculptBrush: (brush: SculptBrush) => void;
+      hoverAutonomySculpt: (col: number, row: number) => unknown;
+      paintAutonomySculpt: (cells: readonly SculptCellCoord[], brush?: SculptBrush) => unknown;
+      beginAutonomySculptDrag: (cells: readonly SculptCellCoord[], brush?: SculptBrush) => number;
+      cancelAutonomySculptDrag: () => boolean;
+      undoAutonomySculpt: () => boolean;
+      redoAutonomySculpt: () => boolean;
+      setAutonomyPaused: (paused: boolean) => void;
+      startBlankAutonomyWaterway: (kind: CustomWaterwayArchetype, seed?: number) => void;
       verifyAutonomyDispose: () => Promise<{
         geometriesBefore: number;
         geometriesPeak: number;
@@ -781,7 +800,7 @@ async function bootstrap(): Promise<void> {
     );
   };
 
-  const refreshSceneryState = (): void => {
+  const refreshSceneryState = (allowPersist = true): void => {
     const activeWorld = getActiveWorld();
     const t0 = performance.now();
     currentSceneHits = detectScenes(activeWorld, { timeOfDay, weather });
@@ -805,7 +824,7 @@ async function bootstrap(): Promise<void> {
     activeSceneIds = diff.nextActiveIds;
     sceneryBaselineInitialized = true;
 
-    if (diff.nextSave !== scenerySave) {
+    if (diff.nextSave !== scenerySave && allowPersist && scrollMode === 'free') {
       scenerySave = diff.nextSave;
       if (sceneryPersistAllowed) {
         saveScenerySave(scenerySave);
@@ -922,6 +941,9 @@ async function bootstrap(): Promise<void> {
       viewMode,
       buildMode,
       autonomyMode: scrollMode === 'autonomy',
+      sculptMode:
+        scrollMode === 'autonomy' &&
+        (autonomyRuntime?.getSnapshot().sculptMode ?? false),
       readOnly,
       lanternCount: lanterns.getCount(),
       sceneryFoundCount: Object.keys(scenerySave.found).length,
@@ -1811,6 +1833,59 @@ async function bootstrap(): Promise<void> {
     },
     getAutonomyArtisanCell: (role) =>
       autonomyRuntime?.getArtisanCell(role) ?? null,
+    getActiveWorldSnapshot: () => getActiveWorld(),
+    getFreeHistorySerialized: () => JSON.stringify(worldHistory),
+    getOrbitControlsState: () => ({
+      enabled: controls.enabled,
+      enableRotate: controls.enableRotate,
+      enablePan: controls.enablePan,
+      enableZoom: controls.enableZoom,
+    }),
+    setAutonomySculptMode: (enabled) => {
+      autonomyRuntime?.setSculptMode(enabled);
+      renderFrame();
+    },
+    setAutonomySculptBrush: (brush) => {
+      autonomyRuntime?.setSculptBrush(brush);
+      renderFrame();
+    },
+    hoverAutonomySculpt: (col, row) => {
+      const res = autonomyRuntime?.hoverSculptCellForTest(col, row) ?? null;
+      renderFrame();
+      return res;
+    },
+    paintAutonomySculpt: (cells, brush) => {
+      const res = autonomyRuntime?.paintSculptStrokeForTest(cells, brush) ?? null;
+      renderFrame();
+      return res;
+    },
+    beginAutonomySculptDrag: (cells, brush) => {
+      const n = autonomyRuntime?.beginSculptDragForTest(cells, brush) ?? 0;
+      renderFrame();
+      return n;
+    },
+    cancelAutonomySculptDrag: () => {
+      const ok = autonomyRuntime?.cancelSculptDragForTest() ?? false;
+      renderFrame();
+      return ok;
+    },
+    undoAutonomySculpt: () => {
+      const ok = autonomyRuntime?.undoSculpt() ?? false;
+      renderFrame();
+      return ok;
+    },
+    redoAutonomySculpt: () => {
+      const ok = autonomyRuntime?.redoSculpt() ?? false;
+      renderFrame();
+      return ok;
+    },
+    setAutonomyPaused: (p) => {
+      autonomyRuntime?.setPaused(p);
+    },
+    startBlankAutonomyWaterway: (kind, seed) => {
+      autonomyRuntime?.startBlankWaterway(kind, seed);
+      renderFrame();
+    },
     verifyAutonomyDispose: async () => {
       const mod = await loadAutonomyRuntimeModule();
       const geometriesBefore = renderer.info.memory.geometries;
@@ -1825,6 +1900,7 @@ async function bootstrap(): Promise<void> {
         fastMode: true,
         previewSearch: '',
         isGlobalShortcutBlocked: () => true,
+        setCameraOrbitLocked: () => {},
         onCommitWorld: () => {},
         onWorldReplaced: () => {},
         onFlyToCell: () => {},
@@ -1832,6 +1908,10 @@ async function bootstrap(): Promise<void> {
         onShareAutonomyScroll: () => {},
       });
       probe.setActive(true);
+      probe.setSculptMode(true);
+      probe.hoverSculptCellForTest(20, 20);
+      probe.paintSculptStrokeForTest([{ col: 20, row: 20 }], 'stoneBank');
+      probe.setSculptMode(false);
       probe.advanceSimulation(1.0, true);
       renderFrame();
       const geometriesPeak = renderer.info.memory.geometries;
@@ -1956,17 +2036,46 @@ async function bootstrap(): Promise<void> {
         fastMode: autonomyFast,
         previewSearch: autonomyPreviewRequested ? window.location.search : '',
         isGlobalShortcutBlocked: () => isAnyModalOpen() || focusOverlayOpen,
+        setCameraOrbitLocked: (locked) => {
+          controls.enableRotate = !locked;
+          controls.enablePan = !locked;
+          controls.enabled = true;
+          controls.enableZoom = true;
+        },
         onCommitWorld: (nextWorld, decision) => {
           if (scrollMode !== 'autonomy') return;
           townBuilder.rebuild(nextWorld, { col: decision.col, row: decision.row });
-          refreshSceneryState();
+          refreshSceneryState(false);
+        },
+        onSculptPreview: (previewWorld) => {
+          if (scrollMode !== 'autonomy') return;
+          inDragStroke = true;
+          townBuilder.rebuild(previewWorld);
+        },
+        onSculptCommit: (nextWorld) => {
+          if (scrollMode !== 'autonomy') return;
+          inDragStroke = false;
+          townBuilder.rebuild(nextWorld);
+          refreshSceneryState(false);
+        },
+        onSculptCancel: (restoredWorld) => {
+          if (scrollMode !== 'autonomy') return;
+          inDragStroke = false;
+          townBuilder.rebuild(restoredWorld);
+        },
+        onSculptModeChange: (activeSculpt) => {
+          if (activeSculpt) {
+            residentBubble.close();
+          }
+          syncControlBar();
         },
         onWorldReplaced: (nextWorld, reframe) => {
           if (scrollMode !== 'autonomy') return;
+          inDragStroke = false;
           deferredCeremonies = [];
           sceneryCeremony.clearQueue();
           townBuilder.rebuild(nextWorld);
-          refreshSceneryState();
+          refreshSceneryState(false);
           if (reframe) {
             cameraRig.reframeOrtho(computeBuiltContentBounds(nextWorld), 0.75);
           }
@@ -2118,6 +2227,10 @@ async function bootstrap(): Promise<void> {
         shareWorldScroll(getActiveWorld());
       },
       onToggleBuildMode: () => {
+        if (scrollMode === 'autonomy' && autonomyRuntime) {
+          autonomyRuntime.setSculptMode(!autonomyRuntime.getSnapshot().sculptMode);
+          return;
+        }
         setBuildMode(!buildMode, true);
       },
       onToggleAutonomyMode: () => {

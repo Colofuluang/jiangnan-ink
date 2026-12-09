@@ -81,7 +81,10 @@ function analyzeTerrainSpace(world: JiangnanWorld): TerrainSpace {
     if (c.terrain !== 'stoneBank') continue;
     if (shoreDistance[i] === 2) street[i] = 1;
     if (shoreDistance[i] === 1) {
-      const water = TOWN_DIRECTIONS.find(d => world.cells[(c.row + d.dr) * world.cols + c.col + d.dc]?.terrain === 'water');
+      const water = TOWN_DIRECTIONS.find(d => {
+        const nc = c.col + d.dc, nr = c.row + d.dr;
+        return nc >= 0 && nc < world.cols && nr >= 0 && nr < world.rows && world.cells[nr * world.cols + nc]?.terrain === 'water';
+      });
       if (water && (water.dc ? c.row : c.col) % 4 === 0) { gaps[i] = 1; street[i] = 1; }
     }
   }
@@ -141,7 +144,9 @@ export function getTownFacings(world: JiangnanWorld, col: number, row: number, s
   // An established street facade wins ties with a new turn at a river corner.
   result.sort((a, b) => {
     const score = (f: Facing): number => TOWN_DIRECTIONS.reduce((sum, d) => {
-      const neighbor = world.cells[(row + d.dr) * world.cols + col + d.dc];
+      const nc = col + d.dc, nr = row + d.dr;
+      if (nc < 0 || nc >= world.cols || nr < 0 || nr >= world.rows) return sum;
+      const neighbor = world.cells[nr * world.cols + nc];
       return sum + (neighbor?.structure.type === 'house' && neighbor.structure.facing === f ? 1 : 0);
     }, 0);
     return score(b) - score(a);

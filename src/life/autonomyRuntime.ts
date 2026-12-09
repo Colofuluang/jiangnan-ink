@@ -1,11 +1,13 @@
 import { getChapterLabel, TownChapter } from '../autonomy/chapters';
 import * as THREE from 'three';
 import { createAutonomyAudio } from '../audio/autonomyAudio';
+import { createSculptAudio } from '../audio/sculptAudio';
 import {
   AutonomyChronicleEntry,
   buildChronicleHistory,
   createChronicleEntryFromDecision,
   createChapterChronicleEntries,
+  createSculptChronicleEntry,
   prependChronicleEntry,
 } from '../autonomy/chronicle';
 import {
@@ -20,22 +22,48 @@ import {
   GROUND_LURE_SPECS,
   GroundLureKind,
   GroundLureState,
+  resolveArtisanDropCell,
   ResolvedDropCell,
   tickDropFocus,
   tickGroundLure,
 } from '../autonomy/intervention';
 import { createAutonomyState, runAutonomySteps, stepAutonomy } from '../autonomy/planner';
 import {
+  applySculptWorldToAutonomyState,
+  hasAnyLandCell,
+  SculptBrush,
+  SculptCellCoord,
+  SculptCellDiff,
+  SculptCellPreview,
+  SculptStrokeResult,
+} from '../autonomy/sculpt';
+import {
+  canRedoSculpt,
+  canUndoSculpt,
+  createSculptHistory,
+  pushSculptHistory,
+  redoSculptHistory,
+  SculptHistoryStack,
+  undoSculptHistory,
+} from '../autonomy/sculptHistory';
+import {
   AutonomyInteractionController,
   AutonomyInteractionVisualState,
   createAutonomyInteraction,
 } from './autonomyInteraction';
+import {
+  createSculptInteraction,
+  SculptInteractionController,
+  SculptVisualState,
+} from './sculptInteraction';
 import { loadAutonomyState, saveAutonomyState } from '../autonomy/storage';
 import {
   ARTISAN_SPECS,
   ArtisanRole,
   AutonomyDecision,
   AutonomyState,
+  CustomWaterwayArchetype,
+  getWaterwayArchetypeInfo,
   parseAutonomyPreviewParams,
   WATERWAY_ARCHETYPES,
   WaterwayArchetype,
@@ -62,6 +90,10 @@ import {
   createAutonomyChronicle,
 } from '../ui/autonomyChronicle';
 import {
+  createSculptToolbar,
+  SculptToolbarController,
+} from '../ui/sculptToolbar';
+import {
   CELL_SIZE,
   getCell,
   GRID_COLS,
@@ -86,10 +118,15 @@ export interface AutonomyRuntimeOptions {
   readonly fastMode: boolean;
   readonly previewSearch: string;
   readonly isGlobalShortcutBlocked: () => boolean;
+  readonly setCameraOrbitLocked?: (locked: boolean) => void;
   readonly onCommitWorld: (
     world: JiangnanWorld,
     decision: AutonomyDecision,
   ) => void;
+  readonly onSculptPreview?: (world: JiangnanWorld) => void;
+  readonly onSculptCommit?: (world: JiangnanWorld) => void;
+  readonly onSculptCancel?: (world: JiangnanWorld) => void;
+  readonly onSculptModeChange?: (sculptMode: boolean) => void;
   readonly onWorldReplaced: (world: JiangnanWorld, reframe: boolean) => void;
   readonly onFlyToCell: (col: number, row: number) => void;
   readonly onStampToFreeScroll: (world: JiangnanWorld) => void;
@@ -130,6 +167,14 @@ export interface AutonomyRuntimeSnapshot {
   readonly activeLure: GroundLureState | null;
   readonly dropFocus: ArtisanDropFocus | null;
   readonly interactionVisual: AutonomyInteractionVisualState;
+  readonly sculptMode: boolean;
+  readonly sculptBrush: SculptBrush;
+  readonly canUndoSculpt: boolean;
+  readonly canRedoSculpt: boolean;
+  readonly sculptHistoryDepth: number;
+  readonly paused: boolean;
+  readonly hasLand: boolean;
+  readonly sculptVisual: SculptVisualState;
 }
 
 export interface AutonomyRuntimeController {
@@ -149,8 +194,24 @@ export interface AutonomyRuntimeController {
   /** Deterministic helper for visual inspection / tests (zero localStorage writes in fast/preview mode). */
   advanceSimulation: (seconds: number, isPageVisible?: boolean) => AutonomyRuntimeSnapshot;
   setChronicleCollapsed: (collapsed: boolean) => void;
-  openChronicleConfirm: (kind: 'reset' | 'stamp' | null) => void;
+  openChronicleConfirm: (kind: 'reset' | 'stamp' | 'custom' | null) => void;
   selectChronicleEntry: (index: number) => AutonomyChronicleEntry | null;
+  setSculptMode: (enabled: boolean) => void;
+  setSculptBrush: (brush: SculptBrush) => void;
+  undoSculpt: () => boolean;
+  redoSculpt: () => boolean;
+  setPaused: (paused: boolean) => void;
+  startBlankWaterway: (kind: CustomWaterwayArchetype, nextSeed?: number) => void;
+  hoverSculptCellForTest: (col: number, row: number) => SculptCellPreview | null;
+  paintSculptStrokeForTest: (
+    cells: readonly SculptCellCoord[],
+    brushOverride?: SculptBrush,
+  ) => SculptStrokeResult;
+  beginSculptDragForTest: (
+    cells: readonly SculptCellCoord[],
+    brushOverride?: SculptBrush,
+  ) => number;
+  cancelSculptDragForTest: () => boolean;
   pickupArtisanForTest: (role: ArtisanRole) => boolean;
   hoverDropCellForTest: (col: number, row: number) => ResolvedDropCell | null;
   dropArtisanAtCellForTest: (col: number, row: number) => ResolvedDropCell | null;
@@ -200,9 +261,7 @@ const WATERWAY_ORDER: readonly WaterwayArchetype[] = WATERWAY_ARCHETYPES.map(
 );
 
 function getWaterwayLabel(archetype: WaterwayArchetype): string {
-  return (
-    WATERWAY_ARCHETYPES.find((w) => w.id === archetype)?.label ?? '曲水穿镇'
-  );
+  return getWaterwayArchetypeInfo(archetype).label;
 }
 
 function getScaffoldScaleForType(type: StructureType): ScaffoldScale {
@@ -296,8 +355,24 @@ function buildStatusLine(
     activeLure: GroundLureState | null;
     inspirationActive: boolean;
     customNotice: string | null;
+    sculptMode: boolean;
+    sculptBrush: SculptBrush;
+    paused: boolean;
+    hasLand: boolean;
   },
 ): string {
+  if (!extra.hasLand) {
+    return '澄波待绘 · 请先以「筑岸／塑洲」画出水岸，四匠随即登岸营城';
+  }
+  if (extra.sculptMode) {
+    const brushName =
+      extra.sculptBrush === 'water'
+        ? '开河（水面）'
+        : extra.sculptBrush === 'islet'
+          ? '塑洲（孤洲）'
+          : '筑岸（青石岸）';
+    return `治水中 · 当前「${brushName}」，左键连刷改道（滚轮可缩放，Esc 完成）`;
+  }
   if (extra.carryingArtisan) {
     const label = ARTISAN_SPECS[extra.carryingArtisan]?.label ?? '匠人';
     return `已拎起${label} · 点击心仪水岸投放（落水自动归岸，右键/Esc 取消）`;
@@ -308,6 +383,9 @@ function buildStatusLine(
   }
   if (extra.customNotice) {
     return extra.customNotice;
+  }
+  if (extra.paused) {
+    return '营城已暂停 · 四匠静候水畔，随时可治水或点击「继续营城」';
   }
   const inspirePrefix = extra.inspirationActive ? '灵感态 · ' : '';
   const lureSuffix = extra.activeLure
@@ -372,6 +450,12 @@ export function createAutonomyRuntime(
   let focusSessionDecisions: AutonomyDecision[] = [];
   let customNotice: string | null = null;
   let customNoticeTimer = 0;
+  let sculptMode = false;
+  let sculptBrush: SculptBrush = 'water';
+  let sculptHistory: SculptHistoryStack = createSculptHistory();
+  let sculptSeq = 0;
+  let paused = false;
+  let inSculptDrag = false;
 
   // Initialize isolated autonomy state
   const previewParams = parseAutonomyPreviewParams(options.previewSearch);
@@ -411,7 +495,9 @@ export function createAutonomyRuntime(
   scene.add(artisanPeople.lanternHaloMesh);
 
   const autonomyAudio = createAutonomyAudio(true);
+  const sculptAudio = createSculptAudio(true);
 
+  let hasLand = hasAnyLandCell(state.world);
   let bankAnchors = collectBankAnchors(state.world);
   const artisans: ArtisanAgent[] = ARTISAN_ORDER.map((role, idx) => {
     const anchor = bankAnchors[(idx * 7) % bankAnchors.length]!;
@@ -439,7 +525,7 @@ export function createAutonomyRuntime(
         y: agent.y,
         z: agent.z,
         yaw: agent.yaw,
-        visible: active,
+        visible: active && hasLand,
         artisanAction: 'idle',
         actionPhase: 0,
       },
@@ -470,6 +556,19 @@ export function createAutonomyRuntime(
   };
 
   let interaction: AutonomyInteractionController | null = null;
+  let sculptInteraction: SculptInteractionController | null = null;
+  let sculptToolbar: SculptToolbarController | null = null;
+
+  const syncSculptToolbar = (): void => {
+    if (disposed || !sculptToolbar) return;
+    sculptToolbar.syncState({
+      visible: active && sculptMode,
+      timeOfDay,
+      brush: sculptBrush,
+      canUndo: canUndoSculpt(sculptHistory),
+      canRedo: canRedoSculpt(sculptHistory),
+    });
+  };
 
   const syncChronicleUI = (): void => {
     if (disposed) return;
@@ -485,8 +584,13 @@ export function createAutonomyRuntime(
         activeLure,
         inspirationActive,
         customNotice,
+        sculptMode,
+        sculptBrush,
+        paused,
+        hasLand,
       }),
       audioEnabled: autonomyAudio.isEnabled(),
+      paused,
       inspirationActive,
       armedLureKind: interaction?.getArmedLureKind() ?? null,
       activeLureKind: activeLure?.kind ?? null,
@@ -496,15 +600,153 @@ export function createAutonomyRuntime(
 
   const syncArtisanVisibilityNow = (): void => {
     const carried = interaction?.getCarryingArtisan() ?? null;
+    const showGroup = active && hasLand;
+    artisanPeople.rootGroup.visible = showGroup;
+    artisanPeople.lanternHaloMesh.visible = showGroup;
     for (const agent of artisans) {
       artisanPeople.updatePose(agent.slotIndex, {
         x: agent.x,
         y: agent.y,
         z: agent.z,
         yaw: agent.yaw,
-        visible: active && agent.role !== carried,
+        visible: showGroup && agent.role !== carried,
       });
     }
+  };
+
+  const relocateArtisansForCurrentWorld = (): void => {
+    const hadLand = hasLand;
+    hasLand = hasAnyLandCell(state.world);
+    bankAnchors = collectBankAnchors(state.world);
+    if (!hasLand) {
+      syncArtisanVisibilityNow();
+      return;
+    }
+    artisans.forEach((agent, idx) => {
+      const curGrid = worldToGrid(state.world, agent.x, agent.z);
+      const curCell = curGrid ? getCell(state.world, curGrid.col, curGrid.row) : null;
+      if (!hadLand || !curCell || curCell.terrain === 'water') {
+        const resolved = curGrid
+          ? resolveArtisanDropCell(state.world, curGrid.col, curGrid.row)
+          : null;
+        if (resolved && resolved.terrain !== 'water') {
+          const wp = gridToWorld(state.world, resolved.col, resolved.row);
+          agent.x = wp.x;
+          agent.y = getSiteBaseY(state.world, resolved.col, resolved.row);
+          agent.z = wp.z;
+          agent.patrolTargetX = wp.x;
+          agent.patrolTargetZ = wp.z;
+          agent.patrolDwell = 0.8;
+        } else {
+          const anchor = bankAnchors[(idx * 7) % bankAnchors.length]!;
+          agent.x = anchor.x;
+          agent.y = anchor.y;
+          agent.z = anchor.z;
+          agent.patrolTargetX = anchor.x;
+          agent.patrolTargetZ = anchor.z;
+          agent.patrolDwell = 0.8;
+        }
+      }
+    });
+    syncArtisanVisibilityNow();
+  };
+
+  const cancelInFlightConstruction = (): void => {
+    if (activeTask) {
+      activeTask = null;
+      idleElapsed = 0;
+      scaffoldController.clear();
+    }
+  };
+
+  const commitSculptedWorld = (
+    nextWorld: JiangnanWorld,
+    diffs: readonly SculptCellDiff[],
+    chronicleMeta?: { readonly brush: SculptBrush; readonly evictedCount: number; readonly terrainChangedCount: number },
+  ): void => {
+    cancelInFlightConstruction();
+    state = applySculptWorldToAutonomyState(state, nextWorld, diffs);
+    relocateArtisansForCurrentWorld();
+    if (options.onSculptCommit) {
+      options.onSculptCommit(state.world);
+    } else {
+      options.onWorldReplaced(state.world, false);
+    }
+    if (chronicleMeta && diffs.length > 0) {
+      sculptSeq += 1;
+      const focus = diffs[Math.floor(diffs.length / 2)]!;
+      const entry = createSculptChronicleEntry(
+        chronicleMeta.brush,
+        chronicleMeta.terrainChangedCount,
+        chronicleMeta.evictedCount,
+        focus.col,
+        focus.row,
+        state.step,
+        sculptSeq,
+      );
+      chronicleEntries = prependChronicleEntry(chronicleEntries, entry);
+    }
+    if (persistAllowed) {
+      saveAutonomyState(state);
+    }
+    syncSculptToolbar();
+    syncChronicleUI();
+  };
+
+  const setSculptMode = (nextEnabled: boolean): void => {
+    if (disposed || sculptMode === nextEnabled) return;
+    sculptMode = nextEnabled;
+    if (sculptMode) {
+      // Mutual exclusion: return carried artisan & disarm ground lure when entering water sculpting
+      interaction?.cancelTransient();
+      interaction?.setArmedLureKind(null);
+    } else {
+      inSculptDrag = false;
+    }
+    sculptInteraction?.setActive(active && sculptMode);
+    options.onSculptModeChange?.(sculptMode);
+    syncSculptToolbar();
+    syncChronicleUI();
+  };
+
+  const setSculptBrush = (nextBrush: SculptBrush): void => {
+    if (disposed || sculptBrush === nextBrush) return;
+    sculptBrush = nextBrush;
+    sculptInteraction?.refreshHover();
+    syncSculptToolbar();
+    syncChronicleUI();
+  };
+
+  const undoSculpt = (): boolean => {
+    if (disposed || !canUndoSculpt(sculptHistory)) return false;
+    sculptInteraction?.cancelActiveStroke();
+    const res = undoSculptHistory(state.world, sculptHistory);
+    if (!res.applied) return false;
+    sculptHistory = res.stack;
+    commitSculptedWorld(res.world, res.diffs);
+    sculptAudio.playUndo();
+    showNotice('已撤销上一笔治水', 2.4);
+    syncChronicleUI();
+    return true;
+  };
+
+  const redoSculpt = (): boolean => {
+    if (disposed || !canRedoSculpt(sculptHistory)) return false;
+    sculptInteraction?.cancelActiveStroke();
+    const res = redoSculptHistory(state.world, sculptHistory);
+    if (!res.applied) return false;
+    sculptHistory = res.stack;
+    commitSculptedWorld(res.world, res.diffs);
+    sculptAudio.playCommit(sculptBrush);
+    showNotice('已重做治水笔触', 2.4);
+    syncChronicleUI();
+    return true;
+  };
+
+  const setPaused = (nextPaused: boolean): void => {
+    if (disposed || paused === nextPaused) return;
+    paused = nextPaused;
+    syncChronicleUI();
   };
 
   const resetWaterway = (
@@ -532,9 +774,13 @@ export function createAutonomyRuntime(
     dropFocus = null;
     customNotice = null;
     customNoticeTimer = 0;
+    inSculptDrag = false;
+    sculptHistory = createSculptHistory();
+    sculptInteraction?.cancelActiveStroke();
     interaction?.cancelTransient();
     interaction?.setArmedLureKind(null);
     scaffoldController.clear();
+    hasLand = hasAnyLandCell(state.world);
     bankAnchors = collectBankAnchors(state.world);
     artisans.forEach((agent, idx) => {
       const anchor = bankAnchors[(idx * 7) % bankAnchors.length]!;
@@ -546,12 +792,24 @@ export function createAutonomyRuntime(
       agent.patrolDwell = 0.6;
     });
     seedArtisanDescriptors();
+    syncArtisanVisibilityNow();
     chronicleEntries = buildChronicleHistory(state);
     if (persistAllowed) {
       saveAutonomyState(state);
     }
     options.onWorldReplaced(state.world, true);
+    syncSculptToolbar();
     syncChronicleUI();
+  };
+
+  const startBlankWaterway = (
+    kind: CustomWaterwayArchetype,
+    nextSeed?: number,
+  ): void => {
+    if (disposed) return;
+    resetWaterway(kind, nextSeed);
+    sculptBrush = kind === 'blankWater' ? 'stoneBank' : 'water';
+    setSculptMode(true);
   };
 
   const chronicleUI: AutonomyChronicleController = createAutonomyChronicle(
@@ -568,8 +826,13 @@ export function createAutonomyRuntime(
         activeLure: null,
         inspirationActive: false,
         customNotice: null,
+        sculptMode: false,
+        sculptBrush: 'water',
+        paused: false,
+        hasLand,
       }),
       audioEnabled: autonomyAudio.isEnabled(),
+      paused: false,
       inspirationActive: false,
       armedLureKind: null,
       activeLureKind: null,
@@ -582,6 +845,12 @@ export function createAutonomyRuntime(
       onResetWaterway: () => {
         resetWaterway();
       },
+      onStartBlankWaterway: (kind) => {
+        startBlankWaterway(kind);
+      },
+      onTogglePaused: () => {
+        setPaused(!paused);
+      },
       onStampToFreeScroll: () => {
         options.onStampToFreeScroll(state.world);
       },
@@ -590,9 +859,13 @@ export function createAutonomyRuntime(
       },
       onToggleAudio: (nextEnabled) => {
         autonomyAudio.setEnabled(nextEnabled);
+        sculptAudio.setEnabled(nextEnabled);
         syncChronicleUI();
       },
       onSelectLureKind: (kind) => {
+        if (kind !== null && sculptMode) {
+          setSculptMode(false);
+        }
         interaction?.setArmedLureKind(kind);
         syncChronicleUI();
       },
@@ -613,7 +886,8 @@ export function createAutonomyRuntime(
     getArtisans: () =>
       artisans.map((a) => ({ role: a.role, x: a.x, y: a.y, z: a.z })),
     getActiveLure: () => activeLure,
-    isInteractionBlocked: options.isGlobalShortcutBlocked,
+    isInteractionBlocked: () =>
+      options.isGlobalShortcutBlocked() || sculptMode || !hasLand,
     onPickupArtisan: (role) => {
       // Safety guard: if this artisan is mid-construction (not yet unveiled), clear transient scaffold so zero orphans remain.
       if (
@@ -674,6 +948,72 @@ export function createAutonomyRuntime(
       syncChronicleUI();
     },
   });
+
+  sculptInteraction = createSculptInteraction({
+    scene,
+    domElement: options.domElement,
+    getCamera: options.getCamera,
+    getWorld: () => state.world,
+    getBrush: () => sculptBrush,
+    isInteractionBlocked: () => options.isGlobalShortcutBlocked() || !active,
+    setCameraOrbitLocked: (locked) => {
+      options.setCameraOrbitLocked?.(locked);
+    },
+    onStrokeStart: () => {
+      inSculptDrag = true;
+    },
+    onStrokePreview: (previewWorld) => {
+      options.onSculptPreview?.(previewWorld);
+    },
+    onStrokeCommit: (result, brush) => {
+      inSculptDrag = false;
+      if (!result.changed) return;
+      sculptHistory = pushSculptHistory(sculptHistory, brush, result.diffs);
+      sculptAudio.playCommit(brush);
+      commitSculptedWorld(result.world, result.diffs, {
+        brush,
+        evictedCount: result.evictedCells.length,
+        terrainChangedCount: result.terrainChangedCount,
+      });
+    },
+    onStrokeCancel: () => {
+      inSculptDrag = false;
+      options.onSculptCancel?.(state.world);
+    },
+    onStrokeStepAudio: (brush) => {
+      sculptAudio.playStrokeStep(brush);
+    },
+  });
+
+  sculptToolbar = createSculptToolbar(
+    container,
+    {
+      visible: false,
+      timeOfDay,
+      brush: sculptBrush,
+      canUndo: false,
+      canRedo: false,
+    },
+    {
+      onSelectBrush: setSculptBrush,
+      onUndo: () => {
+        undoSculpt();
+      },
+      onRedo: () => {
+        redoSculpt();
+      },
+      onExit: () => {
+        setSculptMode(false);
+      },
+      onCancelStrokeOrExit: () => {
+        if (sculptInteraction?.cancelActiveStroke()) {
+          return;
+        }
+        setSculptMode(false);
+      },
+      isGlobalShortcutBlocked: options.isGlobalShortcutBlocked,
+    },
+  );
 
   const pickNextPatrolAnchor = (agent: ArtisanAgent, elapsed: number): void => {
     if (bankAnchors.length === 0) return;
@@ -815,6 +1155,13 @@ export function createAutonomyRuntime(
     dropFocus = tickDropFocus(dropFocus, stepDt);
     if (prevLure && !activeLure) {
       syncChronicleUI();
+    }
+
+    if (!hasLand || paused || inSculptDrag) {
+      if (hasLand) {
+        updateArtisanPoses(stepDt, elapsed);
+      }
+      return;
     }
 
     if (!activeTask) {
@@ -972,7 +1319,13 @@ export function createAutonomyRuntime(
     active = nextActive;
     interaction?.setActive(active);
     if (!active) {
-      // Clean exit: clear transient scaffold & pending uncommitted task so free scroll is untouched
+      // Clean exit: clear transient scaffold, sculpt drag & pending uncommitted task so free scroll is untouched
+      if (sculptMode) {
+        sculptMode = false;
+        options.onSculptModeChange?.(false);
+      }
+      inSculptDrag = false;
+      sculptInteraction?.setActive(false);
       activeTask = null;
       idleElapsed = 0;
       customNotice = null;
@@ -992,18 +1345,10 @@ export function createAutonomyRuntime(
       }
     } else {
       scaffoldController.rootGroup.visible = true;
-      artisanPeople.rootGroup.visible = true;
-      artisanPeople.lanternHaloMesh.visible = true;
-      for (const agent of artisans) {
-        artisanPeople.updatePose(agent.slotIndex, {
-          x: agent.x,
-          y: agent.y,
-          z: agent.z,
-          yaw: agent.yaw,
-          visible: true,
-        });
-      }
+      sculptInteraction?.setActive(sculptMode);
+      syncArtisanVisibilityNow();
     }
+    syncSculptToolbar();
     syncChronicleUI();
   };
 
@@ -1024,6 +1369,7 @@ export function createAutonomyRuntime(
     if (disposed) return;
     timeOfDay = nextTime;
     artisanPeople.setTimeOfDay(nextTime);
+    syncSculptToolbar();
     syncChronicleUI();
   };
 
@@ -1076,6 +1422,23 @@ export function createAutonomyRuntime(
       inspirationGlowVisible: false,
       disposed: true,
     },
+    sculptMode,
+    sculptBrush,
+    canUndoSculpt: canUndoSculpt(sculptHistory),
+    canRedoSculpt: canRedoSculpt(sculptHistory),
+    sculptHistoryDepth: sculptHistory.past.length,
+    paused,
+    hasLand,
+    sculptVisual: sculptInteraction?.getVisualState() ?? {
+      active: false,
+      dragging: false,
+      hoveredCell: null,
+      willEvict: false,
+      ghostVisible: false,
+      ghostTint: 'ink',
+      strokeCellCount: 0,
+      disposed: true,
+    },
   });
 
   const advanceSimulation = (
@@ -1103,13 +1466,19 @@ export function createAutonomyRuntime(
     }
     disposed = true;
     active = false;
+    sculptMode = false;
+    inSculptDrag = false;
     activeTask = null;
+    options.setCameraOrbitLocked?.(false);
     scaffoldController.dispose();
     scene.remove(scaffoldController.rootGroup);
     artisanPeople.dispose();
     scene.remove(artisanPeople.rootGroup);
     scene.remove(artisanPeople.lanternHaloMesh);
     autonomyAudio.dispose();
+    sculptAudio.dispose();
+    sculptInteraction?.dispose();
+    sculptToolbar?.dispose();
     interaction?.dispose();
     chronicleUI.dispose();
   };
@@ -1125,8 +1494,10 @@ export function createAutonomyRuntime(
     getFocusSessionSummary: (focusMinutes: number) =>
       buildAutonomyFocusSummary(focusSessionDecisions, focusMinutes),
     getFocusStageLabel: getAutonomyFocusStageLabel,
-    isPointerClaimed: () => interaction?.isPointerClaimed() ?? false,
+    isPointerClaimed: () =>
+      sculptMode || (interaction?.isPointerClaimed() ?? false),
     cancelTransientInteraction: () => {
+      sculptInteraction?.cancelActiveStroke();
       interaction?.cancelTransient();
     },
     update,
@@ -1141,6 +1512,20 @@ export function createAutonomyRuntime(
       }
       return entry;
     },
+    setSculptMode,
+    setSculptBrush,
+    undoSculpt,
+    redoSculpt,
+    setPaused,
+    startBlankWaterway,
+    hoverSculptCellForTest: (col, row) =>
+      sculptInteraction?.hoverCellForTest(col, row) ?? null,
+    paintSculptStrokeForTest: (cells, brushOverride) =>
+      sculptInteraction!.paintStrokeForTest(cells, brushOverride),
+    beginSculptDragForTest: (cells, brushOverride) =>
+      sculptInteraction?.beginDragForTest(cells, brushOverride) ?? 0,
+    cancelSculptDragForTest: () =>
+      sculptInteraction?.cancelActiveStroke() ?? false,
     pickupArtisanForTest: (role) =>
       interaction?.pickupArtisanForTest(role) ?? false,
     hoverDropCellForTest: (col, row) =>

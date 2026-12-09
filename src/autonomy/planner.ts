@@ -323,7 +323,6 @@ export function stepAutonomy(
   let rockCount = 0;
   let wallCount = 0;
   let lotusCount = 0;
-  let pagodaCount = 0;
 
   const anchorNodes: Array<{ col: number; row: number; weight: number }> = [];
 
@@ -382,8 +381,80 @@ export function stepAutonomy(
       wallCount += 1;
     } else if (st === 'lotus') {
       lotusCount += 1;
-    } else if (st === 'pagoda') {
-      pagodaCount += 1;
+    }
+  }
+
+  // Per-component islet index so player-sculpted islets each receive a pagoda & willow in mature chapters
+  interface IsletComponentInfo {
+    readonly size: number;
+    readonly hasTower: boolean;
+    readonly bestCenterIdx: number;
+  }
+  const isletCompByCell = new Map<number, IsletComponentInfo>();
+  const isletSeen = new Uint8Array(totalCells);
+  for (let i = 0; i < totalCells; i += 1) {
+    if (isletSeen[i] || cells[i]!.terrain !== 'islet') continue;
+    const compCells: number[] = [i];
+    isletSeen[i] = 1;
+    let hasTower = false;
+    let sumC = 0;
+    let sumR = 0;
+    for (let q = 0; q < compCells.length; q += 1) {
+      const curr = compCells[q]!;
+      const cc = curr % GRID_COLS;
+      const cr = Math.floor(curr / GRID_COLS);
+      sumC += cc;
+      sumR += cr;
+      const cst = types[curr]!;
+      if (cst === 'pagoda' || cst === 'house') {
+        hasTower = true;
+      }
+      for (const d of FOUR_DIRS) {
+        const nc = cc + d.dc;
+        const nr = cr + d.dr;
+        if (!inGrid(nc, nr)) continue;
+        const ni = idxOf(nc, nr);
+        if (!isletSeen[ni] && cells[ni]!.terrain === 'islet') {
+          isletSeen[ni] = 1;
+          compCells.push(ni);
+        }
+      }
+    }
+    const meanC = sumC / compCells.length;
+    const meanR = sumR / compCells.length;
+    let bestCenterIdx = compCells[0]!;
+    let bestNeighborCount = -1;
+    let bestDistSq = Infinity;
+    for (const ci of compCells) {
+      const cc = ci % GRID_COLS;
+      const cr = Math.floor(ci / GRID_COLS);
+      if (cc < 2 || cc >= GRID_COLS - 2 || cr < 2 || cr >= GRID_ROWS - 2) continue;
+      if (types[ci] !== 'none') continue;
+      let nbCount = 0;
+      for (const d of FOUR_DIRS) {
+        const nc = cc + d.dc;
+        const nr = cr + d.dr;
+        if (inGrid(nc, nr) && cells[idxOf(nc, nr)]!.terrain === 'islet') {
+          nbCount += 1;
+        }
+      }
+      const distSq = (cc - meanC) * (cc - meanC) + (cr - meanR) * (cr - meanR);
+      if (
+        nbCount > bestNeighborCount ||
+        (nbCount === bestNeighborCount && distSq < bestDistSq)
+      ) {
+        bestNeighborCount = nbCount;
+        bestDistSq = distSq;
+        bestCenterIdx = ci;
+      }
+    }
+    const info: IsletComponentInfo = {
+      size: compCells.length,
+      hasTower,
+      bestCenterIdx,
+    };
+    for (const ci of compCells) {
+      isletCompByCell.set(ci, info);
     }
   }
 
@@ -516,8 +587,12 @@ export function stepAutonomy(
 
         // 1-cell narrow ferry crossing -> bridge
         if (bridgeCount < maxBridges && !hasNearbyType(types, col, row, 2, isBridgeType)) {
-          const ewNarrow = wBank && eBank;
-          const nsNarrow = nBank && sBank;
+          const abutmentOpen = (c: number, r: number): boolean => {
+            const t = types[idxOf(c, r)]!;
+            return t === 'none' || t === 'willow' || t === 'peach' || t === 'stoneLantern' || t === 'paifang';
+          };
+          const ewNarrow = wBank && eBank && abutmentOpen(col - 1, row) && abutmentOpen(col + 1, row);
+          const nsNarrow = nBank && sBank && abutmentOpen(col, row - 1) && abutmentOpen(col, row + 1);
           if (ewNarrow || nsNarrow) {
             const axis: 'EW' | 'NS' = ewNarrow ? 'EW' : 'NS';
             const earlyBoost = bridgeCount < 3 ? 2.4 : bridgeCount < 6 ? 1.1 : 0.25;
@@ -536,9 +611,11 @@ export function stepAutonomy(
                 : axis === 'EW'
                   ? 'S'
                   : 'E';
+            const isolatedCanalBoost = !hasNearbyType(types, col, row, 4, isBridgeType) ? 0.65 : 0;
             const score =
               2.6 +
               earlyBoost +
+              isolatedCanalBoost +
               pBridge * 1.45 +
               (bridgeType === 'zigzagBridge' ? pGarden * 0.45 : 0) +
               (nextRand() - 0.5) * 0.35;
@@ -558,21 +635,27 @@ export function stepAutonomy(
             // 2-cell ferry crossing -> archBridge spanCells=2
             const ew2 =
               wBank &&
+              abutmentOpen(col - 1, row) &&
               cells[idxOf(col + 1, row)]!.terrain === 'water' &&
               types[idxOf(col + 1, row)] === 'none' &&
               col + 2 < GRID_COLS &&
-              cells[idxOf(col + 2, row)]!.terrain === 'stoneBank';
+              cells[idxOf(col + 2, row)]!.terrain === 'stoneBank' &&
+              abutmentOpen(col + 2, row);
             const ns2 =
               nBank &&
+              abutmentOpen(col, row - 1) &&
               cells[idxOf(col, row + 1)]!.terrain === 'water' &&
               types[idxOf(col, row + 1)] === 'none' &&
               row + 2 < GRID_ROWS &&
-              cells[idxOf(col, row + 2)]!.terrain === 'stoneBank';
+              cells[idxOf(col, row + 2)]!.terrain === 'stoneBank' &&
+              abutmentOpen(col, row + 2);
             if (ew2 || ns2) {
               const facing: Facing = ew2 ? 'E' : 'S';
+              const isolatedCanalBoost = !hasNearbyType(types, col, row, 4, isBridgeType) ? 0.65 : 0;
               const score =
                 2.5 +
                 (bridgeCount < 4 ? 1.8 : 0.3) +
+                isolatedCanalBoost +
                 pBridge * 1.55 +
                 (nextRand() - 0.5) * 0.3;
               pushCandidate({
@@ -664,15 +747,12 @@ export function stepAutonomy(
         continue;
       }
 
-      // --- B. Distant islet: iconic pagoda + surrounding willow/lantern ---
+      // --- B. Distant / player-sculpted islet: per-component pagoda + surrounding willow/peach ---
       if (cell.terrain === 'islet') {
-        if (!allowNewLandBuild || st !== 'none' || reserved[idx]) continue;
-        // Center of islet has 4 islet neighbors
-        const isletNeighbors = FOUR_DIRS.reduce(
-          (acc, d) => acc + (cells[idxOf(col + d.dc, row + d.dr)]!.terrain === 'islet' ? 1 : 0),
-          0,
-        );
-        if (pagodaCount === 0 && chapter === 5 && isletNeighbors >= 3) {
+        if (st !== 'none' || reserved[idx]) continue;
+        const comp = isletCompByCell.get(idx);
+        if (!comp) continue;
+        if (!comp.hasTower && chapter === 5 && comp.size >= 3 && idx === comp.bestCenterIdx) {
           pushCandidate({
             kind: 'build',
             col,
@@ -682,7 +762,12 @@ export function stepAutonomy(
             score: 8.6 + pGarden * 0.4 + pBridge * 0.3,
             reason: '孤洲立塔',
           });
-        } else if (pagodaCount >= 1 && willowPeachCount < maxWillowPeach && step >= 30) {
+        } else if (
+          allowNewLandBuild &&
+          comp.hasTower &&
+          willowPeachCount < maxWillowPeach &&
+          step >= 30
+        ) {
           const score = 1.4 + pGarden * 0.8 + (nextRand() - 0.5) * 0.3;
           pushCandidate({
             kind: 'build',

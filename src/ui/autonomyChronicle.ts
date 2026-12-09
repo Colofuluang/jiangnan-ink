@@ -14,6 +14,7 @@ export interface AutonomyChronicleViewState {
   readonly chapterLabel: string;
   readonly statusText: string;
   readonly audioEnabled: boolean;
+  readonly paused: boolean;
   readonly inspirationActive: boolean;
   readonly armedLureKind: GroundLureKind | null;
   readonly activeLureKind: GroundLureKind | null;
@@ -23,6 +24,8 @@ export interface AutonomyChronicleViewState {
 export interface AutonomyChronicleCallbacks {
   readonly onSelectEntry: (entry: AutonomyChronicleEntry) => void;
   readonly onResetWaterway: () => void;
+  readonly onStartBlankWaterway: (kind: 'blankWater' | 'blankBank') => void;
+  readonly onTogglePaused: () => void;
   readonly onStampToFreeScroll: () => void;
   readonly onShareAutonomyScroll: () => void;
   readonly onToggleAudio: (nextEnabled: boolean) => void;
@@ -35,7 +38,7 @@ export interface AutonomyChronicleController {
   syncState: (state: AutonomyChronicleViewState) => void;
   setCollapsed: (collapsed: boolean) => void;
   isCollapsed: () => boolean;
-  openConfirm: (kind: 'reset' | 'stamp' | null) => void;
+  openConfirm: (kind: 'reset' | 'stamp' | 'custom' | null) => void;
   dispose: () => void;
 }
 
@@ -68,8 +71,9 @@ export function createAutonomyChronicle(
   root.setAttribute('aria-label', '水乡记事');
 
   let collapsed = typeof window !== 'undefined' ? window.innerWidth <= 640 : false;
-  let pendingConfirm: 'reset' | 'stamp' | null = null;
+  let pendingConfirm: 'reset' | 'stamp' | 'custom' | null = null;
   let audioEnabled = initialState.audioEnabled;
+  let paused = initialState.paused;
   let armedLureKind: GroundLureKind | null = initialState.armedLureKind;
   let isComposing = false;
   let lastEntriesRef: readonly AutonomyChronicleEntry[] | null = null;
@@ -179,6 +183,18 @@ export function createAutonomyChronicle(
   resetBtn.dataset.action = 'autonomy-reset-waterway';
   resetBtn.textContent = '另起水脉';
 
+  const customWaterwayBtn = document.createElement('button');
+  customWaterwayBtn.type = 'button';
+  customWaterwayBtn.className = 'ink-btn ink-btn-compact';
+  customWaterwayBtn.dataset.action = 'autonomy-custom-waterway';
+  customWaterwayBtn.textContent = '自绘水系';
+
+  const pauseBtn = document.createElement('button');
+  pauseBtn.type = 'button';
+  pauseBtn.className = 'ink-btn ink-btn-compact ink-chronicle-pause-btn';
+  pauseBtn.dataset.action = 'autonomy-toggle-pause';
+  pauseBtn.textContent = '暂停营城';
+
   const stampBtn = document.createElement('button');
   stampBtn.type = 'button';
   stampBtn.className = 'ink-btn ink-btn-compact ink-chronicle-stamp-btn';
@@ -193,6 +209,8 @@ export function createAutonomyChronicle(
 
   actionRow.appendChild(audioBtn);
   actionRow.appendChild(resetBtn);
+  actionRow.appendChild(customWaterwayBtn);
+  actionRow.appendChild(pauseBtn);
   actionRow.appendChild(stampBtn);
   actionRow.appendChild(shareBtn);
   card.appendChild(actionRow);
@@ -213,6 +231,13 @@ export function createAutonomyChronicle(
   confirmOk.className = 'ink-btn ink-btn-compact ink-chronicle-confirm-ok';
   confirmOk.dataset.action = 'autonomy-confirm-ok';
 
+  const confirmAlt = document.createElement('button');
+  confirmAlt.type = 'button';
+  confirmAlt.className = 'ink-btn ink-btn-compact ink-chronicle-confirm-ok';
+  confirmAlt.dataset.action = 'autonomy-confirm-blank-bank';
+  confirmAlt.textContent = '素岸开局';
+  confirmAlt.hidden = true;
+
   const confirmCancel = document.createElement('button');
   confirmCancel.type = 'button';
   confirmCancel.className = 'ink-btn ink-btn-compact';
@@ -220,6 +245,7 @@ export function createAutonomyChronicle(
   confirmCancel.textContent = '取消';
 
   confirmBtns.appendChild(confirmOk);
+  confirmBtns.appendChild(confirmAlt);
   confirmBtns.appendChild(confirmCancel);
   confirmBox.appendChild(confirmMsg);
   confirmBox.appendChild(confirmBtns);
@@ -237,16 +263,27 @@ export function createAutonomyChronicle(
   const renderConfirm = (): void => {
     if (pendingConfirm === null) {
       confirmBox.hidden = true;
+      confirmAlt.hidden = true;
       return;
     }
     confirmBox.hidden = false;
     if (pendingConfirm === 'reset') {
       confirmMsg.textContent = '确认另起水脉？将重开一片新水乡，自由营造画卷不受影响。';
       confirmOk.textContent = '确认另起';
+      confirmOk.dataset.action = 'autonomy-confirm-ok';
+      confirmAlt.hidden = true;
+    } else if (pendingConfirm === 'custom') {
+      confirmMsg.textContent =
+        '选择自绘开局底稿：将替换当前自治水乡，自由画卷不受影响。';
+      confirmOk.textContent = '净水开局';
+      confirmOk.dataset.action = 'autonomy-confirm-blank-water';
+      confirmAlt.hidden = false;
     } else {
       confirmMsg.textContent =
         '确认拓印至自由画卷？将覆盖自由画卷当前视图（可按撤销还原），且不改动景谱。';
       confirmOk.textContent = '确认拓印';
+      confirmOk.dataset.action = 'autonomy-confirm-ok';
+      confirmAlt.hidden = true;
     }
   };
 
@@ -321,6 +358,15 @@ export function createAutonomyChronicle(
     renderConfirm();
   });
 
+  bindClick(customWaterwayBtn, () => {
+    pendingConfirm = pendingConfirm === 'custom' ? null : 'custom';
+    renderConfirm();
+  });
+
+  bindClick(pauseBtn, () => {
+    callbacks.onTogglePaused();
+  });
+
   bindClick(stampBtn, () => {
     pendingConfirm = pendingConfirm === 'stamp' ? null : 'stamp';
     renderConfirm();
@@ -343,9 +389,17 @@ export function createAutonomyChronicle(
     renderConfirm();
     if (action === 'reset') {
       callbacks.onResetWaterway();
+    } else if (action === 'custom') {
+      callbacks.onStartBlankWaterway('blankWater');
     } else if (action === 'stamp') {
       callbacks.onStampToFreeScroll();
     }
+  });
+
+  bindClick(confirmAlt, () => {
+    pendingConfirm = null;
+    renderConfirm();
+    callbacks.onStartBlankWaterway('blankBank');
   });
 
   const onCompositionStart = (): void => {
@@ -382,6 +436,7 @@ export function createAutonomyChronicle(
     }
 
     audioEnabled = state.audioEnabled;
+    paused = state.paused;
     armedLureKind = state.armedLureKind;
     titleEl.textContent = `水乡记事 · ${state.chapterLabel}`;
     metaEl.textContent = state.inspirationActive
@@ -392,6 +447,9 @@ export function createAutonomyChronicle(
     audioBtn.classList.toggle('is-active', audioEnabled);
     audioBtn.setAttribute('aria-pressed', String(audioEnabled));
     audioBtn.textContent = audioEnabled ? '营造音 · 开' : '营造音 · 关';
+    pauseBtn.classList.toggle('is-active', paused);
+    pauseBtn.setAttribute('aria-pressed', String(paused));
+    pauseBtn.textContent = paused ? '继续营城' : '暂停营城';
 
     for (const [kind, btn] of lureButtons.entries()) {
       const isArmed = state.armedLureKind === kind;

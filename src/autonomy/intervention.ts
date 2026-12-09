@@ -214,6 +214,15 @@ export function resolveArtisanDropCell(
     }
   }
 
+  if (bestMetric === Infinity) {
+    return Object.freeze({
+      col: clampedCol,
+      row: clampedRow,
+      snappedToShore: true,
+      terrain: direct?.terrain ?? 'water',
+    });
+  }
+
   return Object.freeze({
     col: bestCol,
     row: bestRow,

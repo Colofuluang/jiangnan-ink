@@ -7,8 +7,9 @@ import {
   AutonomyDecision,
   AutonomyDecisionKind,
   AutonomyState,
-  WATERWAY_ARCHETYPES,
+  getWaterwayArchetypeInfo,
 } from './types';
+import type { SculptBrush } from './sculpt';
 
 export const AUTONOMY_CHRONICLE_CAP = 28;
 
@@ -18,7 +19,7 @@ export interface AutonomyChronicleEntry {
   readonly col: number;
   readonly row: number;
   readonly artisan: ArtisanRole | 'origin';
-  readonly kind: AutonomyDecisionKind | 'origin' | 'chapter';
+  readonly kind: AutonomyDecisionKind | 'origin' | 'chapter' | 'sculpt';
   readonly semanticKey?: string;
   readonly count?: number;
   readonly alternatives?: readonly string[];
@@ -69,16 +70,23 @@ function findWaterwayFocusCell(state: AutonomyState): { col: number; row: number
 export function createOriginChronicleEntry(
   state: AutonomyState,
 ): AutonomyChronicleEntry {
-  const info =
-    WATERWAY_ARCHETYPES.find((w) => w.id === state.waterway) ??
-    WATERWAY_ARCHETYPES[0]!;
+  const info = getWaterwayArchetypeInfo(state.waterway);
   const focus = findWaterwayFocusCell(state);
   const flavor = getPersonalityFlavor(state);
-  const templates = [
-    `${info.label}水脉初定，四匠登岸相地，此镇颇具「${flavor}」气象。`,
-    `新水初开，${info.label}曲岸已成，匠人携墨斗石锤入镇谋篇。`,
-    `${info.label}碧波微澜，木石园船四匠各择一隅，水乡由此生长。`,
-  ] as const;
+  const text =
+    state.waterway === 'blankWater'
+      ? '一纸澄波初展，待君筑岸塑洲，四匠候于水畔。'
+      : state.waterway === 'blankBank'
+        ? '一纸素岸平铺，待君开河引渠，四匠静候相地。'
+        : pickVariant(
+            [
+              `${info.label}水脉初定，四匠登岸相地，此镇颇具「${flavor}」气象。`,
+              `新水初开，${info.label}曲岸已成，匠人携墨斗石锤入镇谋篇。`,
+              `${info.label}碧波微澜，木石园船四匠各择一隅，水乡由此生长。`,
+            ] as const,
+            state.seed,
+            `origin:${state.waterway}`,
+          );
 
   return Object.freeze({
     id: `origin-${state.seed}-${state.waterway}`,
@@ -88,7 +96,35 @@ export function createOriginChronicleEntry(
     artisan: 'origin',
     kind: 'origin',
     tag: '水脉',
-    text: pickVariant(templates, state.seed, `origin:${state.waterway}`),
+    text,
+  });
+}
+
+export function createSculptChronicleEntry(
+  brush: SculptBrush,
+  terrainChangedCount: number,
+  evictedCount: number,
+  col: number,
+  row: number,
+  step: number,
+  seq: number,
+): AutonomyChronicleEntry {
+  const actionText =
+    brush === 'water'
+      ? `开河引水 ${terrainChangedCount} 格，水脉流向由此一变`
+      : brush === 'islet'
+        ? `水中塑洲 ${terrainChangedCount} 格，烟波添一处孤洲高台`
+        : `筑起青石岸 ${terrainChangedCount} 格，新岸已成待匠人营屋`;
+  const evictSuffix = evictedCount > 0 ? `（清退旧筑 ${evictedCount} 处）` : '';
+  return Object.freeze({
+    id: `sculpt-${step}-${seq}-${col}-${row}`,
+    step,
+    col,
+    row,
+    artisan: 'origin',
+    kind: 'sculpt',
+    tag: '治水',
+    text: `${actionText}${evictSuffix}。`,
   });
 }
 

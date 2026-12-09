@@ -15,6 +15,14 @@ const FOUR_DIRS: ReadonlyArray<readonly [number, number]> = [[-1, 0], [1, 0], [0
 
 /** Long reaches turn only at broad bends; every main-river cross-section stays two cells wide. */
 export function generateWaterwayWorld(archetype: WaterwayArchetype, seed: number): JiangnanWorld {
+  if (archetype === 'blankWater') {
+    return createBaseWorld(() => 'water');
+  }
+  if (archetype === 'blankBank') {
+    return createBaseWorld((c, r) =>
+      c >= 4 && c <= GRID_COLS - 5 && r >= 4 && r <= GRID_ROWS - 5 ? 'stoneBank' : 'water',
+    );
+  }
   const rng = createMulberry32((seed ^ 0x2f6e2b1) >>> 0);
   const grid: TerrainType[] = new Array(GRID_COLS * GRID_ROWS).fill('water');
   const shift = Math.floor(rng() * 3) - 1;

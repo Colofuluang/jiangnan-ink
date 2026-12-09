@@ -1,0 +1,152 @@
+/* ================= Step 40: Lazy-Loaded Autonomy Water-Sculpting Toolbar ================= */
+.ink-sculpt-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: 60px;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  max-width: calc(100vw - 20px);
+  border-radius: 999px;
+  background: rgba(244, 239, 230, 0.92);
+  border: 1px solid rgba(53, 89, 86, 0.34);
+  box-shadow: 0 6px 20px rgba(34, 38, 37, 0.16);
+  color: #262321;
+  user-select: none;
+  transition: background-color 0.22s ease, border-color 0.22s ease, color 0.22s ease;
+}
+
+.ink-sculpt-toolbar[hidden] {
+  display: none;
+}
+
+.ink-sculpt-toolbar[data-theme="night"] {
+  background: rgba(28, 41, 51, 0.9);
+  border-color: rgba(157, 197, 190, 0.34);
+  box-shadow: 0 8px 24px rgba(8, 12, 16, 0.5);
+  color: #e9e3d7;
+}
+
+.ink-sculpt-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: #2f5552;
+  white-space: nowrap;
+  padding-right: 2px;
+}
+
+.ink-sculpt-toolbar[data-theme="night"] .ink-sculpt-title {
+  color: #9dc5be;
+}
+
+.ink-sculpt-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ink-sculpt-divider {
+  width: 1px;
+  height: 18px;
+  background: currentColor;
+  opacity: 0.2;
+  flex-shrink: 0;
+}
+
+.ink-sculpt-brush {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid rgba(52, 49, 47, 0.16);
+}
+
+.ink-sculpt-toolbar[data-theme="night"] .ink-sculpt-brush {
+  border-color: rgba(202, 216, 224, 0.2);
+}
+
+.ink-sculpt-brush.is-active {
+  background: #2f5552;
+  border-color: #2f5552;
+  color: #f4efe6;
+}
+
+.ink-sculpt-toolbar[data-theme="night"] .ink-sculpt-brush.is-active {
+  background: #e2b46b;
+  border-color: #e2b46b;
+  color: #1f2c36;
+}
+
+.ink-sculpt-brush-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.ink-sculpt-brush-sub {
+  font-size: 10.5px;
+  opacity: 0.72;
+  letter-spacing: 0.02em;
+}
+
+.ink-sculpt-exit {
+  border: 1px solid rgba(168, 62, 51, 0.28);
+  color: #9b372c;
+}
+
+.ink-sculpt-toolbar[data-theme="night"] .ink-sculpt-exit {
+  border-color: rgba(240, 172, 148, 0.34);
+  color: #f0ac94;
+}
+
+.ink-chronicle-tag.is-sculpt {
+  background: rgba(47, 85, 82, 0.16);
+  color: #28514e;
+}
+
+.ink-chronicle[data-theme="night"] .ink-chronicle-tag.is-sculpt {
+  background: rgba(157, 197, 190, 0.2);
+  color: #d7ece8;
+}
+
+.ink-chronicle-pause-btn.is-active {
+  background: #a83e33;
+  color: #f4efe6;
+  opacity: 1;
+}
+
+.ink-chronicle[data-theme="night"] .ink-chronicle-pause-btn.is-active {
+  background: #e2b46b;
+  color: #1f2c36;
+}
+
+@media (max-width: 640px) {
+  .ink-sculpt-toolbar {
+    bottom: 100px;
+    padding: 5px 8px;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 14px;
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+  }
+
+  .ink-sculpt-title,
+  .ink-sculpt-divider,
+  .ink-sculpt-brush-sub {
+    display: none;
+  }
+
+  .ink-sculpt-brush {
+    padding: 5px 8px;
+  }
+
+  .ink-sculpt-brush-name {
+    font-size: 12px;
+  }
+}

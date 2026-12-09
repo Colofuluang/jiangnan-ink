@@ -9,6 +9,7 @@ export interface ControlBarState {
   viewMode: ViewMode;
   buildMode: boolean;
   autonomyMode?: boolean;
+  sculptMode?: boolean;
   readOnly?: boolean;
   lanternCount: number;
   sceneryFoundCount: number;
@@ -251,6 +252,9 @@ export function createControlBar(
   let isComposing = false;
   let currentWeather: WeatherType = initialState.weather;
   let currentBuildMode = initialState.buildMode;
+  let currentAutonomyMode = initialState.autonomyMode ?? false;
+  let currentSculptMode = initialState.sculptMode ?? false;
+  let currentReadOnly = initialState.readOnly ?? false;
 
   const onCompositionStart = (): void => {
     isComposing = true;
@@ -275,8 +279,13 @@ export function createControlBar(
       callbacks.onReleaseLantern();
       return;
     }
-    // In build mode, Digit1-5 & KeyR belong to the 5-brush builder toolbar
-    if (currentBuildMode) {
+    if (event.code === 'KeyB' && currentAutonomyMode && !currentReadOnly) {
+      event.preventDefault();
+      callbacks.onToggleBuildMode();
+      return;
+    }
+    // In build mode or water-sculpt mode, Digit1-5 & KeyR belong to the toolbar
+    if (currentBuildMode || currentSculptMode) {
       return;
     }
     if (event.code === 'Digit1') {
@@ -297,6 +306,9 @@ export function createControlBar(
   const syncState = (state: ControlBarState): void => {
     currentWeather = state.weather;
     currentBuildMode = state.buildMode;
+    currentAutonomyMode = state.autonomyMode ?? false;
+    currentSculptMode = state.sculptMode ?? false;
+    currentReadOnly = state.readOnly ?? false;
     nav.dataset.theme = state.timeOfDay;
 
     for (const [val, btn] of timeButtons.entries()) {
@@ -321,14 +333,16 @@ export function createControlBar(
     }
 
     const isAutonomy = state.autonomyMode ?? false;
-    buildBtn.disabled = (state.readOnly ?? false) || isAutonomy;
+    const isSculpt = isAutonomy && Boolean(state.sculptMode);
+    buildBtn.disabled = state.readOnly ?? false;
+    buildBtn.textContent = isAutonomy ? '治水' : '营造';
     buildBtn.title = state.readOnly
       ? '只读游览，复刻后可营造'
       : isAutonomy
-        ? '自治画卷自动演化中，切回自由画卷或拓印后可营造'
+        ? '治水改道（开河／筑岸／塑洲，快捷键 B）'
         : '';
-    buildBtn.classList.toggle('is-active', !isAutonomy && state.buildMode);
-    buildBtn.setAttribute('aria-pressed', String(!isAutonomy && state.buildMode));
+    buildBtn.classList.toggle('is-active', isAutonomy ? isSculpt : state.buildMode);
+    buildBtn.setAttribute('aria-pressed', String(isAutonomy ? isSculpt : state.buildMode));
 
     autonomyBtn.disabled = state.readOnly ?? false;
     autonomyBtn.title = state.readOnly
