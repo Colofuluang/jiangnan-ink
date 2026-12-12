@@ -1,0 +1,1330 @@
+// Little Harbor Charter HUD (top resource/season/speed strip, recipe bubble, bottom confirm bar).
+// Strictly uses el() + textContent (zero innerHTML concatenation) and static literal t('...') keys.
+
+import type { BlueprintErrorCode, BlueprintSession, RecipeId } from '@/app/blueprint';
+import { t } from '@/i18n';
+import {
+  REPEL_RAID_COST,
+  type CharterBridge,
+  type CharterDefenseLevel,
+  type CharterDefenseStatus,
+  type CharterMetrics,
+  type StewardAdviceKind,
+  type StewardLogEntry,
+  type StewardStatus,
+} from '@/life/economy/bridge';
+import { seasonAt, type Season } from '@/life/season';
+import { ECONOMY } from '@/style/economy';
+import type { CharterSpeed, StewardConfig } from '@/world/ledger';
+import { el } from '../dom';
+import type { CharterGoalId } from './guide';
+import './hud.css';
+
+export const SPEED_STEPS: readonly CharterSpeed[] = [0, 1, 2, 4];
+
+/** Step speed down (-1) or up (+1) along [0, 1, 2, 4]. */
+export function stepCharterSpeed(current: CharterSpeed, dir: -1 | 1): CharterSpeed {
+  const idx = SPEED_STEPS.indexOf(current);
+  const pos = idx >= 0 ? idx : 1;
+  const next = Math.max(0, Math.min(SPEED_STEPS.length - 1, pos + dir));
+  return SPEED_STEPS[next]!;
+}
+
+/** Toggle pause (0) <-> last running speed (1, 2, or 4). */
+export function toggleCharterPause(
+  current: CharterSpeed,
+  lastRunning: CharterSpeed,
+): { readonly speed: CharterSpeed; readonly lastRunning: CharterSpeed } {
+  if (current === 0) {
+    return { speed: lastRunning > 0 ? lastRunning : 1, lastRunning: lastRunning > 0 ? lastRunning : 1 };
+  }
+  return { speed: 0, lastRunning: current };
+}
+
+/**
+ * Advance simulation in sub-steps so TIME.maxStep (0.1s) never throttles 2x/4x speeds.
+ * Returns number of sub-steps executed (0 when paused).
+ */
+export function advanceCharterFrame(
+  rawDt: number,
+  speed: CharterSpeed,
+  stepFn: (stepDt: number) => void,
+): number {
+  if (speed <= 0 || rawDt <= 0) return 0;
+  for (let i = 0; i < speed; i++) {
+    stepFn(rawDt);
+  }
+  return speed;
+}
+
+export function seasonLabel(s: Season): string {
+  switch (s) {
+    case 'spring':
+      return t('Spring');
+    case 'summer':
+      return t('Summer');
+    case 'autumn':
+      return t('Autumn');
+    case 'winter':
+      return t('Winter');
+  }
+}
+
+export function recipeLabel(id: RecipeId): string {
+  switch (id) {
+    case 'staple_bread_chain':
+      return t('Staple Bread Chain (+6 Food)');
+    case 'winter_fishery':
+      return t('Winter Fishery (+3 Food)');
+    case 'deep_harbour':
+      return t('Deep Harbour (+2 Timber/crate)');
+    case 'market_square':
+      return t('Market Square (2× Retail +15 Tax)');
+    case 'smithy_forge':
+      return t('Smithy Forge (-15% Timber)');
+    case 'coastal_fortress':
+      return t('Coastal Fortress (Raid Defense)');
+  }
+}
+
+export function errorLabel(code: BlueprintErrorCode): string {
+  switch (code) {
+    case 'empty_draft':
+      return t('Draft has no changes.');
+    case 'insufficient_materials':
+      return t('Not enough timber.');
+    case 'insufficient_florins':
+      return t('Not enough florins.');
+    case 'no_applicable_edits':
+      return t('No valid edits in draft.');
+  }
+}
+
+export function formatRate(net: number): string {
+  return net > 0 ? t('+{n}/d', { n: net }) : t('{n}/d', { n: net });
+}
+
+export function formatProjectedRate(net: number): string {
+  return net > 0 ? t('Est +{n}/d', { n: net }) : t('Est {n}/d', { n: net });
+}
+
+export function defenseBadgeLabel(level: CharterDefenseLevel): string {
+  switch (level) {
+    case 'none':
+      return t('Def: None');
+    case 'watch':
+      return t('Def: Watch');
+    case 'garrison':
+      return t('Def: Garrison');
+    case 'fortified':
+      return t('Def: Fortified');
+  }
+}
+
+export interface CharterKeyEvent {
+  readonly code: string;
+  readonly key: string;
+  readonly repeat?: boolean;
+  readonly isComposing?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly altKey?: boolean;
+  readonly target?: EventTarget | null;
+  preventDefault(): void;
+  stopImmediatePropagation(): void;
+}
+
+export interface CharterKeyActions {
+  isActive(): boolean;
+  hasOpenModal(): boolean;
+  isDirty(): boolean;
+  togglePause(): void;
+  stepSpeed(dir: -1 | 1): void;
+  commitDraft(): void;
+  clearDraft(): void;
+}
+
+function isTypingTarget(target: EventTarget | null | undefined): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const tag = (target as { tagName?: string }).tagName;
+  const editable = (target as { isContentEditable?: boolean }).isContentEditable === true;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || editable;
+}
+
+/**
+ * Keyboard handler for Charter mode shortcuts using physical e.code:
+ * - Capture phase Esc: modal open -> yield; dirty draft -> clear & stopImmediatePropagation; else yield to startRecentre.
+ * - Bubble phase: Space (pause), [ / ] (speed), Enter (commit dirty draft).
+ */
+export function handleCharterKey(
+  e: CharterKeyEvent,
+  phase: 'capture' | 'bubble',
+  actions: CharterKeyActions,
+): boolean {
+  if (!actions.isActive()) return false;
+  if (e.isComposing || e.repeat || isTypingTarget(e.target)) return false;
+
+  if (phase === 'capture') {
+    if (e.code !== 'Escape' && e.key !== 'Escape') return false;
+    if (actions.hasOpenModal()) return false;
+    if (!actions.isDirty()) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    actions.clearDraft();
+    return true;
+  }
+
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    actions.togglePause();
+    return true;
+  }
+  if (e.code === 'BracketLeft') {
+    e.preventDefault();
+    actions.stepSpeed(-1);
+    return true;
+  }
+  if (e.code === 'BracketRight') {
+    e.preventDefault();
+    actions.stepSpeed(1);
+    return true;
+  }
+  if (e.code === 'Enter' && actions.isDirty()) {
+    e.preventDefault();
+    actions.commitDraft();
+    return true;
+  }
+  return false;
+}
+
+export type CharterResourceKind =
+  | 'population'
+  | 'provisions'
+  | 'materials'
+  | 'florins'
+  | 'prosperity'
+  | 'defense';
+
+export interface CharterHudOptions {
+  readonly root: HTMLElement;
+  readonly getBridge: () => CharterBridge | null;
+  readonly blueprint: BlueprintSession;
+  readonly hasOpenModal: () => boolean;
+  readonly getSpeed: () => CharterSpeed;
+  readonly setSpeed: (speed: CharterSpeed) => void;
+  readonly onDraftMutated: () => void;
+  readonly onDraftCommitted?: () => void;
+  readonly onChopTrees?: () => void;
+  readonly onLocateRaid?: (pos: readonly [number, number, number]) => void;
+  readonly onGuideGoal?: (goalId: CharterGoalId) => void;
+  readonly onStewardChanged?: () => void;
+  readonly onToast: (msg: string) => void;
+  /** When true, host (interface.ts onEscape) invokes charter Escape handling after closeAll(). */
+  readonly handleEscapeInHost?: boolean;
+}
+
+export interface CharterHud {
+  readonly topEl: HTMLElement;
+  readonly draftEl: HTMLElement;
+  readonly resCardEl: HTMLElement;
+  readonly decreesCardEl: HTMLElement;
+  readonly stewardCardEl: HTMLElement;
+  readonly raidAlertEl: HTMLElement;
+  hasOpenPopover(): boolean;
+  closePopover(): boolean;
+  update(): void;
+  dispose(): void;
+}
+
+export function stewardAdviceGoal(kind: StewardAdviceKind): CharterGoalId | null {
+  switch (kind) {
+    case 'blocked_doors':
+      return 'unblock';
+    case 'ruins':
+    case 'defense_weak':
+      return 'raid_defense';
+    case 'famine_risk':
+      return 'bread_barn';
+    case 'timber_low':
+      return 'chop_trees';
+    case 'morale_low':
+      return 'morale';
+    case 'grow_pop':
+      return 'pop';
+    case 'all_clear':
+      return null;
+  }
+}
+
+export function stewardAdviceText(kind: StewardAdviceKind): string {
+  switch (kind) {
+    case 'blocked_doors':
+      return t('Morning report: Some houses have blocked doorways stopping workers.');
+    case 'ruins':
+      return t('Morning report: Unrepaired ruins are hurting town morale.');
+    case 'famine_risk':
+      return t('Morning report: Food reserves are thin against dawn rations.');
+    case 'defense_weak':
+      return t('Morning report: Our coast lacks a lighthouse, watchtower, or keep.');
+    case 'timber_low':
+      return t('Morning report: Timber reserves are low; harvest trees or build a harbour.');
+    case 'morale_low':
+      return t('Morning report: Town morale is slipping; add wells, gardens, or lamps.');
+    case 'grow_pop':
+      return t('Morning report: Room remains for more settlers to expand our workforce.');
+    case 'all_clear':
+      return t('Morning report: All stores and coastal watches stand in good order.');
+  }
+}
+
+function stewardLogLine(entry: StewardLogEntry): string {
+  switch (entry.action) {
+    case 'feed':
+      return t('Day {d}: Auto-imported emergency grain (+{n} food).', {
+        d: entry.day,
+        n: ECONOMY.importProvisionsAmount,
+      });
+    case 'repair':
+      return t('Day {d}: Auto-imported +{n} timber to resume repairs.', {
+        d: entry.day,
+        n: ECONOMY.importMaterialsAmount,
+      });
+    case 'repel':
+      return t('Day {d}: Auto-repelled coastal raiders ({n}F).', {
+        d: entry.day,
+        n: REPEL_RAID_COST,
+      });
+  }
+}
+
+export function createCharterHud(opts: CharterHudOptions): CharterHud {
+  let lastRunning: CharterSpeed = 1;
+  let openResource: CharterResourceKind | null = null;
+  let decreesOpen = false;
+  let stewardOpen = false;
+  let renderedSignature: string | null = null;
+  let stewardSignature: string | null = null;
+  let activeAdviceGoal: CharterGoalId | null = null;
+
+  const toggleResource = (kind: CharterResourceKind): void => {
+    decreesOpen = false;
+    stewardOpen = false;
+    openResource = openResource === kind ? null : kind;
+    api.update();
+  };
+
+  const toggleDecrees = (): void => {
+    openResource = null;
+    stewardOpen = false;
+    decreesOpen = !decreesOpen;
+    api.update();
+  };
+
+  const toggleSteward = (): void => {
+    openResource = null;
+    decreesOpen = false;
+    stewardOpen = !stewardOpen;
+    api.update();
+  };
+
+  const calendarPill = el('span', { class: 'lc-charter-pill' });
+  const popPill = el('button', {
+    class: 'lc-charter-pill lc-charter-pill-btn',
+    attrs: { type: 'button', 'data-charter-res': 'population', 'aria-expanded': 'false' },
+    on: { click: () => toggleResource('population') },
+  });
+  const foodValueEl = el('span');
+  const foodRateEl = el('span', {
+    class: 'lc-charter-rate',
+    attrs: { 'data-charter-rate': 'provisions' },
+  });
+  const foodPill = el(
+    'button',
+    {
+      class: 'lc-charter-pill lc-charter-pill-btn',
+      attrs: { type: 'button', 'data-charter-res': 'provisions', 'aria-expanded': 'false' },
+      on: { click: () => toggleResource('provisions') },
+    },
+    [foodValueEl, foodRateEl],
+  );
+  const timberValueEl = el('span');
+  const timberRateEl = el('span', {
+    class: 'lc-charter-rate',
+    attrs: { 'data-charter-rate': 'materials' },
+  });
+  const timberPill = el(
+    'button',
+    {
+      class: 'lc-charter-pill lc-charter-pill-btn',
+      attrs: { type: 'button', 'data-charter-res': 'materials', 'aria-expanded': 'false' },
+      on: { click: () => toggleResource('materials') },
+    },
+    [timberValueEl, timberRateEl],
+  );
+  const florinValueEl = el('span');
+  const florinRateEl = el('span', {
+    class: 'lc-charter-rate',
+    attrs: { 'data-charter-rate': 'florins' },
+  });
+  const florinPill = el(
+    'button',
+    {
+      class: 'lc-charter-pill lc-charter-pill-btn',
+      attrs: { type: 'button', 'data-charter-res': 'florins', 'aria-expanded': 'false' },
+      on: { click: () => toggleResource('florins') },
+    },
+    [florinValueEl, florinRateEl],
+  );
+  const moralePill = el('button', {
+    class: 'lc-charter-pill lc-charter-pill-btn',
+    attrs: { type: 'button', 'data-charter-res': 'prosperity', 'aria-expanded': 'false' },
+    on: { click: () => toggleResource('prosperity') },
+  });
+  const defensePill = el('button', {
+    class: 'lc-charter-pill lc-charter-pill-btn',
+    attrs: {
+      type: 'button',
+      'data-charter-res': 'defense',
+      'data-charter-defense-level': 'none',
+      'aria-expanded': 'false',
+    },
+    on: { click: () => toggleResource('defense') },
+  });
+  const resButtons: ReadonlyArray<readonly [CharterResourceKind, HTMLButtonElement]> = [
+    ['population', popPill],
+    ['provisions', foodPill],
+    ['materials', timberPill],
+    ['florins', florinPill],
+    ['prosperity', moralePill],
+    ['defense', defensePill],
+  ];
+
+  const applySpeed = (next: CharterSpeed): void => {
+    if (next > 0) lastRunning = next;
+    opts.setSpeed(next);
+    const bridge = opts.getBridge();
+    if (bridge) {
+      const cur = bridge.getState();
+      if (cur.speed !== next) bridge.loadLedger({ ...cur, speed: next });
+    }
+    api.update();
+  };
+
+  const pauseBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: '⏸',
+    title: t('Pause (Space)'),
+    attrs: { type: 'button', 'aria-label': t('Pause (Space)'), 'data-charter-speed': '0' },
+    on: { click: () => applySpeed(0) },
+  });
+  const s1Btn = el('button', {
+    class: 'lc-charter-btn',
+    text: '1×',
+    title: t('Speed {n}×', { n: 1 }),
+    attrs: { type: 'button', 'aria-label': t('Speed {n}×', { n: 1 }), 'data-charter-speed': '1' },
+    on: { click: () => applySpeed(1) },
+  });
+  const s2Btn = el('button', {
+    class: 'lc-charter-btn',
+    text: '2×',
+    title: t('Speed {n}×', { n: 2 }),
+    attrs: { type: 'button', 'aria-label': t('Speed {n}×', { n: 2 }), 'data-charter-speed': '2' },
+    on: { click: () => applySpeed(2) },
+  });
+  const s4Btn = el('button', {
+    class: 'lc-charter-btn',
+    text: '4×',
+    title: t('Speed {n}×', { n: 4 }),
+    attrs: { type: 'button', 'aria-label': t('Speed {n}×', { n: 4 }), 'data-charter-speed': '4' },
+    on: { click: () => applySpeed(4) },
+  });
+  const speedButtons: ReadonlyArray<readonly [CharterSpeed, HTMLButtonElement]> = [
+    [0, pauseBtn],
+    [1, s1Btn],
+    [2, s2Btn],
+    [4, s4Btn],
+  ];
+
+  const runHarborImport = (): void => {
+    const bridge = opts.getBridge();
+    if (!bridge) return;
+    if (bridge.importMaterials()) {
+      opts.onToast(t('Harbor import delivered +{n} timber.', { n: ECONOMY.importMaterialsAmount }));
+      api.update();
+    } else {
+      opts.onToast(t('Need {cost} florins or warehouse space.', { cost: ECONOMY.importMaterialsCostFlorins }));
+    }
+  };
+
+  const runFoodImport = (): void => {
+    const bridge = opts.getBridge();
+    if (!bridge) return;
+    if (bridge.importProvisions()) {
+      opts.onToast(t('Grain ship delivered +{n} food.', { n: ECONOMY.importProvisionsAmount }));
+      api.update();
+    } else {
+      opts.onToast(t('Need {cost} florins or granary space.', { cost: ECONOMY.importProvisionsCostFlorins }));
+    }
+  };
+
+  const runFestivalDecree = (): void => {
+    const bridge = opts.getBridge();
+    if (!bridge) return;
+    if (bridge.enactFestivalDecree()) {
+      opts.onToast(t('Market festival lifted morale by +{n}!', { n: ECONOMY.festivalDecreeProsperity }));
+      api.update();
+    } else {
+      opts.onToast(t('Festival decree unavailable today or insufficient florins.'));
+    }
+  };
+
+  const runBuildersDecree = (): void => {
+    const bridge = opts.getBridge();
+    if (!bridge) return;
+    if (bridge.enactRoyalBuilders()) {
+      opts.onToast(t('Royal builders repaired all ruins and cut build costs by 25% today!'));
+      opts.onDraftMutated();
+      api.update();
+    } else {
+      opts.onToast(t('Royal builders decree unavailable today or insufficient florins.'));
+    }
+  };
+
+  const decreesBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Trade & Decrees'),
+    title: t('Harbor trade and royal decrees'),
+    attrs: { type: 'button', 'data-charter-decrees': 'true', 'aria-expanded': 'false' },
+    on: { click: toggleDecrees },
+  });
+
+  const stewardBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Steward'),
+    title: t('Town Steward automation and morning report'),
+    attrs: { type: 'button', 'data-charter-steward': 'true', 'aria-expanded': 'false' },
+    on: { click: toggleSteward },
+  });
+
+  const decreesCloseBtn = el('button', {
+    class: 'lc-charter-guide-close',
+    text: '×',
+    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-decrees-close': 'true' },
+    on: {
+      click: () => {
+        decreesOpen = false;
+        api.update();
+      },
+    },
+  });
+
+  const timberDecreeBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Timber Ship (+{n} Timber · {cost}F)', {
+      n: ECONOMY.importMaterialsAmount,
+      cost: ECONOMY.importMaterialsCostFlorins,
+    }),
+    attrs: { type: 'button', 'data-charter-decree': 'timber' },
+    on: { click: runHarborImport },
+  });
+  const foodDecreeBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Grain Ship (+{n} Food · {cost}F)', {
+      n: ECONOMY.importProvisionsAmount,
+      cost: ECONOMY.importProvisionsCostFlorins,
+    }),
+    attrs: { type: 'button', 'data-charter-decree': 'food' },
+    on: { click: runFoodImport },
+  });
+  const festivalDecreeBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Market Festival (+{n} Morale · {cost}F)', {
+      n: ECONOMY.festivalDecreeProsperity,
+      cost: ECONOMY.festivalDecreeCostFlorins,
+    }),
+    attrs: { type: 'button', 'data-charter-decree': 'festival' },
+    on: { click: runFestivalDecree },
+  });
+  const buildersDecreeBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Royal Builders (Repair & -25% Cost · {cost}F)', {
+      cost: ECONOMY.royalBuildersCostFlorins,
+    }),
+    attrs: { type: 'button', 'data-charter-decree': 'builders' },
+    on: { click: runBuildersDecree },
+  });
+
+  const decreesCardEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-decrees-card',
+      attrs: { 'data-ui': 'charter-decrees-card', role: 'dialog', hidden: '' },
+    },
+    [
+      el('div', { class: 'lc-charter-res-head' }, [
+        el('h3', { class: 'lc-charter-res-title', text: t('Harbor Trade & Royal Decrees') }),
+        decreesCloseBtn,
+      ]),
+      el('div', { class: 'lc-charter-decree-list' }, [
+        el('div', { class: 'lc-charter-decree-row' }, [
+          timberDecreeBtn,
+          el('span', {
+            class: 'lc-charter-decree-desc',
+            text: t('Import bulk timber crates directly to the harbor.'),
+          }),
+        ]),
+        el('div', { class: 'lc-charter-decree-row' }, [
+          foodDecreeBtn,
+          el('span', {
+            class: 'lc-charter-decree-desc',
+            text: t('Emergency grain shipment to stave off winter famine.'),
+          }),
+        ]),
+        el('div', { class: 'lc-charter-decree-row' }, [
+          festivalDecreeBtn,
+          el('span', {
+            class: 'lc-charter-decree-desc',
+            text: t('Lift morale, restore town cap (+{cap}), and draw settlers (once/day).', {
+              cap: ECONOMY.festivalDecreeCapRecovery,
+            }),
+          }),
+        ]),
+        el('div', { class: 'lc-charter-decree-row' }, [
+          buildersDecreeBtn,
+          el('span', {
+            class: 'lc-charter-decree-desc',
+            text: t('Instantly repair all ruins free of timber and cut build costs by 25% today (once/day).'),
+          }),
+        ]),
+      ]),
+    ],
+  );
+
+  const stewardCloseBtn = el('button', {
+    class: 'lc-charter-guide-close',
+    text: '×',
+    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-steward-close': 'true' },
+    on: {
+      click: () => {
+        stewardOpen = false;
+        api.update();
+      },
+    },
+  });
+  const stewardAdviceTextEl = el('p', {
+    class: 'lc-charter-steward-advice-text',
+    attrs: { 'data-charter-steward-advice': 'true' },
+  });
+  const stewardGuideBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Locate & Build'),
+    attrs: { type: 'button', 'data-charter-steward-guide': 'true' },
+    on: {
+      click: () => {
+        if (!activeAdviceGoal) return;
+        const goal = activeAdviceGoal;
+        stewardOpen = false;
+        api.update();
+        opts.onGuideGoal?.(goal);
+      },
+    },
+  });
+  const stewardLockEl = el('div', {
+    class: 'lc-charter-steward-lock',
+    text: t('Unlocks at Charter Act 2 or {n} citizens.', { n: ECONOMY.stewardUnlockPop }),
+    attrs: { 'data-charter-steward-lock': 'true' },
+  });
+
+  const toggleStewardRule = (key: keyof StewardConfig): void => {
+    const bridge = opts.getBridge();
+    if (!bridge) return;
+    const st = bridge.getStewardStatus();
+    if (!st.unlocked) return;
+    if (bridge.setStewardConfig({ [key]: !st.config[key] })) {
+      opts.onStewardChanged?.();
+      api.update();
+    }
+  };
+
+  const autoFeedBtn = el('button', {
+    class: 'lc-charter-btn',
+    attrs: {
+      type: 'button',
+      'data-charter-steward-toggle': 'autoFeed',
+      'aria-pressed': 'false',
+    },
+    on: { click: () => toggleStewardRule('autoFeed') },
+  });
+  const autoRepairBtn = el('button', {
+    class: 'lc-charter-btn',
+    attrs: {
+      type: 'button',
+      'data-charter-steward-toggle': 'autoRepair',
+      'aria-pressed': 'false',
+    },
+    on: { click: () => toggleStewardRule('autoRepair') },
+  });
+  const autoRepelBtn = el('button', {
+    class: 'lc-charter-btn',
+    attrs: {
+      type: 'button',
+      'data-charter-steward-toggle': 'autoRepel',
+      'aria-pressed': 'false',
+    },
+    on: { click: () => toggleStewardRule('autoRepel') },
+  });
+
+  const stewardLogListEl = el('ul', {
+    class: 'lc-charter-steward-log-list',
+    attrs: { 'data-charter-steward-log': 'true' },
+  });
+
+  const stewardCardEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-steward-card',
+      attrs: { 'data-ui': 'charter-steward-card', role: 'dialog', hidden: '' },
+    },
+    [
+      el('div', { class: 'lc-charter-res-head' }, [
+        el('h3', { class: 'lc-charter-res-title', text: t('Town Steward') }),
+        stewardCloseBtn,
+      ]),
+      el('div', { class: 'lc-charter-steward-advice' }, [stewardAdviceTextEl, stewardGuideBtn]),
+      stewardLockEl,
+      el('div', { class: 'lc-charter-decree-list' }, [
+        el('div', { class: 'lc-charter-decree-row' }, [
+          autoFeedBtn,
+          el('span', {
+            class: 'lc-charter-decree-desc',
+            text: t('Auto-order grain at dawn if food drops below 1.5× daily ration ({cost}F).', {
+              cost: ECONOMY.importProvisionsCostFlorins,
+            }),
+          }),
+        ]),
+        el('div', { class: 'lc-charter-decree-row' }, [
+          autoRepairBtn,
+          el('span', {
+            class: 'lc-charter-decree-desc',
+            text: t('Auto-import timber at dawn if ruins stall from low timber ({cost}F).', {
+              cost: ECONOMY.importMaterialsCostFlorins,
+            }),
+          }),
+        ]),
+        el('div', { class: 'lc-charter-decree-row' }, [
+          autoRepelBtn,
+          el('span', {
+            class: 'lc-charter-decree-desc',
+            text: t('Auto-mobilize militia ({cost}F) during raids if treasury ≥ {min}F.', {
+              cost: REPEL_RAID_COST,
+              min: ECONOMY.stewardRaidMinFlorins,
+            }),
+          }),
+        ]),
+      ]),
+      el('div', { class: 'lc-charter-steward-log' }, [
+        el('div', { class: 'lc-charter-steward-log-title', text: t('Recent Steward Log') }),
+        stewardLogListEl,
+      ]),
+    ],
+  );
+
+  const renderStewardCard = (st: StewardStatus): void => {
+    const logSig = st.log.map((e) => `${e.day}:${e.action}`).join(',');
+    const sig = `${st.unlocked}:${st.config.autoFeed}:${st.config.autoRepair}:${st.config.autoRepel}:${st.advice}:${logSig}`;
+    if (stewardSignature === sig) return;
+    stewardSignature = sig;
+
+    activeAdviceGoal = stewardAdviceGoal(st.advice);
+    stewardAdviceTextEl.textContent = stewardAdviceText(st.advice);
+    if (activeAdviceGoal) stewardGuideBtn.removeAttribute('hidden');
+    else stewardGuideBtn.setAttribute('hidden', '');
+
+    if (st.unlocked) stewardLockEl.setAttribute('hidden', '');
+    else stewardLockEl.removeAttribute('hidden');
+
+    autoFeedBtn.disabled = !st.unlocked;
+    autoRepairBtn.disabled = !st.unlocked;
+    autoRepelBtn.disabled = !st.unlocked;
+
+    autoFeedBtn.setAttribute('aria-pressed', String(st.config.autoFeed));
+    autoFeedBtn.textContent = st.config.autoFeed
+      ? t('Auto-Feed Famine Guard: ON')
+      : t('Auto-Feed Famine Guard: OFF');
+
+    autoRepairBtn.setAttribute('aria-pressed', String(st.config.autoRepair));
+    autoRepairBtn.textContent = st.config.autoRepair
+      ? t('Auto-Import Repairs: ON')
+      : t('Auto-Import Repairs: OFF');
+
+    autoRepelBtn.setAttribute('aria-pressed', String(st.config.autoRepel));
+    autoRepelBtn.textContent = st.config.autoRepel
+      ? t('Auto-Repel Raiders: ON')
+      : t('Auto-Repel Raiders: OFF');
+
+    if (st.log.length === 0) {
+      stewardLogListEl.replaceChildren(
+        el('li', { class: 'lc-charter-steward-empty', text: t('No automated actions yet.') }),
+      );
+    } else {
+      stewardLogListEl.replaceChildren(
+        ...st.log.slice(0, 4).map((entry) => el('li', { text: stewardLogLine(entry) })),
+      );
+    }
+  };
+
+  const resTitleEl = el('h3', { class: 'lc-charter-res-title' });
+  const resCloseBtn = el('button', {
+    class: 'lc-charter-guide-close',
+    text: '×',
+    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-res-close': 'true' },
+    on: {
+      click: () => {
+        openResource = null;
+        api.update();
+      },
+    },
+  });
+  const resListEl = el('ul', { class: 'lc-charter-res-list' });
+  const chopBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Chop Trees (Erase)'),
+    attrs: { type: 'button', 'data-charter-chop': 'true' },
+    on: {
+      click: () => {
+        openResource = null;
+        api.update();
+        opts.onChopTrees?.();
+      },
+    },
+  });
+  const cardImportBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Import +{n} ({cost}F)', {
+      n: ECONOMY.importMaterialsAmount,
+      cost: ECONOMY.importMaterialsCostFlorins,
+    }),
+    attrs: { type: 'button', 'data-charter-card-import': 'true' },
+    on: { click: runHarborImport },
+  });
+  const resActionsEl = el('div', { class: 'lc-charter-res-actions' }, [chopBtn, cardImportBtn]);
+  const resCardEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-res-card',
+      attrs: { 'data-ui': 'charter-resource-card', role: 'dialog', hidden: '' },
+    },
+    [el('div', { class: 'lc-charter-res-head' }, [resTitleEl, resCloseBtn]), resListEl, resActionsEl],
+  );
+
+  const renderResourceCard = (
+    kind: CharterResourceKind,
+    metrics: CharterMetrics,
+    defense: CharterDefenseStatus,
+  ): void => {
+    let sig = '';
+    let title = '';
+    let lines: string[] = [];
+    switch (kind) {
+      case 'population':
+        sig = `pop:${metrics.population}:${metrics.popCap}:${metrics.shutInCount}:${metrics.ruinCount}`;
+        if (renderedSignature === sig) return;
+        title = t('Population Guide');
+        lines = [
+          t('Population: {cur}/{cap}.', { cur: metrics.population, cap: metrics.popCap }),
+          ...(metrics.shutInCount > 0
+            ? [
+                t('Blocked doorways: {n} house(s) cannot send workers out.', {
+                  n: metrics.shutInCount,
+                }),
+              ]
+            : []),
+          ...(metrics.ruinCount > 0
+            ? [t('Unrepaired ruins: {n} site(s) hurting morale daily.', { n: metrics.ruinCount })]
+            : []),
+          t('Build houses with open front doors to attract settlers up to the town cap.'),
+          t('Keep morale at 40+ to prevent emigration; 0 population revokes the Charter.'),
+        ];
+        break;
+      case 'provisions':
+        sig = `food:${metrics.projected.foodIn}:${metrics.projected.foodOut}:${metrics.projected.foodNet}:${metrics.projected.laborNeeded}:${metrics.projected.laborAvailable}:${metrics.provisionsInToday}:${metrics.isWinter}`;
+        if (renderedSignature === sig) return;
+        title = t('Food Guide');
+        lines = [
+          t('Projected daily: +{in} food · -{out} dawn ration (Est {net}).', {
+            in: metrics.projected.foodIn,
+            out: metrics.projected.foodOut,
+            net: formatRate(metrics.projected.foodNet),
+          }),
+          ...(metrics.projected.laborNeeded > 0
+            ? [
+                t('Workforce staffing: {have}/{need} active citizens ({pct}% output).', {
+                  have: Math.min(metrics.projected.laborAvailable, metrics.projected.laborNeeded),
+                  need: metrics.projected.laborNeeded,
+                  pct: Math.round(metrics.projected.laborRatio * 100),
+                }),
+              ]
+            : []),
+          t('Today delivered so far: +{in} food.', { in: metrics.provisionsInToday }),
+          ...(metrics.isWinter
+            ? [t('Winter cold active: dawn rations cost 1.5× food.')]
+            : []),
+          t('Windmills + bakeries (+6), fishing piers + stalls (+3), and berries (+3) stock food.'),
+          t('Citizens eat at dawn (1.5× ration in winter). Barns and warehouses expand capacity.'),
+          t('Excess food shipped out by trade vessels exports for +{n} florins.', {
+            n: ECONOMY.surplusExportFlorins,
+          }),
+        ];
+        break;
+      case 'materials':
+        sig = `mat:${metrics.projected.timberIn}:${metrics.materialsInToday}:${metrics.materialsOutToday}:${metrics.daysToSeasonSupply}`;
+        if (renderedSignature === sig) return;
+        title = t('Timber Guide');
+        lines = [
+          t('Projected daily: +{in} timber (Forest + Supply + Trade, Est {net}).', {
+            in: metrics.projected.timberIn,
+            net: formatRate(metrics.projected.timberNet),
+          }),
+          t('Today delivered/spent: +{in} · -{out} timber.', {
+            in: metrics.materialsInToday,
+            out: metrics.materialsOutToday,
+          }),
+          t('Next royal supply ship (+{n} timber) arrives in {d} day(s).', {
+            n: ECONOMY.seasonSupplyMaterials,
+            d: metrics.daysToSeasonSupply,
+          }),
+          t('Harvest native trees or demolish pieces using Tools → Erase for a 50% timber refund.'),
+          t('Deep Harbour trade carts unload crates at 2+ floor warehouses for +{n} timber per item.', {
+            n: ECONOMY.tradeUnloadPerItem,
+          }),
+          t('At the start of each season, a royal supply ship delivers +{n} timber.', {
+            n: ECONOMY.seasonSupplyMaterials,
+          }),
+          t('Emergency harbor import trades {cost} florins for +{n} timber.', {
+            cost: ECONOMY.importMaterialsCostFlorins,
+            n: ECONOMY.importMaterialsAmount,
+          }),
+        ];
+        break;
+      case 'florins':
+        sig = `fl:${metrics.projected.florinsIn}:${metrics.projected.florinsOut}:${metrics.projected.florinsNet}:${metrics.florinsInToday}:${metrics.florinsOutToday}`;
+        if (renderedSignature === sig) return;
+        title = t('Florins Guide');
+        lines = [
+          t('Projected daily: +{in} · -{out} florins (Est {net}).', {
+            in: metrics.projected.florinsIn,
+            out: metrics.projected.florinsOut,
+            net: formatRate(metrics.projected.florinsNet),
+          }),
+          t('Today delivered/spent: +{in} · -{out} florins.', {
+            in: metrics.florinsInToday,
+            out: metrics.florinsOutToday,
+          }),
+          t('Shops, stalls, market-day taxes (+{n}), and surplus exports generate florins.', {
+            n: ECONOMY.marketDayTaxFlorins,
+          }),
+          t('Marble blocks cost +{n} florins each; stone keeps cost {upkeep} florins daily.', {
+            n: ECONOMY.costMarbleFlorins,
+            upkeep: ECONOMY.keepUpkeepFlorins,
+          }),
+          t('Use florins for emergency harbor timber imports when reserves run low.'),
+        ];
+        break;
+      case 'prosperity':
+        sig = 'morale';
+        if (renderedSignature === sig) return;
+        title = t('Morale Guide');
+        lines = [
+          t('Wells, dusk street lamps, shows, gardens, weddings (+15), and festivals (+10) lift morale.'),
+          t('80+ morale accelerates settlers; under 40 causes emigration; 0 population or collapse revokes the Charter.'),
+          t('Clear blocked house doorways and repair ruins quickly to avoid daily morale penalties.'),
+        ];
+        break;
+      case 'defense':
+        sig = `def:${defense.level}:${defense.hasLighthouse}:${defense.hasWatchtower}:${defense.hasKeep}:${defense.keepPaid}`;
+        if (renderedSignature === sig) return;
+        title = t('Coastal Defense Guide');
+        lines = [
+          defense.hasLighthouse
+            ? t('Lighthouse: Active (early warning & -50% fire morale loss).')
+            : t('Lighthouse: Not built yet.'),
+          defense.hasWatchtower
+            ? t('Watchtower: Active (early warning & -25% raid duration).')
+            : t('Watchtower: Not built yet (Tower block).'),
+          defense.hasKeep
+            ? defense.keepPaid
+              ? t('Keep Garrison: Paid (-50% raid duration & -50% arson).')
+              : t('Keep Garrison: Unpaid (needs {n} florins at dawn).', {
+                  n: ECONOMY.keepUpkeepFlorins,
+                })
+            : t('Keep Garrison: Not built yet.'),
+          t(
+            'During a raid, mobilize town militia for {n} florins to suppress fires and force an early retreat.',
+            { n: REPEL_RAID_COST },
+          ),
+        ];
+        break;
+    }
+    renderedSignature = sig;
+    resTitleEl.textContent = title;
+    resListEl.replaceChildren(...lines.map((line) => el('li', { text: line })));
+    if (kind === 'materials') resActionsEl.removeAttribute('hidden');
+    else resActionsEl.setAttribute('hidden', '');
+  };
+
+  const raidAlertText = el('span', { class: 'lc-charter-raid-text' });
+  const repelBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Repel Raiders ({n}F)', { n: REPEL_RAID_COST }),
+    attrs: { type: 'button', 'data-charter-repel': 'true' },
+    on: {
+      click: () => {
+        const b = opts.getBridge();
+        if (!b) return;
+        if (b.repelRaid()) {
+          opts.onToast(t('Militia mobilized! Raiders are retreating.'));
+          api.update();
+        } else {
+          opts.onToast(t('Need {n} florins to mobilize militia.', { n: REPEL_RAID_COST }));
+        }
+      },
+    },
+  });
+  const locateRaidBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Locate'),
+    attrs: { type: 'button', 'data-charter-locate-raid': 'true' },
+    on: {
+      click: () => {
+        const focus = opts.getBridge()?.getDefenseStatus().raidFocus;
+        if (focus) opts.onLocateRaid?.(focus);
+      },
+    },
+  });
+  const raidAlertEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-raid-alert',
+      attrs: { 'data-ui': 'charter-raid-alert', role: 'alert', hidden: '' },
+    },
+    [raidAlertText, el('div', { class: 'lc-charter-raid-actions' }, [repelBtn, locateRaidBtn])],
+  );
+
+  const topEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-top',
+      attrs: { 'data-ui': 'charter-top', role: 'region', 'aria-label': t('Charter HUD'), hidden: '' },
+    },
+    [
+      calendarPill,
+      popPill,
+      foodPill,
+      timberPill,
+      florinPill,
+      moralePill,
+      defensePill,
+      el('div', { class: 'lc-charter-speeds' }, [pauseBtn, s1Btn, s2Btn, s4Btn, decreesBtn, stewardBtn]),
+    ],
+  );
+
+  const costText = el('span', { class: 'lc-charter-cost' });
+  const projectedEl = el('div', {
+    class: 'lc-charter-projected',
+    attrs: { 'data-charter-projected': 'true' },
+  });
+  const recipesEl = el('div', { class: 'lc-charter-recipes' });
+
+  const commitDraft = (): void => {
+    const res = opts.blueprint.commit();
+    if (res.ok) {
+      opts.onToast(t('Construction completed.'));
+      opts.onDraftCommitted?.();
+      opts.onDraftMutated();
+      api.update();
+    } else {
+      opts.onToast(errorLabel(res.code));
+      if (res.code === 'insufficient_materials') {
+        openResource = 'materials';
+        api.update();
+      }
+    }
+  };
+
+  const clearDraft = (): void => {
+    opts.blueprint.clear();
+    opts.onDraftMutated();
+    api.update();
+  };
+
+  const confirmBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Confirm (Enter)'),
+    attrs: { type: 'button', 'data-charter-commit': 'true' },
+    on: { click: commitDraft },
+  });
+  const clearBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Clear (Esc)'),
+    attrs: { type: 'button', 'data-charter-clear': 'true' },
+    on: { click: clearDraft },
+  });
+
+  const draftEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-draft',
+      attrs: { 'data-ui': 'charter-draft', role: 'region', 'aria-label': t('Blueprint draft'), hidden: '' },
+    },
+    [costText, projectedEl, recipesEl, el('div', { class: 'lc-charter-actions' }, [confirmBtn, clearBtn])],
+  );
+
+  opts.root.append(topEl, resCardEl, decreesCardEl, stewardCardEl, raidAlertEl, draftEl);
+
+  const keyActions: CharterKeyActions = {
+    isActive: () => opts.getBridge()?.getState().mode === 'charter',
+    hasOpenModal: () => opts.hasOpenModal(),
+    isDirty: () => opts.blueprint.dirty,
+    togglePause: () => {
+      const toggled = toggleCharterPause(opts.getSpeed(), lastRunning);
+      lastRunning = toggled.lastRunning;
+      applySpeed(toggled.speed);
+    },
+    stepSpeed: (dir) => applySpeed(stepCharterSpeed(opts.getSpeed(), dir)),
+    commitDraft,
+    clearDraft,
+  };
+
+  const onKeyCapture = (e: KeyboardEvent): void => {
+    handleCharterKey(e, 'capture', keyActions);
+  };
+  const onKeyBubble = (e: KeyboardEvent): void => {
+    handleCharterKey(e, 'bubble', keyActions);
+  };
+
+  if (!opts.handleEscapeInHost) {
+    window.addEventListener('keydown', onKeyCapture, true);
+  }
+  window.addEventListener('keydown', onKeyBubble);
+
+  const api: CharterHud = {
+    topEl,
+    draftEl,
+    resCardEl,
+    decreesCardEl,
+    stewardCardEl,
+    raidAlertEl,
+    hasOpenPopover: () => openResource !== null || decreesOpen || stewardOpen,
+    closePopover() {
+      if (openResource === null && !decreesOpen && !stewardOpen) return false;
+      openResource = null;
+      decreesOpen = false;
+      stewardOpen = false;
+      api.update();
+      return true;
+    },
+    update() {
+      const bridge = opts.getBridge();
+      if (!bridge || bridge.getState().mode !== 'charter') {
+        openResource = null;
+        decreesOpen = false;
+        stewardOpen = false;
+        renderedSignature = null;
+        stewardSignature = null;
+        topEl.setAttribute('hidden', '');
+        draftEl.setAttribute('hidden', '');
+        resCardEl.setAttribute('hidden', '');
+        decreesCardEl.setAttribute('hidden', '');
+        stewardCardEl.setAttribute('hidden', '');
+        raidAlertEl.setAttribute('hidden', '');
+        return;
+      }
+      topEl.removeAttribute('hidden');
+
+      const st = bridge.getState();
+      const caps = bridge.getCaps();
+      const metrics = bridge.getMetrics();
+      const defense = bridge.getDefenseStatus();
+      const decree = bridge.getDecreeStatus();
+      const season = seasonAt(st.year).season;
+      const y = Math.floor((st.day - 1) / 12) + 1;
+
+      calendarPill.textContent = t('Year {y} · {season} · Day {d}', {
+        y,
+        season: seasonLabel(season),
+        d: st.day,
+      });
+      popPill.textContent = t('Pop {n}/{cap}', { n: metrics.population, cap: metrics.popCap });
+      popPill.classList.toggle('lc-warn', metrics.shutInCount > 0 || metrics.population === 0);
+
+      foodValueEl.textContent = t('Food {n}/{cap}', { n: st.provisions, cap: caps.provisions });
+      foodRateEl.textContent = formatProjectedRate(metrics.projected.foodNet);
+      foodRateEl.classList.toggle('lc-pos', metrics.projected.foodNet > 0);
+      foodRateEl.classList.toggle('lc-neg', metrics.projected.foodNet < 0);
+      foodPill.classList.toggle('lc-warn', st.provisions === 0 || metrics.projected.foodNet < 0);
+
+      timberValueEl.textContent = t('Timber {n}/{cap}', { n: st.materials, cap: caps.materials });
+      timberRateEl.textContent = formatProjectedRate(metrics.projected.timberNet);
+      timberRateEl.classList.toggle('lc-pos', metrics.projected.timberNet > 0);
+      timberRateEl.classList.toggle('lc-neg', metrics.projected.timberNet < 0);
+
+      florinValueEl.textContent = t('Florins {n}', { n: st.florins });
+      florinRateEl.textContent = formatProjectedRate(metrics.projected.florinsNet);
+      florinRateEl.classList.toggle('lc-pos', metrics.projected.florinsNet > 0);
+      florinRateEl.classList.toggle('lc-neg', metrics.projected.florinsNet < 0);
+      florinPill.classList.toggle('lc-warn', metrics.projected.florinsNet < 0);
+
+      moralePill.textContent = t('Morale {n}', { n: st.prosperity });
+      moralePill.classList.toggle('lc-warn', st.prosperity < ECONOMY.emigrationProsperityThreshold);
+
+      defensePill.textContent = defenseBadgeLabel(defense.level);
+      defensePill.setAttribute('data-charter-defense-level', defense.level);
+      defensePill.classList.toggle('lc-warn', defense.hasKeep && !defense.keepPaid);
+      defensePill.classList.toggle('lc-alert', defense.raidActive);
+
+      for (const [k, btn] of resButtons) {
+        btn.setAttribute('aria-expanded', String(openResource === k));
+      }
+
+      const canImport = decree.canImportMaterials;
+      cardImportBtn.disabled = !canImport;
+      decreesBtn.setAttribute('aria-expanded', String(decreesOpen));
+      stewardBtn.setAttribute('aria-expanded', String(stewardOpen));
+      timberDecreeBtn.disabled = !decree.canImportMaterials;
+      foodDecreeBtn.disabled = !decree.canImportProvisions;
+      festivalDecreeBtn.disabled = !decree.canEnactFestival;
+      buildersDecreeBtn.disabled = !decree.canEnactRoyalBuilders;
+
+      if (decreesOpen) decreesCardEl.removeAttribute('hidden');
+      else decreesCardEl.setAttribute('hidden', '');
+
+      if (stewardOpen) {
+        renderStewardCard(bridge.getStewardStatus());
+        stewardCardEl.removeAttribute('hidden');
+      } else {
+        stewardSignature = null;
+        stewardCardEl.setAttribute('hidden', '');
+      }
+
+      if (openResource === null) {
+        renderedSignature = null;
+        resCardEl.setAttribute('hidden', '');
+      } else {
+        renderResourceCard(openResource, metrics, defense);
+        resCardEl.removeAttribute('hidden');
+      }
+
+      if (!defense.raidActive) {
+        raidAlertEl.setAttribute('hidden', '');
+      } else {
+        raidAlertEl.removeAttribute('hidden');
+        if (defense.raidRepelled) {
+          raidAlertText.textContent = t('Militia mobilized — raiders are pulling back!');
+        } else if (defense.raidBeat === 'recall' || defense.raidBeat === 'away') {
+          raidAlertText.textContent = t('Raiders are retreating to their vessels.');
+        } else if (defense.hasLighthouse || defense.hasWatchtower) {
+          raidAlertText.textContent = t('Coastal alert! Raiders spotted approaching.');
+        } else {
+          raidAlertText.textContent = t('Raiders are attacking the harbor!');
+        }
+        repelBtn.disabled = !defense.canRepel;
+        locateRaidBtn.disabled = defense.raidFocus === null;
+      }
+
+      const curSpeed = opts.getSpeed();
+      for (const [val, btn] of speedButtons) {
+        btn.setAttribute('aria-pressed', String(curSpeed === val));
+      }
+
+      if (!opts.blueprint.dirty) {
+        draftEl.setAttribute('hidden', '');
+        return;
+      }
+      draftEl.removeAttribute('hidden');
+
+      const snap = opts.blueprint.snapshot();
+      const parts: string[] = [];
+      if (snap.cost.netMaterials > 0) {
+        parts.push(t('Blueprint: {mat} timber', { mat: snap.cost.netMaterials }));
+      } else if (snap.cost.netMaterials < 0) {
+        parts.push(t('Refund +{n} timber', { n: -snap.cost.netMaterials }));
+      } else if (snap.cost.florins === 0) {
+        parts.push(t('Free adjustment (no timber cost)'));
+      }
+      if (snap.cost.florins > 0) {
+        parts.push(t('Surcharge +{n} florins', { n: snap.cost.florins }));
+      }
+      costText.textContent = parts.join(' · ');
+      costText.classList.toggle('lc-refuse', !snap.affordable);
+      confirmBtn.disabled = !snap.affordable;
+
+      const d = snap.projectedDelta;
+      projectedEl.replaceChildren();
+      if (d.foodNet > 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge lc-pos', text: t('Est Food +{n}/d ↑', { n: d.foodNet }) }),
+        );
+      } else if (d.foodNet < 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge lc-neg', text: t('Est Food {n}/d ↓', { n: d.foodNet }) }),
+        );
+      }
+      if (d.timberNet > 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge lc-pos', text: t('Est Timber +{n}/d ↑', { n: d.timberNet }) }),
+        );
+      } else if (d.timberNet < 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge lc-neg', text: t('Est Timber {n}/d ↓', { n: d.timberNet }) }),
+        );
+      }
+      if (d.florinsNet > 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge lc-pos', text: t('Est Florins +{n}/d ↑', { n: d.florinsNet }) }),
+        );
+      } else if (d.florinsNet < 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge lc-neg', text: t('Est Florins {n}/d ↓', { n: d.florinsNet }) }),
+        );
+      }
+      if (d.foodCap > 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge', text: t('Food Cap +{n}', { n: d.foodCap }) }),
+        );
+      }
+      if (d.timberCap > 0) {
+        projectedEl.append(
+          el('span', { class: 'lc-charter-projected-badge', text: t('Timber Cap +{n}', { n: d.timberCap }) }),
+        );
+      }
+
+      recipesEl.replaceChildren();
+      for (const id of snap.recipes.unlocked) {
+        recipesEl.append(
+          el('span', { class: 'lc-charter-recipe', text: t('Unlocked: {list}', { list: recipeLabel(id) }) }),
+        );
+      }
+      for (const id of snap.recipes.upgraded) {
+        recipesEl.append(
+          el('span', { class: 'lc-charter-recipe', text: t('Upgraded: {list}', { list: recipeLabel(id) }) }),
+        );
+      }
+    },
+    dispose() {
+      if (!opts.handleEscapeInHost) {
+        window.removeEventListener('keydown', onKeyCapture, true);
+      }
+      window.removeEventListener('keydown', onKeyBubble);
+      topEl.remove();
+      resCardEl.remove();
+      decreesCardEl.remove();
+      stewardCardEl.remove();
+      raidAlertEl.remove();
+      draftEl.remove();
+    },
+  };
+
+  api.update();
+  return api;
+}

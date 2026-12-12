@@ -1,0 +1,141 @@
+// Economy tuning parameters for Little Harbor Charter mode.
+// All values are flat numeric StyleValues registered via defineStyle('economy', ...).
+
+import type { EdgeKind, FloorKind, PlacedKind } from '@/core/kinds';
+import { defineStyle } from '@/core/style';
+
+export const ECONOMY = defineStyle('economy', {
+  // Initial resources and storage capacities
+  initProvisions: 35,
+  baseProvisionsCap: 60,
+  barnProvisionsCap: 80,
+  warehouseProvisionsCap: 120,
+  initMaterials: 45,
+  baseMaterialsCap: 80,
+  warehouseMaterialsCap: 150,
+  initFlorins: 20,
+  initProsperity: 60,
+  prosperityMin: 0,
+  prosperityMax: 100,
+  basePopCap: 60,
+
+  // Errand and periodic production yields
+  breadDeliverMilled: 6,
+  breadDeliverFallback: 2,
+  fishDeliver: 3,
+  pickBasket: 3,
+  tradeUnloadPerItem: 2,
+  seasonSupplyMaterials: 10,
+  retailSaleFlorins: 2,
+  marketBuyFlorins: 4,
+  marketDayTaxFlorins: 15,
+  surplusExportFlorins: 15,
+
+  // Daily consumption, upkeep, repair and harbor import
+  dailyFoodPerPerson: 1,
+  winterFoodMultiplier: 1.5,
+  winterColdThreshold: 0.5,
+  keepUpkeepFlorins: 6,
+  rebuildMaterialsPerCell: 2,
+  importMaterialsCostFlorins: 8,
+  importMaterialsAmount: 20,
+  importProvisionsCostFlorins: 6,
+  importProvisionsAmount: 24,
+  festivalDecreeCostFlorins: 12,
+  festivalDecreeProsperity: 15,
+  festivalDecreeCapRecovery: 4,
+  royalBuildersCostFlorins: 18,
+  royalBuildersDiscountRate: 0.25,
+
+  // Ecology, regrowth, and tidal gifts
+  treeRegrowThreshold: 18,
+  treeRegrowCount: 2,
+  forestTimberPerTrees: 3,
+  forestTimberDailyCap: 4,
+  gardenFoodPerTiles: 2,
+  gardenFoodDailyCap: 6,
+  gardenMoraleDailyCap: 3,
+  tidalGiftAmount: 8,
+
+  // Prosperity deltas and behavior thresholds
+  wellDrawProsperity: 1,
+  wellDrawDailyCap: 5,
+  lampPatrolDailyProsperity: 5,
+  schoolShowProsperity: 2,
+  schoolShowDailyCap: 8,
+  weddingProsperity: 15,
+  festivalProsperity: 10,
+  famineProsperityPerPerson: 2,
+  shutInProsperityPerHouse: 3,
+  ruinProsperityPerSite: 4,
+  raidBurnProsperityPerSite: 6,
+  briskProsperityThreshold: 80,
+  emigrationProsperityThreshold: 40,
+  recoveryProsperityThreshold: 50,
+
+  // Tiered construction costs, refunds and smithy discounts
+  costFloor: 1,
+  costEdge: 1,
+  costBasic: 3,
+  costHeavy: 5,
+  costMarbleMaterials: 8,
+  costMarbleFlorins: 5,
+  costTerrainPerLevel: 2,
+  refundRate: 0.5,
+  smithyDiscountRate: 0.15,
+  smithyMaxStacks: 2,
+
+  // Chapter milestones and win/loss thresholds
+  chapter1PopTarget: 12,
+  chapter2FlorinsTarget: 60,
+  chapter3ProvisionsTarget: 120,
+  chapter4ProsperityTarget: 75,
+  lossPeakPopThreshold: 6,
+  lossLowProsperityThreshold: 15,
+  lossLowProsperitySeconds: 960,
+
+  // Town Steward automation thresholds
+  stewardUnlockPop: 12,
+  stewardFoodRatio: 1.5,
+  stewardRaidMinFlorins: 30,
+});
+
+export interface PieceCost {
+  readonly materials: number;
+  readonly florins: number;
+}
+
+/** Lookup the material and florin cost of placing a single block of `kind`. */
+export function blockCost(kind: PlacedKind): PieceCost {
+  switch (kind) {
+    case 'fence':
+    case 'wall':
+      return { materials: ECONOMY.costEdge, florins: 0 };
+    case 'auto':
+    case 'house':
+    case 'dock':
+    case 'tree':
+    case 'stall':
+    case 'fountain':
+      return { materials: ECONOMY.costBasic, florins: 0 };
+    case 'tower':
+    case 'arch':
+    case 'stairs':
+    case 'pillar':
+    case 'windmill':
+    case 'lighthouse':
+      return { materials: ECONOMY.costHeavy, florins: 0 };
+    case 'marble':
+      return { materials: ECONOMY.costMarbleMaterials, florins: ECONOMY.costMarbleFlorins };
+  }
+}
+
+/** Lookup the material and florin cost of placing a single floor tile. */
+export function floorCost(_kind: FloorKind): PieceCost {
+  return { materials: ECONOMY.costFloor, florins: 0 };
+}
+
+/** Lookup the material and florin cost of placing a single edge piece. */
+export function edgeCost(_kind: EdgeKind): PieceCost {
+  return { materials: ECONOMY.costEdge, florins: 0 };
+}

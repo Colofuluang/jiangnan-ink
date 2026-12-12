@@ -1,0 +1,572 @@
+import type { Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { startApp, type App } from '../helpers/browser';
+
+let app: App;
+beforeAll(async () => {
+  app = await startApp();
+});
+afterAll(async () => {
+  await app?.close();
+});
+
+const openPages: Page[] = [];
+afterEach(async () => {
+  for (const page of openPages.splice(0)) {
+    await page.context().close().catch(() => {});
+  }
+});
+
+interface CharterWindow {
+  __lc?: {
+    ui: { sync(): void } | null;
+    keeper?: { readonly current: string | null };
+    autosave?: { flush(): void };
+    terrain(): { readonly height: ArrayLike<number> };
+    world(): { readonly blocks: ReadonlyMap<number, { readonly kind?: string }> };
+    edit?(e: unknown): boolean;
+    charter?: {
+      blueprint: {
+        readonly dirty: boolean;
+        stage(edit: unknown): { readonly ok: boolean };
+      };
+    };
+    raids?: {
+      current: unknown;
+      summon(s: { at: null }): string | null;
+    };
+  };
+  __lcCharter?: {
+    getState(): {
+      readonly mode: string;
+      readonly materials: number;
+      readonly florins: number;
+      readonly prosperity: number;
+      readonly speed: number;
+      readonly chapter: number;
+      readonly day: number;
+    };
+    loadLedger(next: Record<string, unknown>): void;
+    getDefenseStatus(): {
+      readonly level: string;
+      readonly hasWatchtower: boolean;
+      readonly raidActive: boolean;
+      readonly raidRepelled: boolean;
+    };
+    getStewardStatus(): {
+      readonly unlocked: boolean;
+      readonly config: {
+        readonly autoFeed: boolean;
+        readonly autoRepair: boolean;
+        readonly autoRepel: boolean;
+      };
+      readonly advice: string;
+    };
+  };
+}
+
+async function openCharterPage(url: string): Promise<{ page: Page; errors: string[] }> {
+  const opened = await app.open(url, { width: 1280, height: 800 });
+  openPages.push(opened.page);
+  await opened.page.waitForFunction(
+    () => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    },
+  );
+  return opened;
+}
+
+describe('Little Harbor Charter E2E', () => {
+  test('draft build, commit deduction, speed toggle, and localStorage reload persistence', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    // Charter top bar & scroll visible; 4-Act scroll expanded by default; Sandbox time button hidden
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'visible' });
+    await page.waitForSelector('[data-ui="charter-scroll"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-scroll-body="true"]', { state: 'visible' });
+    expect(await page.locator('[data-ui="time"]').isVisible()).toBe(false);
+
+    // Tray items show Charter material/florin cost badges
+    expect(await page.textContent('[data-item="house"] [data-cost-badge]')).toBe('3');
+    expect(await page.textContent('[data-item="marble"] [data-cost-badge]')).toBe('8+5');
+
+    const initialMaterials = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lcCharter!.getState().materials;
+    });
+
+    // Stage a valid house block onto empty land via BlueprintSession (materials stay untouched until commit)
+    const staged = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      for (let z = 12; z < 36; z++) {
+        for (let x = 12; x < 36; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (blocks.has(cell)) continue;
+          const verdict = lc.charter!.blueprint.stage({
+            type: 'placeBlock',
+            cell,
+            kind: 'house',
+            color: 0,
+            from: null,
+          });
+          if (verdict.ok) {
+            lc.ui!.sync();
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+    expect(staged).toBe(true);
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'visible' });
+
+    const beforeCommitMaterials = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lcCharter!.getState().materials;
+    });
+    expect(beforeCommitMaterials).toBe(initialMaterials);
+
+    // Commit draft: materials deducted & draft bar hides
+    await page.click('[data-charter-commit="true"]');
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'hidden' });
+
+    const afterCommitMaterials = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lcCharter!.getState().materials;
+    });
+    expect(afterCommitMaterials).toBeLessThan(initialMaterials);
+
+    // Toggle speed to 2x
+    await page.click('[data-charter-speed="2"]');
+    expect(await page.getAttribute('[data-charter-speed="2"]', 'aria-pressed')).toBe('true');
+
+    // Reload page and confirm persisted materials & speed survive via dual-track localStorage
+    await page.reload();
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+
+    const restored = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lcCharter!.getState();
+    });
+    expect(restored.mode).toBe('charter');
+    expect(restored.materials).toBe(afterCommitMaterials);
+    expect(restored.speed).toBe(2);
+    expect(errors).toEqual([]);
+  });
+
+  test('?mode=charter&chapter=4 jumps to Act 4 and menu mode-switch cleanly enters Sandbox', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&chapter=4&season=spring');
+
+    const initial = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lcCharter!.getState();
+    });
+    expect(initial.chapter).toBe(4);
+    expect(await page.textContent('[data-charter-scroll-toggle="true"]')).toContain('4/4');
+
+    // Stage an uncommitted draft so we verify mode switching clears uncommitted draft state
+    const staged = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      for (let z = 12; z < 36; z++) {
+        for (let x = 12; x < 36; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (blocks.has(cell)) continue;
+          if (lc.charter!.blueprint.stage({ type: 'placeBlock', cell, kind: 'house', color: 0, from: null }).ok) {
+            lc.ui!.sync();
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+    expect(staged).toBe(true);
+
+    // Switch to Sandbox Mode via Menu
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-scroll"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="time"]', { state: 'visible' });
+
+    const afterSwitch = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return {
+        mode: w.__lcCharter!.getState().mode,
+        dirty: w.__lc!.charter!.blueprint.dirty,
+      };
+    });
+    expect(afterSwitch.mode).toBe('sandbox');
+    expect(afterSwitch.dirty).toBe(false);
+    expect(await page.locator('[data-item="house"] [data-cost-badge]').count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('?mode=charter ignores prior Sandbox save and starts a blank Spring island while keeping Sandbox town in My towns', async () => {
+    const { page, errors } = await openCharterPage('/?season=spring');
+
+    // Build a house in Sandbox mode & wait for autosave to file it
+    const placedSandboxHouse = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      for (let z = 12; z < 36; z++) {
+        for (let x = 12; x < 36; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (blocks.has(cell)) continue;
+          if (lc.edit?.({ type: 'placeBlock', cell, kind: 'house', color: 0, from: null })) {
+            lc.autosave?.flush();
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+    expect(placedSandboxHouse).toBe(true);
+    await page.waitForFunction(() => (window as unknown as CharterWindow).__lc?.keeper?.current !== null);
+    const sandboxKeeperId = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lc!.keeper!.current!,
+    );
+
+    // Open ?mode=charter in the same browser context: must launch a blank island, NOT the Sandbox town
+    await page.goto(`${app.url}/?mode=charter&season=spring`);
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+
+    const charterCheck = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const nonTreeBlocks = Array.from(w.__lc!.world().blocks.values()).filter(
+        (b) => b.kind !== 'tree',
+      ).length;
+      return {
+        mode: w.__lcCharter!.getState().mode,
+        chapter: w.__lcCharter!.getState().chapter,
+        day: w.__lcCharter!.getState().day,
+        nonTreeBlocks,
+        keeperCurrent: w.__lc!.keeper!.current,
+      };
+    });
+    expect(charterCheck.mode).toBe('charter');
+    expect(charterCheck.chapter).toBe(1);
+    expect(charterCheck.day).toBe(1);
+    expect(charterCheck.nonTreeBlocks).toBe(0);
+    expect(charterCheck.keeperCurrent).toBeNull();
+
+    // Confirm the original Sandbox town stays safely preserved in My towns
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="towns"]');
+    await page.waitForSelector(`[data-ui="towns"]:not([hidden]) [data-town="${sandboxKeeperId}"]`);
+    expect(errors).toEqual([]);
+  });
+
+  test('resource encyclopedia cards and clicking goals select piece, glide camera, and place non-blocking pin', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    // Click Timber pill -> encyclopedia card opens -> Chop Trees switches to Erase + shows banner
+    await page.click('[data-charter-res="materials"]');
+    await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'visible' });
+    await page.click('[data-charter-chop="true"]');
+    await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'hidden' });
+    expect(await page.getAttribute('[data-item="erase"]', 'aria-pressed')).toBe('true');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'visible' });
+
+    // Esc dismisses active guidance pin & banner first
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
+
+    // Click Act 1 well goal -> selects Fountain (Nature tab), shows non-blocking pin + banner
+    await page.click('[data-charter-goal="well"]');
+    await page.waitForSelector('[data-item="fountain"][aria-pressed="true"]');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'visible' });
+    await page.waitForSelector('[data-ui="charter-pin"]', { state: 'visible' });
+    const pinPointer = await page.evaluate(
+      () => getComputedStyle(document.querySelector('[data-ui="charter-pin"]')!).pointerEvents,
+    );
+    expect(pinPointer).toBe('none');
+
+    // Esc clears pin & banner
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-pin"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test('top metrics dashboard fits 1280px cleanly, watchtower upgrades defense, and raid alert repels raiders', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    await page.waitForSelector('[data-charter-res="population"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-rate="provisions"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-rate="materials"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-rate="florins"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-res="defense"]', { state: 'visible' });
+    expect(await page.getAttribute('[data-charter-res="defense"]', 'data-charter-defense-level')).toBe('none');
+
+    // Verify top Charter bar does not overlap top-left or top-right corner buttons at 1280x800
+    const overlap = await page.evaluate(() => {
+      const top = document.querySelector('[data-ui="charter-top"]')?.getBoundingClientRect();
+      const left = document.querySelector('.lc-corner-left')?.getBoundingClientRect();
+      const right = document.querySelector('.lc-corner-right')?.getBoundingClientRect();
+      if (!top || !left || !right) return true;
+      return top.left < left.right || top.right > right.left;
+    });
+    expect(overlap).toBe(false);
+
+    // Click Population & Defense pills to verify live guide cards
+    await page.click('[data-charter-res="population"]');
+    await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'visible' });
+    await page.click('[data-charter-res="defense"]');
+    await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'visible' });
+    await page.click('[data-charter-res-close="true"]');
+    await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'hidden' });
+
+    // Build 3 houses + 1 tower via BlueprintSession so town qualifies for watchtower & real raid summon
+    const built = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      let count = 0;
+      for (let z = 12; z < 36 && count < 4; z += 2) {
+        for (let x = 12; x < 36 && count < 4; x += 2) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (blocks.has(cell)) continue;
+          const kind = count === 0 ? 'tower' : 'house';
+          if (lc.charter!.blueprint.stage({ type: 'placeBlock', cell, kind, color: 0, from: null }).ok) {
+            count++;
+          }
+        }
+      }
+      lc.ui!.sync();
+      return count === 4;
+    });
+    expect(built).toBe(true);
+    await page.click('[data-charter-commit="true"]');
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'hidden' });
+
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lcCharter?.getDefenseStatus().level === 'watch';
+    });
+    expect(await page.getAttribute('[data-charter-res="defense"]', 'data-charter-defense-level')).toBe('watch');
+
+    // Wait for dressing & summon a raid, then repel it via the alert banner
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      const res = w.__lc?.raids?.summon({ at: null });
+      return res === null || Boolean(w.__lc?.raids?.current);
+    });
+    await page.waitForSelector('[data-ui="charter-raid-alert"]', { state: 'visible' });
+
+    const florinsBefore = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState().florins,
+    );
+    await page.click('[data-charter-repel="true"]');
+    await page.waitForFunction((prev) => {
+      const w = window as unknown as CharterWindow;
+      return w.__lcCharter!.getState().florins === prev - 15;
+    }, florinsBefore);
+    expect(await page.isDisabled('[data-charter-repel="true"]')).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('clicking goal offers one-click preview draft staging and Enter commit without premature deduction', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    const initialMaterials = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState().materials,
+    );
+
+    // Click Act 1 well goal -> guide banner + preview draft button appear
+    await page.click('[data-charter-goal="well"]');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-preview-draft="true"]', { state: 'visible' });
+
+    // Click "Preview Draft Here": pin & guide banner hide, bottom draft bar appears, materials stay untouched
+    await page.click('[data-charter-preview-draft="true"]');
+    await page.waitForSelector('[data-ui="charter-pin"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'visible' });
+
+    const beforeEnterMaterials = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState().materials,
+    );
+    expect(beforeEnterMaterials).toBe(initialMaterials);
+
+    // Press Enter to commit the previewed draft and deduct timber
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'hidden' });
+    const afterEnterMaterials = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState().materials,
+    );
+    expect(afterEnterMaterials).toBeLessThan(initialMaterials);
+    expect(errors).toEqual([]);
+  });
+
+  test('Trade & Decrees panel executes 8->20 timber ship and daily Festival decree with Esc close', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    const initial = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState(),
+    );
+
+    await page.click('[data-charter-decrees="true"]');
+    await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'visible' });
+
+    // Timber Ship: 8 florins -> +20 timber (20 -> 12 florins, 45 -> 65 timber)
+    await page.click('[data-charter-decree="timber"]');
+    await page.waitForFunction((prevMat) => {
+      const st = (window as unknown as CharterWindow).__lcCharter!.getState();
+      return st.materials === prevMat + 20;
+    }, initial.materials);
+
+    const afterTimber = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState(),
+    );
+    expect(afterTimber.florins).toBe(initial.florins - 8);
+
+    // Market Festival: 12 florins -> +15 morale, disabled for rest of the day
+    await page.click('[data-charter-decree="festival"]');
+    await page.waitForFunction((prevPros) => {
+      const st = (window as unknown as CharterWindow).__lcCharter!.getState();
+      return st.prosperity === prevPros + 15;
+    }, initial.prosperity);
+    expect(await page.isDisabled('[data-charter-decree="festival"]')).toBe(true);
+
+    // Esc closes Trade & Decrees popover first
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test('tray piece-card shows hover/selected info with pointer-events none, draft shows projected delta without overlap, and hides in sandbox', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    // Piece card is visible with pointer-events: none in Charter mode
+    await page.waitForSelector('[data-ui="charter-piece-card"]', { state: 'visible' });
+    const piecePointer = await page.evaluate(
+      () => getComputedStyle(document.querySelector('[data-ui="charter-piece-card"]')!).pointerEvents,
+    );
+    expect(piecePointer).toBe('none');
+
+    // Hovering Garden item updates piece-card to 'garden'
+    await page.click('[data-drawer="nature"]');
+    await page.hover('[data-item="garden"]');
+    await page.waitForFunction(
+      () => document.querySelector('[data-ui="charter-piece-card"]')?.getAttribute('data-piece-card-item') === 'garden',
+    );
+
+    // Staging 2 garden tiles shows projectedDelta badge on draft bar and keeps piece-card non-overlapping above draft bar
+    const staged = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      let placed = 0;
+      for (let z = 12; z < 36 && placed < 2; z++) {
+        for (let x = 12; x < 36 && placed < 2; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (lc.charter!.blueprint.stage({ type: 'placeFloor', cell, floor: 'garden' }).ok) {
+            placed++;
+          }
+        }
+      }
+      lc.ui!.sync();
+      return placed === 2;
+    });
+    expect(staged).toBe(true);
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'visible' });
+    await page.waitForFunction(
+      () => (document.querySelector('[data-charter-projected="true"]')?.children.length ?? 0) > 0,
+    );
+
+    const overlapCards = await page.evaluate(() => {
+      const piece = document.querySelector('[data-ui="charter-piece-card"]')?.getBoundingClientRect();
+      const draft = document.querySelector('[data-ui="charter-draft"]')?.getBoundingClientRect();
+      if (!piece || !draft) return true;
+      return piece.bottom > draft.top;
+    });
+    expect(overlapCards).toBe(false);
+
+    // Switch to Sandbox -> piece-card hides cleanly
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-piece-card"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test('Town Steward unlocks at Act 2, persists toggles cleanly, links morning report to guide, and hides in sandbox', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    // Advance to Act 2 via Charter bridge so Steward unlocks while keeping URL free of ?chapter override for reload check
+    await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      c.loadLedger({ ...c.getState(), chapter: 2 });
+    });
+
+    // Open Steward card & verify mutually exclusive with Trade & Decrees
+    await page.click('[data-charter-decrees="true"]');
+    await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'visible' });
+    await page.click('[data-charter-steward="true"]');
+    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'visible' });
+    await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'hidden' });
+
+    // Toggle Auto-Feed and Auto-Repel -> verify aria-pressed & Charter state + reload persistence
+    await page.click('[data-charter-steward-toggle="autoFeed"]');
+    await page.click('[data-charter-steward-toggle="autoRepel"]');
+    await page.waitForFunction(() => {
+      const st = (window as unknown as CharterWindow).__lcCharter?.getStewardStatus();
+      return Boolean(st?.unlocked && st.config.autoFeed && st.config.autoRepel && !st.config.autoRepair);
+    });
+    expect(await page.getAttribute('[data-charter-steward-toggle="autoFeed"]', 'aria-pressed')).toBe('true');
+
+    await page.reload();
+    await page.waitForFunction(() => {
+      const st = (window as unknown as CharterWindow).__lcCharter?.getStewardStatus();
+      return Boolean(st?.config.autoFeed && st.config.autoRepel);
+    });
+
+    // Reopen Steward card, click Morning Report Locate & Build -> triggers CharterGuide
+    await page.click('[data-charter-steward="true"]');
+    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'visible' });
+    await page.click('[data-charter-steward-guide="true"]');
+    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'visible' });
+
+    // Reopen Steward card & press Escape -> closes Steward popover cleanly
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
+    await page.click('[data-charter-steward="true"]');
+    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'hidden' });
+
+    // Switch to Sandbox -> Steward controls completely hidden
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+});
