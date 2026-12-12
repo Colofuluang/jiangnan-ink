@@ -693,8 +693,93 @@
 .lc-flying .lc-charter-piece-card,
 .lc-flying .lc-charter-raid-alert,
 .lc-flying .lc-charter-guide-banner,
-.lc-flying .lc-charter-pin {
+.lc-flying .lc-charter-pin,
+.lc-flying .lc-charter-zones,
+.lc-flying .lc-charter-zones-overlay {
   display: none;
+}
+
+.lc-charter-zones-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.lc-zone-cell.lc-zone-residential {
+  fill: rgba(232, 154, 52, 0.22);
+}
+
+.lc-zone-cell.lc-zone-agro {
+  fill: rgba(66, 162, 86, 0.22);
+}
+
+.lc-zone-edge {
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.lc-zone-edge.lc-zone-residential {
+  stroke: rgba(214, 122, 22, 0.94);
+}
+
+.lc-zone-edge.lc-zone-agro {
+  stroke: rgba(42, 134, 62, 0.94);
+}
+
+.lc-charter-zones {
+  position: fixed;
+  top: max(116px, calc(env(safe-area-inset-top) + 106px));
+  left: max(10px, env(safe-area-inset-left));
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 7px;
+}
+
+.lc-charter-zone-title {
+  font-size: 10px;
+  font-weight: 800;
+  opacity: 0.72;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0 2px;
+}
+
+.lc-charter-zone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+}
+
+.lc-charter-zone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.2px solid var(--lc-ink);
+  flex: none;
+}
+
+.lc-charter-zone-dot.lc-res {
+  background: #e89a34;
+}
+
+.lc-charter-zone-dot.lc-agro {
+  background: #42a256;
+}
+
+.lc-charter-zone-count {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.78;
+  padding: 1px 2px 0;
+  white-space: nowrap;
 }
 
 @media (max-width: 640px) {
@@ -728,5 +813,9 @@
     top: max(96px, calc(env(safe-area-inset-top) + 88px));
     right: max(8px, env(safe-area-inset-right));
     width: min(244px, calc(100vw - 16px));
+  }
+  .lc-charter-zones {
+    top: max(98px, calc(env(safe-area-inset-top) + 88px));
+    left: max(8px, env(safe-area-inset-left));
   }
 }

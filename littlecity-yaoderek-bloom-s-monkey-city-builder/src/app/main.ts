@@ -41,6 +41,7 @@ import { createTownView, type CameraPose } from '@/render/index';
 import { createGovernor, deviceLevel, startLevel } from '@/render/quality';
 import { createPace } from './pace';
 import type { ShapePlan } from '@/resolve/plan';
+import { buildNav, usableDoors } from '@/resolve/nav';
 import { buildScenario, scenarioResolveOptions, type CameraSpec, type Scenario } from '@/scenario';
 import { islandOf } from '@/terrain/land';
 import { generateTerrain, initialWorld, NEW_ISLAND_GEN, terrainOf, type TerrainGen } from '@/terrain/terrain';
@@ -65,8 +66,15 @@ import { advanceCharterFrame, createCharterHud, type CharterHud } from '@/ui/cha
 import { createCharterGuide, findGuidedPlan, type CharterGoalId, type CharterGuide } from '@/ui/charter/guide';
 import { createCharterPieceCard, type CharterPieceCard } from '@/ui/charter/piece-card';
 import { createCharterScroll, type CharterScroll } from '@/ui/charter/scroll';
+import { createCharterZonesOverlay, type CharterZonesOverlay } from '@/ui/charter/zones-overlay';
 import { loadCharterState, saveCharterState } from '@/world/charter-save';
 import { createInitialLedger, type CharterMode, type CharterSpeed, type LedgerState } from '@/world/ledger';
+import {
+  createEmptyZones,
+  draftBlockedColumns,
+  rankAgroCandidates,
+  rankResidentialCandidates,
+} from '@/world/zones';
 import { createBlueprintSession } from './blueprint';
 
 function storage(): Storage | null {
@@ -171,6 +179,7 @@ let charterHud: CharterHud | null = null;
 let charterScroll: CharterScroll | null = null;
 let charterGuide: CharterGuide | null = null;
 let charterPieceCard: CharterPieceCard | null = null;
+let charterZonesOverlay: CharterZonesOverlay | null = null;
 let charterSpeed: CharterSpeed = 1;
 let baseTerrain: Terrain = start.terrain;
 let note: SceneNote | null = null;
@@ -279,6 +288,7 @@ function setCharterMode(nextMode: CharterMode): void {
     }
     charterGuide?.clear();
     charterHud?.closePopover();
+    charterHud?.clearZoneBrush();
     charterScroll?.resetDismissed();
     const url = new URL(location.href);
     url.searchParams.delete('mode');
@@ -288,6 +298,7 @@ function setCharterMode(nextMode: CharterMode): void {
     charterHud?.update();
     charterScroll?.update();
     charterPieceCard?.update();
+    charterZonesOverlay?.update();
     statsStrip?.hide(!statsOn);
     return;
   }
@@ -319,11 +330,22 @@ function setCharterMode(nextMode: CharterMode): void {
   charterHud?.update();
   charterScroll?.update();
   charterPieceCard?.update();
+  charterZonesOverlay?.update();
   statsStrip?.hide(true);
   persistCharter();
 }
 
 restoreCharter(start.world);
+
+function countShapeShutInHouses(shape: ShapePlan): number {
+  const nav = buildNav(shape, { props: [], actors: [], sockets: [], nav: null });
+  let shutIn = 0;
+  for (const s of shape.structures.values()) {
+    if (s.kind !== 'house' || s.cells.length === 0) continue;
+    if (usableDoors(nav, s.id).length === 0) shutIn++;
+  }
+  return shutIn;
+}
 
 function connectCharterWorldHooks(): void {
   const bridge = charterOf(view.stage);
@@ -401,6 +423,108 @@ function connectCharterWorldHooks(): void {
       }
       return edits.length > 0 ? game.amend(edits) : 0;
     },
+    growZones(day, zones, limits) {
+      const draftWorld = blueprint.dirty ? blueprint.snapshot().draftWorld : null;
+      const blockedCols = draftBlockedColumns(draftWorld);
+      const draftTerrain = draftWorld ? islandOf(draftWorld, blueprint.baseTerrain) : null;
+      const t = game.terrain;
+
+      let simWorld = game.world;
+      const allEdits: Edit[] = [];
+      let houses = 0;
+      let agro = 0;
+
+      if (limits.residential > 0 && zones.residential.length > 0) {
+        const baselineShutIn = countShapeShutInHouses(game.shape);
+        const candidates = rankResidentialCandidates(simWorld, t, zones, day, blockedCols);
+        for (const cand of candidates) {
+          if (houses >= limits.residential) break;
+          const candEdits: Edit[] = [];
+          let testWorld = simWorld;
+          let valid = true;
+
+          for (const pc of cand.pathCells) {
+            const pcol = columnIndex(keyX(pc), keyZ(pc));
+            if (blockedCols.has(pcol)) {
+              valid = false;
+              break;
+            }
+            if (testWorld.floors.get(pc) === 'path') continue;
+            const pathEdit: Edit = { type: 'placeFloor', cell: pc, floor: 'path' };
+            if (!canApply(testWorld, t, pathEdit).ok) {
+              valid = false;
+              break;
+            }
+            if (draftWorld && draftTerrain && !canApply(draftWorld, draftTerrain, pathEdit).ok) {
+              valid = false;
+              break;
+            }
+            testWorld = applyEdit(testWorld, t, pathEdit);
+            candEdits.push(pathEdit);
+          }
+          if (!valid) continue;
+
+          const hcol = columnIndex(keyX(cand.houseCell), keyZ(cand.houseCell));
+          if (blockedCols.has(hcol)) continue;
+          const houseEdit: Edit = {
+            type: 'placeBlock',
+            cell: cand.houseCell,
+            kind: 'house',
+            color: 'auto',
+            from: null,
+          };
+          if (!canApply(testWorld, t, houseEdit).ok) continue;
+          if (draftWorld && draftTerrain && !canApply(draftWorld, draftTerrain, houseEdit).ok) {
+            continue;
+          }
+          testWorld = applyEdit(testWorld, t, houseEdit);
+          candEdits.push(houseEdit);
+
+          // Preview verification: new house must have usable door(s) and zero new shut-ins
+          const previewShape = game.preview(testWorld);
+          const previewNav = buildNav(previewShape, {
+            props: [],
+            actors: [],
+            sockets: [],
+            nav: null,
+          });
+          const newSid = previewShape.structureAt.get(cand.houseCell);
+          if (newSid === undefined || usableDoors(previewNav, newSid).length === 0) continue;
+          let previewShutIn = 0;
+          for (const s of previewShape.structures.values()) {
+            if (s.kind !== 'house' || s.cells.length === 0) continue;
+            if (usableDoors(previewNav, s.id).length === 0) previewShutIn++;
+          }
+          if (previewShutIn > baselineShutIn) continue;
+
+          simWorld = testWorld;
+          allEdits.push(...candEdits);
+          houses++;
+        }
+      }
+
+      if (limits.agro > 0 && zones.agro.length > 0) {
+        const agroPicks = rankAgroCandidates(simWorld, t, zones, day, limits.agro, blockedCols);
+        for (const pick of agroPicks) {
+          const pcol = columnIndex(keyX(pick.cell), keyZ(pick.cell));
+          if (blockedCols.has(pcol)) continue;
+          const edit: Edit =
+            pick.kind === 'tree'
+              ? { type: 'placeBlock', cell: pick.cell, kind: 'tree', color: 0, from: null }
+              : { type: 'placeFloor', cell: pick.cell, floor: 'garden' };
+          if (!canApply(simWorld, t, edit).ok) continue;
+          if (draftWorld && draftTerrain && !canApply(draftWorld, draftTerrain, edit).ok) continue;
+          simWorld = applyEdit(simWorld, t, edit);
+          allEdits.push(edit);
+          agro++;
+        }
+      }
+
+      if (allEdits.length > 0) {
+        game.amend(allEdits);
+      }
+      return { houses, agro };
+    },
   });
 }
 
@@ -460,10 +584,12 @@ function open(next: GameStart, importedCharter?: LedgerState | null): void {
   restoreCharter(next.world, importedCharter, importedCharter === undefined);
   charterGuide?.clear();
   charterHud?.closePopover();
+  charterHud?.clearZoneBrush();
   charterScroll?.resetDismissed();
   charterHud?.update();
   charterScroll?.update();
   charterPieceCard?.update();
+  charterZonesOverlay?.update();
   ui?.sync();
 }
 
@@ -628,6 +754,19 @@ ui = createInterface({
   charter: {
     active: () => charterOf(view.stage)?.getState().mode === 'charter',
     blueprint,
+    zoneBrush: () => charterHud?.getZoneBrush() ?? null,
+    clearZoneBrush: () => charterHud?.clearZoneBrush() ?? false,
+    paintZoneAt: (cols, brush) => {
+      const bridge = charterOf(view.stage);
+      if (!bridge || bridge.getState().mode !== 'charter') return false;
+      const changed = bridge.paintZones(cols, brush, game.terrain);
+      if (changed) {
+        persistCharter();
+        charterHud?.update();
+        charterZonesOverlay?.update();
+      }
+      return changed;
+    },
     onDraftChange: () => {
       charterGuide?.clear();
       charterHud?.update();
@@ -635,6 +774,7 @@ ui = createInterface({
     },
     onEscape: () => {
       if (charterHud?.closePopover()) return true;
+      if (charterHud?.clearZoneBrush()) return true;
       if (charterGuide?.isActive()) {
         charterGuide.clear();
         return true;
@@ -728,6 +868,9 @@ charterHud = createCharterHud({
       persistCharter();
     }
   },
+  onZoneBrushChange: () => {
+    ui?.sync();
+  },
   onDraftMutated: () => {
     ui?.sync();
     charterPieceCard?.update();
@@ -740,6 +883,13 @@ charterPieceCard = createCharterPieceCard({
   tray: ui.tray,
   isCharter: () => charterOf(view.stage)?.getState().mode === 'charter',
   isDraftOpen: () => blueprint.dirty,
+});
+charterZonesOverlay = createCharterZonesOverlay({
+  root: ui.el,
+  view,
+  getZones: () => charterOf(view.stage)?.getZones() ?? createEmptyZones(),
+  getTerrain: () => game.terrain,
+  isCharter: () => charterOf(view.stage)?.getState().mode === 'charter',
 });
 charterScroll = createCharterScroll({
   root: ui.el,
@@ -920,6 +1070,7 @@ function frame(now: number): void {
   charterScroll?.update();
   charterGuide?.update();
   charterPieceCard?.update();
+  charterZonesOverlay?.update();
   // L57, L63: a note when a wedding, a beach day or another scene is on (one at a time, now and then).
   if (ui) (note ??= sceneNote(ui)).update(view.stage);
   // The strip at the top right: how many live here, how happy they are, something silly.

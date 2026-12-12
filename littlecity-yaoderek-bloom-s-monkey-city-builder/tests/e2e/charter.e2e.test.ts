@@ -62,6 +62,13 @@ interface CharterWindow {
       };
       readonly advice: string;
     };
+    getZones(): {
+      readonly residential: readonly number[];
+      readonly agro: readonly number[];
+    };
+    getSummary(): {
+      readonly shutInCount: number;
+    };
   };
 }
 
@@ -423,7 +430,7 @@ describe('Little Harbor Charter E2E', () => {
     expect(errors).toEqual([]);
   });
 
-  test('Trade & Decrees panel executes 8->20 timber ship and daily Festival decree with Esc close', async () => {
+  test('Trade & Decrees panel executes 10->16 timber ship and daily Festival decree with Esc close', async () => {
     const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
 
     const initial = await page.evaluate(
@@ -433,17 +440,17 @@ describe('Little Harbor Charter E2E', () => {
     await page.click('[data-charter-decrees="true"]');
     await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'visible' });
 
-    // Timber Ship: 8 florins -> +20 timber (20 -> 12 florins, 45 -> 65 timber)
+    // Timber Ship: 10 florins -> +16 timber (20 -> 10 florins, 45 -> 61 timber)
     await page.click('[data-charter-decree="timber"]');
     await page.waitForFunction((prevMat) => {
       const st = (window as unknown as CharterWindow).__lcCharter!.getState();
-      return st.materials === prevMat + 20;
+      return st.materials === prevMat + 16;
     }, initial.materials);
 
     const afterTimber = await page.evaluate(
       () => (window as unknown as CharterWindow).__lcCharter!.getState(),
     );
-    expect(afterTimber.florins).toBe(initial.florins - 8);
+    expect(afterTimber.florins).toBe(initial.florins - 10);
 
     // Market Festival: 12 florins -> +15 morale, disabled for rest of the day
     await page.click('[data-charter-decree="festival"]');
@@ -567,6 +574,228 @@ describe('Little Harbor Charter E2E', () => {
     await page.click('[data-menu="charter-mode"]');
     await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
     await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test('zone brush drag-paints non-draft zones with non-blocking SVG boundary overlay, Esc exit, reload persistence, and sandbox isolation', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    await page.waitForSelector('[data-ui="charter-zones"]', { state: 'visible' });
+    await page.click('[data-charter-zone-brush="residential"]');
+    expect(
+      await page.getAttribute('[data-charter-zone-brush="residential"]', 'aria-pressed'),
+    ).toBe('true');
+
+    // Drag across the island center to paint residential zone tiles without modifying draftWorld
+    await page.mouse.move(620, 390);
+    await page.mouse.down();
+    await page.mouse.move(650, 405, { steps: 6 });
+    await page.mouse.move(680, 415, { steps: 6 });
+    await page.mouse.up();
+
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return (w.__lcCharter?.getZones().residential.length ?? 0) > 0;
+    });
+
+    // Drag-paint an agro patch slightly offset
+    await page.click('[data-charter-zone-brush="agro"]');
+    await page.mouse.move(580, 420);
+    await page.mouse.down();
+    await page.mouse.move(605, 435, { steps: 5 });
+    await page.mouse.up();
+
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return (w.__lcCharter?.getZones().agro.length ?? 0) > 0;
+    });
+
+    const painted = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const overlay = document.querySelector('[data-ui="charter-zones-overlay"]');
+      return {
+        dirty: w.__lc!.charter!.blueprint.dirty,
+        zones: w.__lcCharter!.getZones(),
+        pointerEvents: overlay ? getComputedStyle(overlay).pointerEvents : null,
+        resEdges: document.querySelectorAll('[data-zone-edge="residential"]').length,
+        agroEdges: document.querySelectorAll('[data-zone-edge="agro"]').length,
+      };
+    });
+    expect(painted.dirty).toBe(false);
+    expect(painted.pointerEvents).toBe('none');
+    expect(painted.resEdges).toBeGreaterThan(0);
+    expect(painted.agroEdges).toBeGreaterThan(0);
+
+    // Esc exits active zone brush first
+    await page.keyboard.press('Escape');
+    expect(await page.getAttribute('[data-charter-zone-brush="agro"]', 'aria-pressed')).toBe('false');
+
+    // Reload page and confirm zones & SVG overlay persist
+    await page.reload();
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+    await page.waitForSelector('[data-ui="charter-zones-overlay"]', { state: 'visible' });
+    const reloaded = await page.evaluate(() => (window as unknown as CharterWindow).__lcCharter!.getZones());
+    expect(reloaded).toEqual(painted.zones);
+
+    // Switch to Sandbox mode -> zone brush bar & overlay completely hidden
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-zones"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-zones-overlay"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test('dawn organic zone growth builds shutIn=0 house + path and agro plots while avoiding draftWorld and skipping tidal gifts', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow & {
+        __lc?: CharterWindow['__lc'] & {
+          signals?: { hold(m: string): void; advance(dt: number): number };
+          world(): {
+            readonly blocks: ReadonlyMap<number, { readonly kind?: string }>;
+            readonly floors: ReadonlyMap<number, string>;
+          };
+        };
+        __lcCharter?: CharterWindow['__lcCharter'] & {
+          paintZones(cols: readonly number[], brush: string): boolean;
+        };
+      };
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      const resCols: number[] = [];
+      const agroCols: number[] = [];
+      let draftResCell = -1;
+      let draftAgroCell = -1;
+
+      for (let z = 14; z < 34 && (resCols.length < 4 || agroCols.length < 4); z++) {
+        for (let x = 14; x < 34 && (resCols.length < 4 || agroCols.length < 4); x++) {
+          const col = x + z * 48;
+          const h = terrain.height[col] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (blocks.has(cell)) continue;
+          if (resCols.length < 4) {
+            resCols.push(col);
+            if (resCols.length === 1) draftResCell = cell;
+          } else if (agroCols.length < 4) {
+            agroCols.push(col);
+            if (agroCols.length === 1) draftAgroCell = cell;
+          }
+        }
+      }
+      w.__lcCharter!.paintZones(resCols, 'residential');
+      w.__lcCharter!.paintZones(agroCols, 'agro');
+
+      // Stage uncommitted draft blocks in one column of each zone to verify organic growth avoids draftWorld
+      const s1 = lc.charter!.blueprint.stage({
+        type: 'placeBlock',
+        cell: draftResCell,
+        kind: 'house',
+        color: 0,
+        from: null,
+      });
+      const s2 = lc.charter!.blueprint.stage({
+        type: 'placeFloor',
+        cell: draftAgroCell,
+        floor: 'garden',
+      });
+      lc.ui!.sync();
+      let treesBefore = 0;
+      for (const b of blocks.values()) {
+        if (b.kind === 'tree') treesBefore++;
+      }
+      const forestTimberExpected = Math.min(4, Math.floor(treesBefore / 3));
+      const stateBefore = w.__lcCharter!.getState();
+      return {
+        ok: s1.ok && s2.ok,
+        resCols,
+        agroCols,
+        draftResCell,
+        draftAgroCell,
+        treesBefore,
+        forestTimberExpected,
+        materialsBefore: stateBefore.materials,
+        florinsBefore: stateBefore.florins,
+      };
+    });
+    expect(setup.ok).toBe(true);
+
+    // Advance clock to Day 2 dawn
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __lc?: { signals?: { hold(m: string): void; advance(dt: number): number } };
+      };
+      w.__lc!.signals!.hold('day');
+      w.__lc!.signals!.advance(0.05);
+    });
+    await page.waitForTimeout(80);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __lc?: { signals?: { hold(m: string): void; advance(dt: number): number } };
+      };
+      w.__lc!.signals!.hold('dawn');
+      w.__lc!.signals!.advance(0.05);
+    });
+
+    await page.waitForFunction(() => {
+      const st = (window as unknown as CharterWindow).__lcCharter?.getState();
+      return (st?.day ?? 1) >= 2;
+    });
+
+    const after = await page.evaluate(
+      ({ draftResCell, draftAgroCell }) => {
+        const w = window as unknown as CharterWindow & {
+          __lc?: CharterWindow['__lc'] & {
+            world(): {
+              readonly blocks: ReadonlyMap<number, { readonly kind?: string }>;
+              readonly floors: ReadonlyMap<number, string>;
+            };
+          };
+        };
+        const world = w.__lc!.world();
+        let houses = 0;
+        let trees = 0;
+        let paths = 0;
+        let gardens = 0;
+        for (const b of world.blocks.values()) {
+          if (b.kind === 'house') houses++;
+          if (b.kind === 'tree') trees++;
+        }
+        for (const f of world.floors.values()) {
+          if (f === 'path') paths++;
+          if (f === 'garden') gardens++;
+        }
+        return {
+          state: w.__lcCharter!.getState(),
+          shutInCount: w.__lcCharter!.getSummary().shutInCount,
+          houses,
+          paths,
+          trees,
+          gardens,
+          committedDraftRes: world.blocks.has(draftResCell),
+          committedDraftAgro: world.floors.has(draftAgroCell),
+          noticeText: document.querySelector('[data-ui="charter-scroll"] .lc-charter-notice')?.textContent ?? '',
+        };
+      },
+      { draftResCell: setup.draftResCell, draftAgroCell: setup.draftAgroCell },
+    );
+
+    // No free tidal driftwood (+8) on Day 2 dawn (only forest timber from starting trees);
+    // organic house + path + agro plots grew safely
+    expect(after.state.materials).toBe(setup.materialsBefore + setup.forestTimberExpected);
+    expect(after.state.florins).toBe(setup.florinsBefore);
+    expect(after.houses).toBeGreaterThanOrEqual(1);
+    expect(after.paths).toBeGreaterThanOrEqual(1);
+    expect(after.trees - setup.treesBefore + after.gardens).toBeGreaterThanOrEqual(1);
+    expect(after.shutInCount).toBe(0);
+    expect(after.committedDraftRes).toBe(false);
+    expect(after.committedDraftAgro).toBe(false);
+    expect(after.noticeText.length).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   });
 });

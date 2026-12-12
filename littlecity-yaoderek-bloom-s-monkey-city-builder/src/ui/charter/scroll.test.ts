@@ -13,6 +13,7 @@ import {
   type StorageCaps,
   type TownSummary,
 } from '@/world/ledger';
+import { createEmptyZones, paintZones, type ZoneBrush, type ZonesState } from '@/world/zones';
 
 class FakeNode {
   children: FakeNode[] = [];
@@ -237,6 +238,21 @@ function makeFakeBridge(initial?: Partial<LedgerState>) {
       state = { ...state, steward: { ...state.steward, ...patch } };
       return true;
     },
+    getZones: () => state.zones,
+    setZones: (zones: ZonesState) => {
+      state = { ...state, zones };
+      return true;
+    },
+    paintZones: (cols: readonly number[], brush: ZoneBrush) => {
+      const next = paintZones(state.zones, cols, brush);
+      if (next === state.zones) return false;
+      state = { ...state, zones: next };
+      return true;
+    },
+    clearZones: () => {
+      state = { ...state, zones: createEmptyZones() };
+      return true;
+    },
     setMode: (mode) => {
       state = { ...state, mode };
     },
@@ -298,6 +314,9 @@ describe('CharterScroll 4-Act checklist, Escape priority, and Victory/Defeat mod
     expect(formatCharterNotice({ kind: 'steward_feed', day: 7 })).toContain('7');
     expect(formatCharterNotice({ kind: 'steward_repair', day: 8 })).toContain('8');
     expect(formatCharterNotice({ kind: 'steward_repel', day: 9 })).toContain('9');
+    expect(formatCharterNotice({ kind: 'zone_growth', day: 3, detail: '1,2' })).toContain('3');
+    expect(formatCharterNotice({ kind: 'zone_growth', day: 4, detail: '1,0' })).toContain('4');
+    expect(formatCharterNotice({ kind: 'zone_growth', day: 5, detail: '0,2' })).toContain('5');
   });
 
   test('renders via textContent only, respects Escape priority, and wires Victory/Defeat actions', () => {

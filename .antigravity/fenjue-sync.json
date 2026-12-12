@@ -1,0 +1,193 @@
+{
+  "projectName": "little-city",
+  "projectRoot": "/Volumes/LaCie/Little City模拟经营",
+  "syncedAt": "2026-12-12T12:48:32.180Z",
+  "docsDir": "/Volumes/LaCie/Little City模拟经营/docs",
+  "steps": [
+    {
+      "id": "step-1",
+      "title": "Step 0：外置盘防呆清理与基线健康检查",
+      "completed": true
+    },
+    {
+      "id": "step-2",
+      "title": "Step 1：经营数值表与纯函数账本/差额计价引擎（`style` + `world` 层）",
+      "completed": true
+    },
+    {
+      "id": "step-3",
+      "title": "Step 2：双轨无损兼容存档扩展（`src/world/charter-save.ts`）",
+      "completed": true
+    },
+    {
+      "id": "step-4",
+      "title": "Step 3：零侵入跑腿完成信号桥接与人口/移速控制接口（`board.ts` + `crowd.ts` + `people.system.ts`）",
+      "completed": true
+    },
+    {
+      "id": "step-5",
+      "title": "Step 4：`economy.system.ts` 运行时经营驱动、海防与修缮接管",
+      "completed": true
+    },
+    {
+      "id": "step-6",
+      "title": "Step 5：蓝图草稿暂存会话与空间配方预测器（`src/app/blueprint.ts`）",
+      "completed": true
+    },
+    {
+      "id": "step-7",
+      "title": "Step 6：手绘风经营 HUD、子步倍速、沙盒屏蔽与九语种国际化（`src/ui/charter/`）",
+      "completed": true
+    },
+    {
+      "id": "step-8",
+      "title": "Step 7：四幕特许状卷轴、双模式切换、胜负闭环与 E2E 验收",
+      "completed": true
+    },
+    {
+      "id": "step-9",
+      "title": "Step 8：实机体验纠偏——特许经营独立开局、译文修正与任务/造价引导",
+      "completed": true
+    },
+    {
+      "id": "step-10",
+      "title": "Step 9：交互式资源获取百科与点击任务定位建造引导",
+      "completed": true
+    },
+    {
+      "id": "step-11",
+      "title": "Step 10：经营速率仪表盘与海防主动反制闭环",
+      "completed": true
+    },
+    {
+      "id": "step-12",
+      "title": "Step 11：智能平地/浅岸选址算法重构与一键试摆草稿",
+      "completed": true
+    },
+    {
+      "id": "step-13",
+      "title": "Step 12：生态林木再生、潮汐自然馈赠与银币购买力/王室政令升级",
+      "completed": true
+    },
+    {
+      "id": "step-14",
+      "title": "Step 13：确定性【设施预期日产能】系统、草稿收益预演与托盘建筑功能百科卡",
+      "completed": true
+    },
+    {
+      "id": "step-15",
+      "title": "Step 14：V2.0·城主管家（Steward）自动托管与晨报建议系统",
+      "completed": true
+    },
+    {
+      "id": "step-16",
+      "title": "Step 15：V2.0·《基石》领主划区涂画、有机自生长引擎与前期难度回调",
+      "completed": true
+    },
+    {
+      "id": "step-17",
+      "title": "Step 16：V2.0·居民四阶需求膨胀、递增开销旧城改造与模块化丰碑倍率",
+      "completed": true
+    },
+    {
+      "id": "step-18",
+      "title": "Step 17：V2.0·递增海盗军团波次、3D 箭塔重炮实体弹道割草与杀敌爆金",
+      "completed": true
+    },
+    {
+      "id": "step-19",
+      "title": "Step 18：V2.0·肉鸽【三选一领主赐福】流派构筑与终局闭环",
+      "completed": true
+    },
+    {
+      "id": "step-20",
+      "title": "Step 19：V2.0·无限迷雾手绘世界海图（Sea Chart）与程序化海域探索",
+      "completed": true
+    },
+    {
+      "id": "step-21",
+      "title": "Step 20：V2.0·多分岛实景开拓扩地、海图远征剿匪与攻城/结盟终局联动",
+      "completed": true
+    }
+  ],
+  "run": {
+    "id": "run_cfa8299a",
+    "state": "COMPLETED",
+    "mode": "semi_auto",
+    "adapterId": "mock",
+    "currentStepId": null,
+    "plannerTokens": 0,
+    "devTokens": 0,
+    "debugAttempts": 0,
+    "latestProposal": {
+      "stepId": "step-21",
+      "summarySentences": [
+        "针对 Step 20：V2.0·多分岛实景开拓扩地、海图远征剿匪与攻城/结盟终局联动，先只读核对 docs/PRD.md 与 docs/RULES.md 的边界约束。",
+        "在限定作用域内补充本步骤所需模块与接口（第 1 次提案），不修改无关文件。",
+        "完成后跑构建与自检校验，确认结果正常后再更新 PROGRESS.md 并提交。"
+      ],
+      "plannedFiles": [
+        {
+          "path": "src/modules/step-21.ts",
+          "action": "create",
+          "reason": "落地 step-21 核心逻辑"
+        }
+      ],
+      "selfCheckPlan": "运行 typecheck、build 与状态检查接口，确认无控制台报错。"
+    },
+    "latestReview": {
+      "stepId": "step-21",
+      "verdict": "APPROVE",
+      "feedback": "3 句话方案符合 PRD 与 RULES 约束，准许解锁写权限落地 step-21。",
+      "riskFlags": [],
+      "requiresStaticVisualGate": false
+    },
+    "latestVerify": {
+      "stepId": "step-21",
+      "buildPassed": true,
+      "devServerUrl": "http://127.0.0.1:3030",
+      "consoleErrors": [],
+      "networkErrors": [],
+      "visualVerdict": "PASS",
+      "visualNotes": "构建通过且实机自检无报错。"
+    }
+  },
+  "commits": [
+    {
+      "stepId": "step-16",
+      "commitHash": "20589ddd8b7e101e5bff6c037f71ff1fd343e222",
+      "commitMessage": "feat(step-16): Step 15：V2.0·《基石》领主划区涂画、有机自生长引擎与前期难度回调",
+      "createdAt": "2026-12-12T12:42:38.272Z"
+    },
+    {
+      "stepId": "step-17",
+      "commitHash": "7bdfa7e367569cc83962d4cdd1c0504f9c1ec503",
+      "commitMessage": "feat(step-17): Step 16：V2.0·居民四阶需求膨胀、递增开销旧城改造与模块化丰碑倍率",
+      "createdAt": "2026-12-12T12:42:38.814Z"
+    },
+    {
+      "stepId": "step-18",
+      "commitHash": "38d06dbfdb76997875830048adef21e57f53218e",
+      "commitMessage": "feat(step-18): Step 17：V2.0·递增海盗军团波次、3D 箭塔重炮实体弹道割草与杀敌爆金",
+      "createdAt": "2026-12-12T12:42:39.630Z"
+    },
+    {
+      "stepId": "step-19",
+      "commitHash": "50d2cc5e54033a631e5ea4d8e50ebaa794a46ebd",
+      "commitMessage": "feat(step-19): Step 18：V2.0·肉鸽【三选一领主赐福】流派构筑与终局闭环",
+      "createdAt": "2026-12-12T12:42:40.221Z"
+    },
+    {
+      "stepId": "step-20",
+      "commitHash": "94c20840642c4aa8b01b724dedeb8de742839b3d",
+      "commitMessage": "feat(step-20): Step 19：V2.0·无限迷雾手绘世界海图（Sea Chart）与程序化海域探索",
+      "createdAt": "2026-12-12T12:42:40.991Z"
+    },
+    {
+      "stepId": "step-21",
+      "commitHash": "9c217e1575ca1b5447697dfa4faf9a4818a696b7",
+      "commitMessage": "feat(step-21): Step 20：V2.0·多分岛实景开拓扩地、海图远征剿匪与攻城/结盟终局联动",
+      "createdAt": "2026-12-12T12:42:41.590Z"
+    }
+  ]
+}

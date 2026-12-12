@@ -1,0 +1,136 @@
+{
+  "stepId": "step-16",
+  "summarySentences": [
+    "前期难度回调：在 src/style/economy.ts 与 src/life/economy/economy.system.ts 中关闭每 2 日无条件白送的潮汐免费馈赠，并将港口购木汇率回调为 10 银币 → +16 建材，同时刷新对应 UI 展示与单测/E2E 断言。",
+    "领主划区涂画与边缘高亮：严守第 3 层纯函数规范新建 src/world/zones.ts 定义 residential/agro 区域掩码与边界提取，经 src/world/ledger.ts 与 src/world/charter-save.ts 向后兼容持久化至 CharterSaveV1，并在 src/ui/charter/hud.ts、src/ui/interface.ts 与 src/ui/charter/zones-overlay.ts 中实现仅在 charter 模式下生效的画笔工具、拖拽涂擦（不写入 draftWorld）与基于 worldToScreen 的非阻挡边缘高亮。",
+    "有机自生长引擎：在 src/life/economy/{bridge.ts,economy.system.ts} 与 src/app/main.ts 挂载黎明周期 growZones 钩子，在粮草与民心达标时按 @/core/rand 确定性寻平地并严格避让未提交草稿格，通过受控 game.amend 在居住区自动铺设连通 path（1 层高差自动凿石阶）且经 preview 校验零堵门（shutIn = 0）长出 house，在农林区轮替长出 tree/garden，并补齐八语种译文、单测与 E2E。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/style/economy.ts",
+      "action": "modify",
+      "reason": "将港口购木调整为 10 银币 → +16 建材，并新增划区自生长民心阈值与单周期生长上限参数"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/zones.ts",
+      "action": "create",
+      "reason": "第 3 层纯函数模块：定义 residential/agro 划区掩码、笔刷涂画/擦除、序列化校验、边界提取及基于 @/core/rand 的自生长候选选址算法"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/zones.test.ts",
+      "action": "create",
+      "reason": "覆盖划区涂擦、边缘计算、序列化兜底、确定性选址及草稿格避让的单测"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/ledger.ts",
+      "action": "modify",
+      "reason": "在 LedgerState 接入 zones 状态并在 createInitialLedger 中初始化空划区"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/charter-save.ts",
+      "action": "modify",
+      "reason": "在 CharterSaveV1、serializeCharter 与 parseCharterPayload 中向后兼容持久化与清洗 zones"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/charter-save.test.ts",
+      "action": "modify",
+      "reason": "验证 zones 在 .town 与 Sidecar 中的往返持久化及旧版无 zones 存档兼容"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "扩展 CharterBridge 划区读写与涂擦接口、CharterWorldHooks.growZones 钩子及划区生长通知类型"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "移除每 2 日免费潮汐馈赠，在黎明结算粮草/民心达标后触发 growZones 有机自生长并同步 zones 状态"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.test.ts",
+      "action": "modify",
+      "reason": "更新购木汇率与取消潮汐馈赠断言，新增划区自生长条件与沙盒隔离测试"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/zones-overlay.ts",
+      "action": "create",
+      "reason": "仅在 charter 模式下通过 worldToScreen 渲染居住区/农林区边缘高亮的 pointer-events: none SVG 覆盖层"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "添加 charter 专属划区画笔切换栏（居住区/农林区/擦除）、同步 10→16 购木提示与划区晨报反馈"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "补充划区画笔控件与画布边缘高亮覆盖层样式"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/scroll.ts",
+      "action": "modify",
+      "reason": "更新 formatCharterNotice 适配划区自生长通知及难度回调文案"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/scroll.test.ts",
+      "action": "modify",
+      "reason": "同步刷新通知格式化单元测试"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/interface.ts",
+      "action": "modify",
+      "reason": "在 charter 模式下激活划区画笔时支持画布点击与拖拽涂擦划区，且 Esc 优先退出画笔"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/main.ts",
+      "action": "modify",
+      "reason": "挂载 ZonesOverlay，在 connectCharterWorldHooks 实现受控 game.amend 有机生长（避开 draftWorld、连通 path、preview 校验 shutIn=0 及农林轮替），并持久化 zones"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条德语译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条西班牙语译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条法语译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条日语译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条韩语译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条葡萄牙语译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条土耳其语译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 新增静态字面量词条简体中文译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "刷新 10→16 购木与无白送馈赠断言，新增划区涂画、黎明有机生长、刷新持久化及沙盒隔离 E2E 验证"
+    }
+  ],
+  "selfCheckPlan": "在源码目录 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 下确认 node -v >= 22.12，执行 dot_clean -m . && npm run translate && npm run check（覆盖 typecheck、eslint 8 层架构/纯函数守卫、九语种 AST 扫描、全部 unit 与 e2e 测试）及 npm run build；实机打开 ?mode=charter&season=spring 核验：1）购木船显示 10F → +16 建材且跨日不再触发免费潮汐馈赠；2）选中居住区/农林区画笔拖拽涂画时画布渲染区域边缘高亮且不产生未提交蓝图草稿，切换沙盒模式后画笔与高亮完全隐藏；3）推进至黎明可见居住区自动铺设连通小路并长出民居（shutIn = 0）、农林区轮替长出树木或菜圃且严格避让未提交草稿格，刷新页面后划区状态完整保留。"
+}

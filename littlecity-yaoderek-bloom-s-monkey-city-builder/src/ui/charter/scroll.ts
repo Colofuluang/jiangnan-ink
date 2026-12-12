@@ -104,6 +104,27 @@ export function formatCharterNotice(notice: CharterNotice): string {
         d: notice.day,
         n: REPEL_RAID_COST,
       });
+    case 'zone_growth': {
+      const [houses = 0, agro = 0] = (notice.detail ?? '')
+        .split(',')
+        .map((v) => Math.max(0, Number(v) || 0));
+      if (houses > 0 && agro > 0) {
+        return t(
+          'Day {d}: Settlers raised {h} home(s) and tended {a} agro plot(s) in your zones.',
+          { d: notice.day, h: houses, a: agro },
+        );
+      }
+      if (houses > 0) {
+        return t('Day {d}: Settlers raised {h} home(s) in your residential zone.', {
+          d: notice.day,
+          h: houses,
+        });
+      }
+      return t('Day {d}: Your agro zone sprouted {a} new tree/garden plot(s).', {
+        d: notice.day,
+        a: agro,
+      });
+    }
   }
 }
 

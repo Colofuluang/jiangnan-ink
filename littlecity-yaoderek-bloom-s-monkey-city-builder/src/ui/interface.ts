@@ -38,6 +38,7 @@ import { findIsland } from '@/terrain/kinds';
 import { hash } from '@/core/rand';
 import { copyText, download, downloadTown, makePostcard, readAnyTownFile, shareLink } from './files';
 import type { LedgerState } from '@/world/ledger';
+import type { ZoneBrush } from '@/world/zones';
 import type { GestureSink } from './gestures';
 import { createGhostPace, ghostFor, ghostForLand, ghostForRun } from './ghost';
 import { createGuide, type Guide } from './guide';
@@ -96,10 +97,13 @@ export interface InterfaceHost {
   parent?: HTMLElement;
   /** The language the game speaks (src/i18n): the one in use, and the player's choice of another. Without it, no menu entry. */
   language?: { current(): Lang; choose(lang: Lang): void };
-  /** Charter mode integration (Step 6–7): blueprint staging, HUD lockdown, Escape hook, mode switch, and .town export. */
+  /** Charter mode integration (Step 6–15): blueprint staging, zoning brushes, HUD lockdown, Escape hook, mode switch, and .town export. */
   charter?: {
     active(): boolean;
     blueprint: BlueprintSession;
+    zoneBrush?: () => ZoneBrush | null;
+    clearZoneBrush?: () => boolean;
+    paintZoneAt?: (cols: readonly number[], brush: ZoneBrush) => boolean;
     onDraftChange?(): void;
     onEscape?(): boolean;
     toggleMode?(): void;
@@ -297,6 +301,8 @@ export function createInterface(host: InterfaceHost): Interface {
   const isCharter = (): boolean => host.charter?.active() ?? false;
   const blueprint = host.charter?.blueprint ?? null;
   const charterOn = isCharter();
+  const activeZoneBrush = (): ZoneBrush | null =>
+    isCharter() ? (host.charter?.zoneBrush?.() ?? null) : null;
 
   // ── the pieces of the interface ────────────────────────────────────────
   const root = el('div', { class: 'lc-ui', attrs: { 'data-ui': 'root' } });
@@ -925,7 +931,7 @@ export function createInterface(host: InterfaceHost): Interface {
     if (growth.active) return setGhost(null, '');
     const charterDirty = isCharter() && blueprint !== null && blueprint.dirty;
     const ghostOf = (): void => {
-      if (tray.state.idle || !hoverAt || isToolId(tray.state.item)) {
+      if (activeZoneBrush() !== null || tray.state.idle || !hoverAt || isToolId(tray.state.item)) {
         return setGhost(charterDirty ? draftSummaryGhost() : null, charterDirty ? `draft|${worldVersion}|${draftVersion}` : '');
       }
       const seen = look(hoverAt.x, hoverAt.y);
@@ -1226,6 +1232,40 @@ export function createInterface(host: InterfaceHost): Interface {
     if (told && at) refuse(told, at[0], at[1]);
   };
 
+  let zoneStroke: {
+    brush: ZoneBrush;
+    world0: World;
+    terrain0: Terrain;
+    last: { x: number; z: number };
+    done: Set<number>;
+  } | null = null;
+
+  const paintZoneLineTo = (x: number, y: number): void => {
+    if (!zoneStroke) return;
+    const pick = pickCell(view.screenToRay(x, y), zoneStroke.world0, zoneStroke.terrain0);
+    if (!pick || pick.hit === 'water') return;
+    const { x: tx, z: tz } = landColumn(pick);
+    const cols: number[] = [];
+    const steps =
+      tx === zoneStroke.last.x && tz === zoneStroke.last.z
+        ? []
+        : lineCells(key(zoneStroke.last.x, 0, zoneStroke.last.z), key(tx, 0, tz));
+    for (const c of steps) {
+      const col = columnIndex(keyX(c), keyZ(c));
+      if (!zoneStroke.done.has(col)) {
+        zoneStroke.done.add(col);
+        cols.push(col);
+      }
+    }
+    const endCol = columnIndex(tx, tz);
+    if (!zoneStroke.done.has(endCol)) {
+      zoneStroke.done.add(endCol);
+      cols.push(endCol);
+    }
+    zoneStroke.last = { x: tx, z: tz };
+    if (cols.length > 0) host.charter?.paintZoneAt?.(cols, zoneStroke.brush);
+  };
+
   // ── the pointer ────────────────────────────────────────────────────────
   /** A press on the town while a pop-up is open only closes it: that click builds nothing. */
   let dismissing = false;
@@ -1269,6 +1309,14 @@ export function createInterface(host: InterfaceHost): Interface {
       if (dismissing) return;
       if (growth.active) return growth.skip();
       if (copying) return copyAt(x, y);
+      const zb = activeZoneBrush();
+      if (zb !== null) {
+        const seen = look(x, y);
+        if (seen && seen.pick.hit !== 'water') {
+          host.charter?.paintZoneAt?.(brushAt(seen.pick, 1), zb);
+        }
+        return;
+      }
       if (tray.state.idle) return; // just looking: a click does nothing
       const item = tray.state.item;
       if (isMischiefTool(item)) {
@@ -1288,6 +1336,13 @@ export function createInterface(host: InterfaceHost): Interface {
     erase(x, y) {
       if (dismissing) return;
       if (growth.active) return growth.skip();
+      if (activeZoneBrush() !== null) {
+        const seen = look(x, y);
+        if (seen && seen.pick.hit !== 'water') {
+          host.charter?.paintZoneAt?.(brushAt(seen.pick, 1), 'erase');
+        }
+        return;
+      }
       if (tray.state.idle) return; // just looking: no erasing by a stray right click or long press
       const seen = look(x, y);
       if (seen && perform(planErase(seen.pick, seen.ctx), x, y)) {
@@ -1311,24 +1366,49 @@ export function createInterface(host: InterfaceHost): Interface {
     scroll: scrollLength,
     hover(x, y) {
       hoverAt = { x, y };
-      if (handHeld()) canvas.style.cursor = hand.hover(x, y) ? 'grab' : '';
+      if (activeZoneBrush() !== null) canvas.style.cursor = 'crosshair';
+      else if (handHeld()) canvas.style.cursor = hand.hover(x, y) ? 'grab' : '';
+      else if (canvas.style.cursor === 'crosshair') canvas.style.cursor = '';
       ghostPace.want();
     },
     hoverEnd() {
       hand.hoverEnd();
       hoverAt = null;
       shownRun = null;
+      if (canvas.style.cursor === 'crosshair') canvas.style.cursor = '';
       if (isCharter() && blueprint?.dirty) updateGhost();
       else setGhost(null, '');
       showCount();
     },
-    // A land tool held: a drag that starts on the land shapes it; one that starts on the sea turns the view.
+    // A land tool or Charter zone brush held: a drag that starts on the land shapes/paints it; one that starts on the sea turns the view.
     dragPaints(x, y) {
+      if (activeZoneBrush() !== null) {
+        if (growth.active || dismissing || copying) return false;
+        const seen = look(x, y);
+        return seen !== null && seen.pick.hit !== 'water';
+      }
       if (tray.state.idle || !isLandTool(tray.state.item) || growth.active || dismissing || copying) return false;
       const seen = look(x, y);
       return seen !== null && seen.pick.hit !== 'water';
     },
     runStart(x, y) {
+      const zb = activeZoneBrush();
+      if (zb !== null) {
+        if (dismissing || growth.active || copying) return false;
+        const seen = look(x, y);
+        if (!seen || seen.pick.hit === 'water') return false;
+        const { x: cx, z: cz } = landColumn(seen.pick);
+        const firstCol = columnIndex(cx, cz);
+        zoneStroke = {
+          brush: zb,
+          world0: seen.ctx.world,
+          terrain0: seen.ctx.terrain,
+          last: { x: cx, z: cz },
+          done: new Set([firstCol]),
+        };
+        host.charter?.paintZoneAt?.([firstCol], zb);
+        return true;
+      }
       if (dismissing || growth.active || copying || tray.state.idle || !paintsRuns(tray.state.item)) return false;
       if (isLandTool(tray.state.item)) return strokeStart(x, y);
       const seen = look(x, y);
@@ -1359,11 +1439,19 @@ export function createInterface(host: InterfaceHost): Interface {
       return true;
     },
     runMove(x, y) {
+      if (zoneStroke) {
+        paintZoneLineTo(x, y);
+        return;
+      }
       if (handRun) return hand.move(x, y);
       if (stroke) strokeMove(x, y);
       else runStep(x, y);
     },
     runEnd() {
+      if (zoneStroke) {
+        zoneStroke = null;
+        return;
+      }
       if (handRun) {
         handRun = false;
         if (hand.holding) hand.release();
@@ -1527,6 +1615,9 @@ export function createInterface(host: InterfaceHost): Interface {
   }
   let toldIdle = false;
   tray.onChange((state) => {
+    if (!state.idle && isCharter()) {
+      host.charter?.clearZoneBrush?.();
+    }
     // Another tool (or none): whatever the Hand holds is put down.
     if (state.idle || state.item !== 'hand') {
       hand.drop();
@@ -1628,6 +1719,9 @@ export function createInterface(host: InterfaceHost): Interface {
     sync() {
       worldVersion++;
       syncCharterControls();
+      if (activeZoneBrush() === null && canvas.style.cursor === 'crosshair') {
+        canvas.style.cursor = '';
+      }
       if (isCharter() && blueprint) {
         undoButton.disabled = !blueprint.canUndo;
         redoButton.disabled = !blueprint.canRedo;

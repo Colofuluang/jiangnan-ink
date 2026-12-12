@@ -37,8 +37,8 @@ export const ECONOMY = defineStyle('economy', {
   winterColdThreshold: 0.5,
   keepUpkeepFlorins: 6,
   rebuildMaterialsPerCell: 2,
-  importMaterialsCostFlorins: 8,
-  importMaterialsAmount: 20,
+  importMaterialsCostFlorins: 10,
+  importMaterialsAmount: 16,
   importProvisionsCostFlorins: 6,
   importProvisionsAmount: 24,
   festivalDecreeCostFlorins: 12,
@@ -55,7 +55,13 @@ export const ECONOMY = defineStyle('economy', {
   gardenFoodPerTiles: 2,
   gardenFoodDailyCap: 6,
   gardenMoraleDailyCap: 3,
-  tidalGiftAmount: 8,
+  tidalGiftAmount: 0,
+
+  // Organic zone growth thresholds and per-dawn limits
+  zoneGrowthProsperityMin: 50,
+  zoneGrowthProvisionsMin: 4,
+  zoneGrowthMaxResidential: 1,
+  zoneGrowthMaxAgro: 2,
 
   // Prosperity deltas and behavior thresholds
   wellDrawProsperity: 1,

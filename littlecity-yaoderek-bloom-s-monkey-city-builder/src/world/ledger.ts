@@ -3,6 +3,7 @@
 
 import type { Terrain, World } from '@/core/world';
 import { ECONOMY, blockCost, edgeCost, floorCost, type PieceCost } from '@/style/economy';
+import { createEmptyZones, type ZonesState } from './zones';
 
 export type CharterMode = 'charter' | 'sandbox';
 export type CharterSpeed = 0 | 1 | 2 | 4;
@@ -40,6 +41,7 @@ export interface LedgerState {
   effectiveCap: number;
   raidedOnce: boolean;
   steward: StewardConfig;
+  zones: ZonesState;
 }
 
 export interface StorageSummary {
@@ -97,6 +99,7 @@ export function createInitialLedger(
     effectiveCap: Math.max(0, Math.floor(popCap)),
     raidedOnce: false,
     steward: createDefaultStewardConfig(),
+    zones: createEmptyZones(),
   };
 }
 

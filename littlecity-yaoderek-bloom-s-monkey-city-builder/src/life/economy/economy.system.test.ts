@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { key } from '@/core/grid';
+import { columnIndex, key } from '@/core/grid';
 import type { InstanceHandle, LifeStage } from '@/life/api';
 import { setCrowd } from '@/life/doors/table';
 import {
@@ -164,10 +164,10 @@ describe('economy.system charter runtime simulation', () => {
       }),
     ).toBe(false);
 
-    // Harbor import: 8 florins -> +20 materials
+    // Harbor import: 10 florins -> +16 materials
     expect(bridge.importMaterials()).toBe(true);
-    expect(bridge.getState().florins).toBe(13);
-    expect(bridge.getState().materials).toBe(61);
+    expect(bridge.getState().florins).toBe(11);
+    expect(bridge.getState().materials).toBe(57);
 
     economySystem.dispose?.(state, { stage, signals, seed: 11 });
   });
@@ -467,12 +467,12 @@ describe('economy.system charter runtime simulation', () => {
     expect(m.provisionsInToday).toBe(6);
     expect(m.provisionsOutTomorrow).toBe(Math.ceil(pop * 1.5));
     expect(m.provisionsNet).toBe(6 - Math.ceil(pop * 1.5));
-    expect(m.materialsInToday).toBe(24); // 4 from trade + 20 from import
+    expect(m.materialsInToday).toBe(20); // 4 from trade + 16 from import
     expect(m.materialsOutToday).toBe(0);
-    expect(m.materialsNet).toBe(24);
+    expect(m.materialsNet).toBe(20);
     expect(m.florinsInToday).toBe(4);
-    expect(m.florinsOutToday).toBe(8);
-    expect(m.florinsNet).toBe(-4);
+    expect(m.florinsOutToday).toBe(10);
+    expect(m.florinsNet).toBe(-6);
     expect(m.daysToSeasonSupply).toBe(2); // Day 2 -> Day 4 is 2 days away
 
     // Changing only speed via loadLedger preserves same-day metrics
@@ -486,7 +486,7 @@ describe('economy.system charter runtime simulation', () => {
     const afterDawn = bridge.getMetrics();
     expect(afterDawn.provisionsInToday).toBe(0);
     expect(afterDawn.provisionsInPrevDay).toBe(6);
-    expect(afterDawn.materialsInPrevDay).toBe(24);
+    expect(afterDawn.materialsInPrevDay).toBe(20);
     expect(afterDawn.florinsInPrevDay).toBe(4);
 
     setCrowd(stage, null);
@@ -551,7 +551,7 @@ describe('economy.system charter runtime simulation', () => {
     economySystem.dispose?.(state, { stage, signals, seed: 61 });
   });
 
-  test('credits forestry/gardens, rotating tidal gifts, tree regrowth hook, and royal decrees', () => {
+  test('credits forestry/gardens, disables free tidal gifts, triggers tree regrowth hook, and runs royal decrees', () => {
     const stage = makeFakeStage();
     const signals = createSignals(71);
     const town = makeTownWithHouses(1);
@@ -601,7 +601,7 @@ describe('economy.system charter runtime simulation', () => {
       seed: 71,
     });
 
-    // Spring Day 2 dawn: +2 forest timber +8 driftwood = +10 timber; +2 garden food, +2 garden morale; triggers regrowTrees(2)
+    // Spring Day 2 dawn: +2 forest timber (NO free tidal driftwood); +2 garden food, +2 garden morale; triggers regrowTrees(2)
     signals.holdSeason('spring');
     signals.hold('day');
     signals.advance(0.05);
@@ -611,13 +611,13 @@ describe('economy.system charter runtime simulation', () => {
     economySystem.update(state, 0.05, signals, { stage, signals, seed: 71 });
 
     expect(bridge.getState().day).toBe(2);
-    expect(bridge.getState().materials).toBe(30);
+    expect(bridge.getState().materials).toBe(22);
     expect(bridge.getState().provisions).toBe(22);
     expect(bridge.getState().prosperity).toBe(52);
     expect(regrowCalls).toBe(2);
-    expect(notices.some((n) => n.kind === 'tidal_driftwood')).toBe(true);
+    expect(notices.some((n) => n.kind === 'tidal_driftwood')).toBe(false);
 
-    // Winter Day 3 -> Day 4 dawn: skips tree regrowth, credits Day 4 tidal fish (+8 food) + season supply (+10 timber)
+    // Winter Day 3 -> Day 4 dawn: skips tree regrowth, NO tidal fish, credits season supply (+10 timber)
     signals.holdSeason('winter');
     for (const d of [3, 4]) {
       signals.hold('day');
@@ -629,9 +629,10 @@ describe('economy.system charter runtime simulation', () => {
       expect(bridge.getState().day).toBe(d);
     }
     expect(regrowCalls).toBe(2); // winter skipped
-    expect(notices.some((n) => n.kind === 'tidal_fish')).toBe(true);
+    expect(notices.some((n) => n.kind === 'tidal_fish')).toBe(false);
+    expect(notices.some((n) => n.kind === 'season_supply')).toBe(true);
 
-    // Day 5 -> Day 6 dawn: tidal tip (+8 florins)
+    // Day 5 -> Day 6 dawn: NO tidal tip
     for (const d of [5, 6]) {
       signals.hold('day');
       signals.advance(0.05);
@@ -641,7 +642,7 @@ describe('economy.system charter runtime simulation', () => {
       economySystem.update(state, 0.05, signals, { stage, signals, seed: 71 });
       expect(bridge.getState().day).toBe(d);
     }
-    expect(notices.some((n) => n.kind === 'tidal_tip')).toBe(true);
+    expect(notices.some((n) => n.kind === 'tidal_tip')).toBe(false);
 
     // Import provisions (6F -> +24 food), Festival decree (12F -> +15 morale & cap recovery, once/day), Royal Builders (18F -> repairAllRuins & -25% active, once/day)
     bridge.loadLedger({ ...bridge.getState(), provisions: 10, florins: 40, prosperity: 50, effectiveCap: 50 });
@@ -806,10 +807,10 @@ describe('economy.system charter runtime simulation', () => {
     signals.advance(0.05);
     economySystem.update(state, 0.05, signals, { stage, signals, seed: 93 });
 
-    // autoFeed (-6F, +24 food before consumption) and autoRepair (-8F, +20 timber)
-    expect(bridge.getState().florins).toBe(26);
+    // autoFeed (-6F, +24 food before consumption) and autoRepair (-10F, +16 timber)
+    expect(bridge.getState().florins).toBe(24);
     expect(bridge.getState().provisions).toBeGreaterThan(10);
-    expect(bridge.getState().materials).toBe(20);
+    expect(bridge.getState().materials).toBe(16);
     expect(mischiefOf(stage).rebuild).toBe(true);
     expect(notices.some((n) => n.kind === 'steward_feed')).toBe(true);
     expect(notices.some((n) => n.kind === 'steward_repair')).toBe(true);
@@ -843,5 +844,88 @@ describe('economy.system charter runtime simulation', () => {
     raids.current = null;
     setCrowd(stage, null);
     economySystem.dispose?.(state, { stage, signals, seed: 93 });
+  });
+
+  test('triggers dawn growZones only when food and morale meet thresholds and isolates sandbox', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(107);
+    const town = makeTownWithHouses(1);
+    const state = economySystem.create({ stage, signals, seed: 107 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    let growCalls = 0;
+    bridge.connectWorldHooks({
+      growZones: () => {
+        growCalls++;
+        return { houses: 1, agro: 2 };
+      },
+    });
+
+    const resCol = columnIndex(15, 15);
+    const agroCol = columnIndex(18, 18);
+
+    // Sandbox rejects zone mutations and never triggers growZones
+    expect(bridge.paintZones([resCol], 'residential')).toBe(false);
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    expect(growCalls).toBe(0);
+
+    // Charter mode paints zones and gates dawn growth by provisions & prosperity
+    bridge.setMode('charter');
+    economySystem.sync?.(state, { shape: town.shape, dressing: town.dressing }, null, {
+      stage,
+      signals,
+      seed: 107,
+    });
+    expect(bridge.paintZones([resCol], 'residential')).toBe(true);
+    expect(bridge.paintZones([agroCol], 'agro')).toBe(true);
+    expect(bridge.getZones()).toEqual({ residential: [resCol], agro: [agroCol] });
+
+    // Low morale (< 50) skips growZones
+    bridge.loadLedger({
+      ...bridge.getState(),
+      provisions: 20,
+      prosperity: 40,
+      zones: { residential: [resCol], agro: [agroCol] },
+    });
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    expect(growCalls).toBe(0);
+
+    // Low provisions (< 4) skips growZones
+    bridge.loadLedger({ ...bridge.getState(), provisions: 2, prosperity: 70 });
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    expect(growCalls).toBe(0);
+
+    // Sufficient provisions and prosperity triggers growZones & emits zone_growth notice
+    bridge.loadLedger({ ...bridge.getState(), provisions: 25, prosperity: 65 });
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 107 });
+    expect(growCalls).toBe(1);
+    expect(notices.some((n) => n.kind === 'zone_growth' && n.detail === '1,2')).toBe(true);
+
+    expect(bridge.clearZones()).toBe(true);
+    expect(bridge.getZones()).toEqual({ residential: [], agro: [] });
+
+    economySystem.dispose?.(state, { stage, signals, seed: 107 });
   });
 });

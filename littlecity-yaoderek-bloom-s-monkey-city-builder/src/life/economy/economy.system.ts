@@ -12,6 +12,7 @@ import {
 import type { ShapePlan, StructureId } from '@/resolve/plan';
 import { ECONOMY } from '@/style/economy';
 import { RAID } from '@/style/raid';
+import type { Terrain } from '@/core/world';
 import { isRuin, ruinMending } from '@/world/damage';
 import {
   canAffordBlueprint,
@@ -27,6 +28,14 @@ import {
   type LedgerState,
   type StewardConfig,
 } from '@/world/ledger';
+import {
+  cloneZones,
+  createEmptyZones,
+  paintZones as applyZoneBrush,
+  sanitizeZones,
+  type ZoneBrush,
+  type ZonesState,
+} from '@/world/zones';
 import { crowdOf } from '../doors/table';
 import { mischiefOf } from '../mischief/director';
 import { raidsOf } from '../raid/raids';
@@ -352,6 +361,7 @@ function settleDawn(s: State): void {
   }
 
   // Daily food consumption (1.5x during winter cold); Steward auto-feed acts before rationing
+  let famineToday = false;
   const need = computeDailyProvisionsConsumption(summary.population, cold);
   if (stewardUnlocked && s.ledger.steward.autoFeed && !s.stewardFedToday && need > 0) {
     const threshold = Math.ceil(need * ECONOMY.stewardFoodRatio);
@@ -363,28 +373,11 @@ function settleDawn(s: State): void {
   if (s.ledger.provisions >= need) {
     s.ledger.provisions -= need;
   } else {
+    famineToday = true;
     const deficit = need - s.ledger.provisions;
     s.ledger.provisions = 0;
     addProsperity(s, -deficit * ECONOMY.famineProsperityPerPerson);
     emitNotice(s, { kind: 'famine', day: s.ledger.day, detail: String(deficit) });
-  }
-
-  // Every 2 days: rotating tidal island gift (Day 2 driftwood, Day 4 fish run, Day 6 tip, ...)
-  if (s.ledger.day % 2 === 0) {
-    const cycle = (((Math.floor(s.ledger.day / 2) - 1) % 3) + 3) % 3;
-    if (cycle === 0) {
-      s.ledger.materials += ECONOMY.tidalGiftAmount;
-      s.materialsInToday += ECONOMY.tidalGiftAmount;
-      emitNotice(s, { kind: 'tidal_driftwood', day: s.ledger.day });
-    } else if (cycle === 1) {
-      s.ledger.provisions += ECONOMY.tidalGiftAmount;
-      s.provisionsInToday += ECONOMY.tidalGiftAmount;
-      emitNotice(s, { kind: 'tidal_fish', day: s.ledger.day });
-    } else {
-      s.ledger.florins += ECONOMY.tidalGiftAmount;
-      s.florinsInToday += ECONOMY.tidalGiftAmount;
-      emitNotice(s, { kind: 'tidal_tip', day: s.ledger.day });
-    }
   }
 
   // Keep garrison upkeep
@@ -425,6 +418,28 @@ function settleDawn(s: State): void {
   clampResources(s);
   syncCrowdBehavior(s);
   reconcileRebuild(s);
+
+  // Organic zone growth at dawn when provisions and morale meet thresholds
+  const zones = s.ledger.zones;
+  if (
+    !famineToday &&
+    s.ledger.provisions >= ECONOMY.zoneGrowthProvisionsMin &&
+    s.ledger.prosperity >= ECONOMY.zoneGrowthProsperityMin &&
+    (zones.residential.length > 0 || zones.agro.length > 0)
+  ) {
+    const grown = s.worldHooks?.growZones?.(s.ledger.day, cloneZones(zones), {
+      residential: ECONOMY.zoneGrowthMaxResidential,
+      agro: ECONOMY.zoneGrowthMaxAgro,
+      cold,
+    });
+    if (grown && (grown.houses > 0 || grown.agro > 0)) {
+      emitNotice(s, {
+        kind: 'zone_growth',
+        day: s.ledger.day,
+        detail: `${grown.houses},${grown.agro}`,
+      });
+    }
+  }
 
   // Steward auto-repair: buy harbor timber once at dawn when ruins wait for stalled rebuilds
   if (
@@ -701,7 +716,11 @@ export default defineSystem<State>({
     };
 
     const bridge: CharterBridge = {
-      getState: () => ({ ...state.ledger, steward: { ...state.ledger.steward } }),
+      getState: () => ({
+        ...state.ledger,
+        steward: { ...state.ledger.steward },
+        zones: cloneZones(state.ledger.zones),
+      }),
       getSummary: () => currentSummary(state),
       getCaps: () => currentCaps(state),
       getOutcome: () => checkOutcome(state.ledger, currentSummary(state)),
@@ -715,6 +734,30 @@ export default defineSystem<State>({
         if (typeof patch.autoFeed === 'boolean') state.ledger.steward.autoFeed = patch.autoFeed;
         if (typeof patch.autoRepair === 'boolean') state.ledger.steward.autoRepair = patch.autoRepair;
         if (typeof patch.autoRepel === 'boolean') state.ledger.steward.autoRepel = patch.autoRepel;
+        return true;
+      },
+      getZones: () => cloneZones(state.ledger.zones),
+      setZones(zones: ZonesState): boolean {
+        if (state.ledger.mode !== 'charter') return false;
+        state.ledger.zones = sanitizeZones(zones);
+        return true;
+      },
+      paintZones(cols: readonly number[], brush: ZoneBrush, terrain?: Terrain): boolean {
+        if (state.ledger.mode !== 'charter') return false;
+        const next = applyZoneBrush(state.ledger.zones, cols, brush, terrain);
+        if (next === state.ledger.zones) return false;
+        state.ledger.zones = next;
+        return true;
+      },
+      clearZones(): boolean {
+        if (state.ledger.mode !== 'charter') return false;
+        if (
+          state.ledger.zones.residential.length === 0 &&
+          state.ledger.zones.agro.length === 0
+        ) {
+          return false;
+        }
+        state.ledger.zones = createEmptyZones();
         return true;
       },
       setMode(mode: CharterMode) {
@@ -738,6 +781,7 @@ export default defineSystem<State>({
         state.ledger = {
           ...next,
           steward: next.steward ? { ...next.steward } : createDefaultStewardConfig(),
+          zones: sanitizeZones(next.zones),
         };
         state.lastPart = state.signals.time.part;
         state.billedMending.clear();

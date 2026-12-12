@@ -11,6 +11,7 @@ import {
   saveCharterState,
 } from '@/world/charter-save';
 import { createInitialLedger, type LedgerState } from '@/world/ledger';
+import { createEmptyZones } from '@/world/zones';
 import { encodeTown, readTownFile, townFileText, type TownStorage } from '@/world/save';
 import { applyEdit, emptyWorld } from '@/world/world';
 
@@ -54,6 +55,7 @@ describe('charter .town envelope round-trip & compatibility', () => {
       effectiveCap: 58,
       raidedOnce: true,
       steward: { autoFeed: true, autoRepair: false, autoRepel: true },
+      zones: { residential: [500, 501], agro: [600, 601] },
     };
 
     const text = charterTownFileText(world, ledger);
@@ -153,10 +155,11 @@ describe('charter .town envelope round-trip & compatibility', () => {
       effectiveCap: 0,
       raidedOnce: false,
       steward: { autoFeed: false, autoRepair: false, autoRepel: false },
+      zones: createEmptyZones(),
     });
   });
 
-  test('loads legacy v1 charter payload omitting steward with all-false defaults', () => {
+  test('loads legacy v1 charter payload omitting steward and zones with empty defaults', () => {
     const world = makeSampleWorld(19);
     const hash = computeWorldHash(world);
     const legacy = {
@@ -180,6 +183,28 @@ describe('charter .town envelope round-trip & compatibility', () => {
     const loaded = parseCharterPayload(legacy, hash);
     expect(loaded?.chapter).toBe(2);
     expect(loaded?.steward).toEqual({ autoFeed: false, autoRepair: false, autoRepel: false });
+    expect(loaded?.zones).toEqual({ residential: [], agro: [] });
+  });
+
+  test('sanitizes corrupt zones payloads while preserving valid mutually exclusive columns', () => {
+    const world = makeSampleWorld(27);
+    const hash = computeWorldHash(world);
+    const loaded = parseCharterPayload(
+      {
+        v: 1,
+        worldHash: hash,
+        mode: 'charter',
+        zones: {
+          residential: [105, 100, 105, -1, 99999, 'bad'],
+          agro: [100, 205, 202, 202.5],
+        },
+      },
+      hash,
+    );
+    expect(loaded?.zones).toEqual({
+      residential: [100, 105],
+      agro: [202, 205],
+    });
   });
 });
 
@@ -188,7 +213,12 @@ describe('sidecar TownStorage persistence', () => {
     const storage = makeMemoryStorage();
     const worldA = makeSampleWorld(1);
     const worldB = makeSampleWorld(2);
-    const ledger = { ...createInitialLedger('charter'), florins: 88, raidedOnce: true };
+    const ledger = {
+      ...createInitialLedger('charter'),
+      florins: 88,
+      raidedOnce: true,
+      zones: { residential: [550], agro: [650, 651] },
+    };
 
     expect(saveCharterState(storage, 'town-a', ledger, worldA)).toBe(true);
     expect(storage.map.has(charterStorageKey('town-a'))).toBe(true);

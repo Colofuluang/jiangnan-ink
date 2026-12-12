@@ -1,0 +1,13 @@
+{
+  "stepId": "step-16",
+  "verdict": "REVISE",
+  "feedback": "方案整体高度贴合 PRD.md（第八章第 2 条）与 RULES.md（8 层单向依赖、第 3 层纯函数/禁用 Math.random、Stage 0 冻结文件零修改、原生 DOM + 静态字面量 t('...')），但在落地细节与 plannedFiles 覆盖上存在 2 处会直接引发运行期缺陷的关键缺口及数项边界注意事项，建议补充修订后进入实施：\n1. 【关键缺口】需将 src/app/blueprint.ts（及 src/app/blueprint.test.ts）纳入 plannedFiles：当前 BlueprintSession.currentEntry() 仅在 cur.edits.length === 0 && cur.world !== game.world 时重置底图，且未暴露 rebase() 或 edits。当玩家持有未提交草稿（blueprint.dirty === true）且黎明触发 growZones 调用 game.amend() 落成 path/house/tree/garden 时，cur.world 仍停留在旧版 game.world，会导致 snapshot() 内 diffBlueprintCost(game.world, cur.world) 误将新生建筑/树木算作“草稿拆除退料”给出错误建材净耗与 affordable 判定，同时 interface.ts 的 draftView() 会暂时遮蔽新生实体。应在 BlueprintSession 中补充对外部 game.amend 的安全 rebase 同步（在保留 draft edits 与历史的前提下基于最新 game.world 重演未提交变更）及对应单测。\n2. 【关键校验澄清】src/app/main.ts 中的“经 preview 校验零堵门（shutIn = 0）”需对齐真实引擎分阶段契约：game.preview(world) 返回的是 Stage 1 的 ShapePlan（含 J06.main-door 等 door features），并不包含 Stage 2 的 NavGraph 或 shutIn（resident/indoors 由 resolveDressing → buildNav + L21.population 计算）。因此 main.ts 校验不能假定 ShapePlan 存在 shutIn 字段，应遍历 previewShape 中全部 house 结构（含可能同色合并或被邻近遮挡的既有民居）校验门前出入口与边线/方块无阻挡，或直接调用 resolveDressing(previewShape) + usableDoors 校验每栋民居均可达，同时 agro 区落 tree 时也需避免堵死既有民居唯一门前格。\n3. 【测试与工程细节补充】\n- 建议将 src/ui/charter/hud.test.ts 纳入 plannedFiles，补充划区画笔按钮与 innerHtmlWriteCount === 0 断言，并确保新增 CharterHudOptions 字段保持可选以兼容现有调用。\n- zones-overlay.ts 需直接使用 document.createElementNS('http://www.w3.org/2000/svg', ...)（因 src/ui/dom.ts 的 el() 仅创建 HTML 元素），固定 pointer-events: none，并在 sandbox 模式与飞行模式（.lc-flying / view.getEyeCamera() !== null，因 worldToScreen 仅服务轨道相机）下隐藏。\n- hud.css 新增划区画笔栏须避开 1280×800 顶部（charter.e2e.test.ts 强校验 charter-top 与 lc-corner-left/right 零重叠）及底部（强校验 charter-piece-card 与 charter-draft 零重叠），建议放在左上角菜单栏下方等空闲位并注意层级低于 .lc-menu。\n- interface.ts 在划区画笔激活时需兼容：左键点击与平拖（dragPaints/runStart/runMove/runEnd）均直接涂擦划区而不写入 draftWorld、右键擦除划区而非拆房、抑制光标建筑幽灵、选中托盘方块或切换沙盒时自动退出画笔，且 Esc 优先退出画笔。\n- main.ts 划区涂擦不会触发 game.changed()，需显式调用 keeper.save(game.world) + persistCharter() 持久化 zones；bridge.getState()/loadLedger() 须深拷贝 zones；economy.system.ts 的 settleDawn 需在每日粮耗扣减且无饥荒后再执行 growZones；若 scroll.ts 移除 tidal_* 通知分支，8 个 locales/*.json 须同步清理旧键以保持 0 stale。",
+  "riskFlags": [
+    "BlueprintSession_stale_base_on_game_amend",
+    "ShapePlan_lacks_NavGraph_shutIn_requires_door_or_resolveDressing_check",
+    "SVG_overlay_must_use_createElementNS_and_hide_in_fly_mode",
+    "Charter_HUD_1280x800_non_overlap_and_zone_persistence_trigger",
+    "i18n_stale_keys_if_tidal_notices_removed"
+  ],
+  "requiresStaticVisualGate": true
+}

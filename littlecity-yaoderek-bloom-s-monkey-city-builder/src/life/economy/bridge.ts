@@ -2,6 +2,7 @@
 
 import { DIR4, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
 import type { Tag } from '@/core/vocab';
+import type { Terrain } from '@/core/world';
 import type { LifeStage } from '@/life/api';
 import { plazas } from '@/resolve/facts/plazas.fact';
 import type { ShapePlan, StructureId } from '@/resolve/plan';
@@ -20,6 +21,7 @@ import {
   type TownSummary,
 } from '@/world/ledger';
 import type { Crowd } from '../people/crowd';
+import type { ZoneBrush, ZonesState } from '@/world/zones';
 
 export type CharterNoticeKind =
   | 'raid_warning'
@@ -34,7 +36,8 @@ export type CharterNoticeKind =
   | 'tidal_tip'
   | 'steward_feed'
   | 'steward_repair'
-  | 'steward_repel';
+  | 'steward_repel'
+  | 'zone_growth';
 
 export type StewardActionKind = 'feed' | 'repair' | 'repel';
 
@@ -133,9 +136,19 @@ export interface CharterDecreeStatus {
   readonly canEnactRoyalBuilders: boolean;
 }
 
+export interface ZoneGrowthResult {
+  readonly houses: number;
+  readonly agro: number;
+}
+
 export interface CharterWorldHooks {
   readonly regrowTrees?: (day: number, count: number) => number;
   readonly repairAllRuins?: () => number;
+  readonly growZones?: (
+    day: number,
+    zones: ZonesState,
+    limits: { readonly residential: number; readonly agro: number; readonly cold: number },
+  ) => ZoneGrowthResult;
 }
 
 export interface CharterBridge {
@@ -149,6 +162,10 @@ export interface CharterBridge {
   getDecreeStatus(): CharterDecreeStatus;
   getStewardStatus(): StewardStatus;
   setStewardConfig(patch: Partial<StewardConfig>): boolean;
+  getZones(): ZonesState;
+  setZones(zones: ZonesState): boolean;
+  paintZones(cols: readonly number[], brush: ZoneBrush, terrain?: Terrain): boolean;
+  clearZones(): boolean;
   setMode(mode: CharterMode): void;
   loadLedger(next: LedgerState): void;
   applyBlueprintDiff(diff: BlueprintCostDiff): boolean;

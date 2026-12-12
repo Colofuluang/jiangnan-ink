@@ -16,8 +16,10 @@ import {
 import { seasonAt, type Season } from '@/life/season';
 import { ECONOMY } from '@/style/economy';
 import type { CharterSpeed, StewardConfig } from '@/world/ledger';
+import type { ZoneBrush } from '@/world/zones';
 import { el } from '../dom';
 import type { CharterGoalId } from './guide';
+import { formatCharterNotice } from './scroll';
 import './hud.css';
 
 export const SPEED_STEPS: readonly CharterSpeed[] = [0, 1, 2, 4];
@@ -219,6 +221,7 @@ export interface CharterHudOptions {
   readonly onLocateRaid?: (pos: readonly [number, number, number]) => void;
   readonly onGuideGoal?: (goalId: CharterGoalId) => void;
   readonly onStewardChanged?: () => void;
+  readonly onZoneBrushChange?: (brush: ZoneBrush | null) => void;
   readonly onToast: (msg: string) => void;
   /** When true, host (interface.ts onEscape) invokes charter Escape handling after closeAll(). */
   readonly handleEscapeInHost?: boolean;
@@ -227,10 +230,14 @@ export interface CharterHudOptions {
 export interface CharterHud {
   readonly topEl: HTMLElement;
   readonly draftEl: HTMLElement;
+  readonly zoneBarEl: HTMLElement;
   readonly resCardEl: HTMLElement;
   readonly decreesCardEl: HTMLElement;
   readonly stewardCardEl: HTMLElement;
   readonly raidAlertEl: HTMLElement;
+  getZoneBrush(): ZoneBrush | null;
+  setZoneBrush(brush: ZoneBrush | null): void;
+  clearZoneBrush(): boolean;
   hasOpenPopover(): boolean;
   closePopover(): boolean;
   update(): void;
@@ -303,9 +310,26 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   let openResource: CharterResourceKind | null = null;
   let decreesOpen = false;
   let stewardOpen = false;
+  let activeZoneBrush: ZoneBrush | null = null;
+  let subscribedBridge: CharterBridge | null = null;
+  let unsubNotice: (() => void) | null = null;
   let renderedSignature: string | null = null;
   let stewardSignature: string | null = null;
   let activeAdviceGoal: CharterGoalId | null = null;
+
+  const syncNoticeSubscription = (bridge: CharterBridge | null): void => {
+    if (bridge === subscribedBridge) return;
+    unsubNotice?.();
+    unsubNotice = null;
+    subscribedBridge = bridge;
+    if (bridge) {
+      unsubNotice = bridge.onNotice((n) => {
+        if (n.kind === 'zone_growth') {
+          opts.onToast(formatCharterNotice(n));
+        }
+      });
+    }
+  };
 
   const toggleResource = (kind: CharterResourceKind): void => {
     decreesOpen = false;
@@ -1071,6 +1095,87 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     on: { click: clearDraft },
   });
 
+  const selectZoneBrush = (brush: ZoneBrush): void => {
+    const next = activeZoneBrush === brush ? null : brush;
+    activeZoneBrush = next;
+    opts.onZoneBrushChange?.(next);
+    api.update();
+  };
+
+  const zoneResBtn = el(
+    'button',
+    {
+      class: 'lc-charter-btn lc-charter-zone-btn',
+      title: t('Paint Residential Zone (auto-grows houses + paths at dawn)'),
+      attrs: {
+        type: 'button',
+        'data-charter-zone-brush': 'residential',
+        'aria-pressed': 'false',
+      },
+      on: { click: () => selectZoneBrush('residential') },
+    },
+    [
+      el('span', { class: 'lc-charter-zone-dot lc-res', attrs: { 'aria-hidden': 'true' } }),
+      el('span', { text: t('Residential') }),
+    ],
+  );
+  const zoneAgroBtn = el(
+    'button',
+    {
+      class: 'lc-charter-btn lc-charter-zone-btn',
+      title: t('Paint Agro Zone (auto-grows trees & gardens at dawn)'),
+      attrs: {
+        type: 'button',
+        'data-charter-zone-brush': 'agro',
+        'aria-pressed': 'false',
+      },
+      on: { click: () => selectZoneBrush('agro') },
+    },
+    [
+      el('span', { class: 'lc-charter-zone-dot lc-agro', attrs: { 'aria-hidden': 'true' } }),
+      el('span', { text: t('Agro') }),
+    ],
+  );
+  const zoneEraseBtn = el('button', {
+    class: 'lc-charter-btn lc-charter-zone-btn',
+    text: t('Erase Zone'),
+    title: t('Erase painted zoning tiles'),
+    attrs: {
+      type: 'button',
+      'data-charter-zone-brush': 'erase',
+      'aria-pressed': 'false',
+    },
+    on: { click: () => selectZoneBrush('erase') },
+  });
+  const zoneCountEl = el('span', {
+    class: 'lc-charter-zone-count',
+    attrs: { 'data-charter-zone-count': 'true' },
+  });
+  const zoneButtons: ReadonlyArray<readonly [ZoneBrush, HTMLButtonElement]> = [
+    ['residential', zoneResBtn],
+    ['agro', zoneAgroBtn],
+    ['erase', zoneEraseBtn],
+  ];
+  const zoneBarEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-zones',
+      attrs: {
+        'data-ui': 'charter-zones',
+        role: 'toolbar',
+        'aria-label': t('Charter Zones'),
+        hidden: '',
+      },
+    },
+    [
+      el('span', { class: 'lc-charter-zone-title', text: t('Zones') }),
+      zoneResBtn,
+      zoneAgroBtn,
+      zoneEraseBtn,
+      zoneCountEl,
+    ],
+  );
+
   const draftEl = el(
     'div',
     {
@@ -1080,7 +1185,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     [costText, projectedEl, recipesEl, el('div', { class: 'lc-charter-actions' }, [confirmBtn, clearBtn])],
   );
 
-  opts.root.append(topEl, resCardEl, decreesCardEl, stewardCardEl, raidAlertEl, draftEl);
+  opts.root.append(topEl, zoneBarEl, resCardEl, decreesCardEl, stewardCardEl, raidAlertEl, draftEl);
 
   const keyActions: CharterKeyActions = {
     isActive: () => opts.getBridge()?.getState().mode === 'charter',
@@ -1111,10 +1216,25 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const api: CharterHud = {
     topEl,
     draftEl,
+    zoneBarEl,
     resCardEl,
     decreesCardEl,
     stewardCardEl,
     raidAlertEl,
+    getZoneBrush: () => activeZoneBrush,
+    setZoneBrush(brush) {
+      if (activeZoneBrush === brush) return;
+      activeZoneBrush = brush;
+      opts.onZoneBrushChange?.(brush);
+      api.update();
+    },
+    clearZoneBrush() {
+      if (activeZoneBrush === null) return false;
+      activeZoneBrush = null;
+      opts.onZoneBrushChange?.(null);
+      api.update();
+      return true;
+    },
     hasOpenPopover: () => openResource !== null || decreesOpen || stewardOpen,
     closePopover() {
       if (openResource === null && !decreesOpen && !stewardOpen) return false;
@@ -1126,13 +1246,16 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     },
     update() {
       const bridge = opts.getBridge();
+      syncNoticeSubscription(bridge);
       if (!bridge || bridge.getState().mode !== 'charter') {
+        activeZoneBrush = null;
         openResource = null;
         decreesOpen = false;
         stewardOpen = false;
         renderedSignature = null;
         stewardSignature = null;
         topEl.setAttribute('hidden', '');
+        zoneBarEl.setAttribute('hidden', '');
         draftEl.setAttribute('hidden', '');
         resCardEl.setAttribute('hidden', '');
         decreesCardEl.setAttribute('hidden', '');
@@ -1141,6 +1264,16 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         return;
       }
       topEl.removeAttribute('hidden');
+      zoneBarEl.removeAttribute('hidden');
+
+      const zones = bridge.getZones();
+      for (const [b, btn] of zoneButtons) {
+        btn.setAttribute('aria-pressed', String(activeZoneBrush === b));
+      }
+      zoneCountEl.textContent = t('{r} Res · {a} Agro', {
+        r: zones.residential.length,
+        a: zones.agro.length,
+      });
 
       const st = bridge.getState();
       const caps = bridge.getCaps();
@@ -1312,11 +1445,15 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       }
     },
     dispose() {
+      unsubNotice?.();
+      unsubNotice = null;
+      subscribedBridge = null;
       if (!opts.handleEscapeInHost) {
         window.removeEventListener('keydown', onKeyCapture, true);
       }
       window.removeEventListener('keydown', onKeyBubble);
       topEl.remove();
+      zoneBarEl.remove();
       resCardEl.remove();
       decreesCardEl.remove();
       stewardCardEl.remove();

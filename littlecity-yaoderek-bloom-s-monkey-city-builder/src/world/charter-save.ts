@@ -14,6 +14,7 @@ import {
   type StewardConfig,
 } from './ledger';
 import { encodeTown, readTownFile, townFileText, type TownStorage } from './save';
+import { cloneZones, sanitizeZones } from './zones';
 
 export const CHARTER_SAVE_VERSION = 1 as const;
 export const CHARTER_STORAGE_PREFIX = 'little-city.charter.v1.';
@@ -80,6 +81,7 @@ export function serializeCharter(ledger: LedgerState, worldHash: number): Charte
       autoRepair: Boolean(ledger.steward?.autoRepair),
       autoRepel: Boolean(ledger.steward?.autoRepel),
     },
+    zones: cloneZones(ledger.zones),
   };
 }
 
@@ -141,6 +143,7 @@ export function parseCharterPayload(raw: unknown, expectedWorldHash?: number): L
     effectiveCap: finiteNonNegInt(obj.effectiveCap, defaults.effectiveCap),
     raidedOnce: typeof obj.raidedOnce === 'boolean' ? obj.raidedOnce : defaults.raidedOnce,
     steward: parseStewardConfig(obj.steward),
+    zones: sanitizeZones(obj.zones),
   };
 }
 

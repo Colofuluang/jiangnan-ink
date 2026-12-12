@@ -1,0 +1,146 @@
+{
+  "stepId": "step-16",
+  "summarySentences": [
+    "在 src/style/economy.ts 与 src/life/economy/economy.system.ts 中关闭每 2 日无条件白送的潮汐免费馈赠，将港口购木回调为 10 银币换 16 建材；同时严守第 3 层纯函数红线新建 src/world/zones.ts（定义 48×48 居住区 residential 与农林区 agro 掩码及基于 @/core/rand 的平地连通铺路、零堵门民居与农林选址逻辑），并在 src/world/ledger.ts 与 src/world/charter-save.ts 中向后兼容持久化划区数据。",
+    "在 src/life/economy/bridge.ts 与 src/life/economy/economy.system.ts 扩展划区管理接口与 growZones 世界钩子，当处于 charter 模式且粮草与民心达标时按周期触发有机生长；在 src/app/main.ts 中连接该钩子，通过受控 game.amend 严格避让未提交 draftWorld 草稿格，在居住区自动铺设连通小路（path）并长出 shutIn=0 民居、在农林区轮替长出林木或麦田，且在沙盒模式下保持 100% 静默隔离。",
+    "新建 src/ui/charter/zones-overlay.ts 并配合 src/ui/charter/hud.ts、src/ui/charter/hud.css 与 src/ui/interface.ts，仅在 charter 模式下提供居住区/农林区/擦除领主划区画笔工具，通过 view.worldToScreen 渲染区域边缘高亮并拦截指针涂画；同步更新 src/ui/charter/scroll.ts 文案、补齐 8 语种 JSON 静态字面量译文以及单测与 Playwright E2E 用例。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/style/economy.ts",
+      "action": "modify",
+      "reason": "将港口购木调整为 10 银币换 16 建材，并配置划区有机生长所需的粮草/民心阈值与周期生长上限参数"
+    },
+    {
+      "path": "src/world/zones.ts",
+      "action": "create",
+      "reason": "第3层纯函数模块：定义 48×48 居住区与农林区格子掩码、编解码辅助，以及基于 @/core/rand 的平地连通 path 寻路、shutIn=0 民居与农林轮替选址纯函数"
+    },
+    {
+      "path": "src/world/zones.test.ts",
+      "action": "create",
+      "reason": "覆盖划区掩码涂画/擦除、零堵门选址、草稿格避让与确定性生长产出的单元测试"
+    },
+    {
+      "path": "src/world/ledger.ts",
+      "action": "modify",
+      "reason": "在 LedgerState 中补充划区掩码状态支持并更新相关纯函数默认值"
+    },
+    {
+      "path": "src/world/ledger.test.ts",
+      "action": "modify",
+      "reason": "同步更新 10 银币换 16 建材及账本初始状态相关单元测试"
+    },
+    {
+      "path": "src/world/charter-save.ts",
+      "action": "modify",
+      "reason": "在 CharterSaveV1 中向后兼容序列化与清洗持久化居住区/农林区掩码数据"
+    },
+    {
+      "path": "src/world/charter-save.test.ts",
+      "action": "modify",
+      "reason": "验证划区存档写入/还原及旧版无划区字段存档向后兼容"
+    },
+    {
+      "path": "src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "扩展 CharterBridge 划区读写接口与 CharterWorldHooks.growZones 钩子，清理下线的潮汐通知类型"
+    },
+    {
+      "path": "src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "关闭每 2 日免费潮汐馈赠、生效 10→16 购木汇率，并在 charter 模式下按周期触发划区有机自生长（沙盒模式完全隔离）"
+    },
+    {
+      "path": "src/life/economy/economy.system.test.ts",
+      "action": "modify",
+      "reason": "刷新无潮汐馈赠与 10→16 汇率测试断言，新增划区生长触发条件与沙盒隔离单测"
+    },
+    {
+      "path": "src/app/main.ts",
+      "action": "modify",
+      "reason": "接入 growZones 世界钩子调用受控 game.amend（避让未提交 draftWorld），并串联划区画笔状态与画布区域高亮更新"
+    },
+    {
+      "path": "src/ui/charter/zones-overlay.ts",
+      "action": "create",
+      "reason": "纯原生 DOM + view.worldToScreen 实现仅在 charter 模式显示的居住区/农林区边缘高亮轮廓与划区涂画工具面板"
+    },
+    {
+      "path": "src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "更新港口购木 10→16 文案与资源百科说明，并集成领主划区画笔工具按钮"
+    },
+    {
+      "path": "src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "新增领主划区画笔控件与画布区域边缘高亮样式"
+    },
+    {
+      "path": "src/ui/charter/hud.test.ts",
+      "action": "modify",
+      "reason": "同步更新 10→16 购木文案及划区画笔交互单元测试"
+    },
+    {
+      "path": "src/ui/charter/scroll.ts",
+      "action": "modify",
+      "reason": "移除已下线的每 2 日潮汐馈赠通知分支并更新购木汇率文案"
+    },
+    {
+      "path": "src/ui/charter/scroll.test.ts",
+      "action": "modify",
+      "reason": "同步更新卷轴提示与购木汇率单元测试"
+    },
+    {
+      "path": "src/ui/interface.ts",
+      "action": "modify",
+      "reason": "在 charter 模式启用划区画笔时拦截画布指针点击/拖拽用于涂画或擦除区域，退出画笔或切回沙盒时恢复默认行为"
+    },
+    {
+      "path": "src/i18n/locales/de.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的德语翻译"
+    },
+    {
+      "path": "src/i18n/locales/es.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的西班牙语翻译"
+    },
+    {
+      "path": "src/i18n/locales/fr.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的法语翻译"
+    },
+    {
+      "path": "src/i18n/locales/ja.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的日语翻译"
+    },
+    {
+      "path": "src/i18n/locales/ko.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的韩语翻译"
+    },
+    {
+      "path": "src/i18n/locales/pt.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的葡萄牙语翻译"
+    },
+    {
+      "path": "src/i18n/locales/tr.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的土耳其语翻译"
+    },
+    {
+      "path": "src/i18n/locales/zh.json",
+      "action": "modify",
+      "reason": "补齐 Step 15 划区与汇率文案的简体中文翻译"
+    },
+    {
+      "path": "tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "补充居住区/农林区划区涂画、跨周期自动长路长房零堵门、未提交草稿避让、无潮汐白送与 10→16 购木及沙盒隔离 E2E 验证"
+    }
+  ],
+  "selfCheckPlan": "在源码目录 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 执行 dot_clean -m .、npm run translate（验证九语种 0 missing / 0 stale / 0 bare）、npm run check（含 tsc --noEmit、eslint --max-warnings 0、Vitest 单元测试与 Playwright charter.e2e.test.ts）以及 npm run build 确认全部绿灯；随后实机访问 ?mode=charter 核验：在平地使用居住区与农林区画笔刷出边缘高亮区域后快进跨日，确认自动铺设连通小路并长出 shutIn=0 民居与农林地块、未提交蓝图草稿格不被覆盖、无免费潮汐馈赠且购木为 10 银币换 16 建材、刷新页面划区保留且切换沙盒模式 100% 隔离。"
+}
