@@ -1,0 +1,6 @@
+{
+  "summary": "定位并最小化修复 Step 24 实机验收暴露的两项布局遮挡缺陷（均仅涉及 src/ui/charter/hud.css）：1）桌面端左上角指南按钮（.lc-corner-guide）在特许模式下仍垂直堆叠在菜单按钮正下方（top: ~64.2px, left: 10px），被 top: 58px, left: 10px, z-index: 3 的 .lc-charter-currency 完全覆盖，且打开 .lc-guide（z-index: 5）时会被 .lc-charter-scroll（z-index: 12）遮挡关闭按钮；在 hud.css 中通过 .lc-ui:has([data-ui='charter-top']:not([hidden])) 仅在特许模式激活时将 .lc-corner-guide 横移至菜单按钮右侧（top: 10px, left: 64px，移动端非手机视图 left: 70px）并将 .lc-guide 提升至 z-index: 26，完全不影响自由画卷模式。2）移动端（@media (max-width: 640px)）中，.lc-charter-top（原 top: 54px）与菜单按钮底边重叠，.lc-charter-currency 与默认展开的 .lc-charter-scroll 同居 top: 96px 产生横向重叠，展开 .lc-charter-resource-card（top: 96px）会向下遮挡 .lc-charter-zones；调整 640px 断点下 .lc-charter-top 至 top: 68px、收紧 .lc-charter-currency（top: 104px, width: min(228px, calc(100vw - 16px))）、将 .lc-charter-zones 与 .lc-charter-scroll 错位下移至 top: 248px（scroll 启用 border-box 与 width: min(236px, calc(100vw - 144px)) / max-height: 228px）、并将 .lc-charter-res-card 定位至底栏上方（bottom: calc(max(8px, env(safe-area-inset-bottom)) + 132px), max-height: min(222px, calc(100dvh - 410px))）。修复后通过 1280×800 与 390×844（en/zh/de）实机浏览器几何/交互核验（0 报错、0 重叠、0 溢出、指南可正常打开关闭、浮卡不遮挡中央与邻近面板），并全量通过 typecheck、eslint、i18n 门禁、199 个单元测试（2511 passed | 6 skipped）、vite build 与 charter/guide E2E（20/20 通过）。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css"
+  ]
+}

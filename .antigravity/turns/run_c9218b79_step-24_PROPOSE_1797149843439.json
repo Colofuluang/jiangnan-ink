@@ -1,0 +1,36 @@
+{
+  "stepId": "step-24",
+  "summarySentences": [
+    "在 src/ui/charter/hud.ts 中将原顶栏 topEl 内拥挤的银币、建材、粮草、民心与人口/市民阶层胶囊抽离，新增独立挂载于 opts.root 并暴露在 CharterHud 接口的左上角货币看板 currencyEl，为每项条目使用 document.createElementNS 绘制手绘风格 SVG 图标、清晰名称、当前库存/容量上限（或阶层状态）及基于 projected/empireTotalNet 的预计日净速率角标。",
+    "在 src/ui/charter/hud.css 中将货币看板锚定于避开左上角菜单与指南按钮的 top: 58px, left: 10px（适配安全区），采用 12–13px 高可读字号与手绘纸卡样式，同时将互斥展开的收支明细浮卡 resCardEl 改锚至货币看板右侧就近弹出以彻底消除屏幕中央遮挡，并下移暂存的左上划区条避免重叠及在 .lc-flying 模式下同步隐藏。",
+    "重构 renderResourceCard，在点击任一货币或人口/阶层条目时于右侧浮卡内集中呈现预计日产消拆解、今日实到流水与对应快捷采买按钮（粮草应急购粮船、建材大宗购木与砍树、银币贸易/政令快捷入口），同时保留 data-charter-res / data-charter-rate 等测试锚点并同步更新 hud.test.ts、guide.test.ts 与九语种 locales 以确保零回归。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "抽离货币与人口/阶层胶囊至左上角独立看板 currencyEl，使用 createElementNS 构建手绘 SVG 图标、名称、库存/上限与预计日净速率，并在右侧浮卡 resCardEl 补全收支拆解与快捷采买按钮。"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "定义 top: 58px, left: 10px 的 12–13px 左上角独立货币看板样式，将 resCardEl 定位至货币看板右侧就近展开消除屏幕中央遮挡，并错位避让左上角划区条与处理飞行态隐藏。"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.test.ts",
+      "action": "modify",
+      "reason": "补充 createElementNS 假 DOM 支持，更新从 currencyEl 检索资源条目与日净速率的选择器断言，并验证快捷采买交互与零 innerHTML 写入。"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.test.ts",
+      "action": "modify",
+      "reason": "将原从 hud.topEl 查询 materials/provisions 按钮的测试改为从 hud.currencyEl 查询，对齐抽离后的 DOM 结构。"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/*.json",
+      "action": "modify",
+      "reason": "同步货币看板独立标签与浮卡快捷采买按钮的新增/调整静态字面量 t('...') 译文，确保九语种 AST 门禁 0 missing / 0 stale / 0 bare。"
+    }
+  ],
+  "selfCheckPlan": "在 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 执行 dot_clean -m . && npm run typecheck && npm run lint && npm test && npm run build；并在浏览器访问 ?mode=charter 实机核验 1280×800 下左上角货币看板位于菜单/指南按钮下方（top: 58px, left: 10px）无遮挡、5 项手绘 SVG 图标与 12–13px 数值/日净速率清晰可读、点击条目后明细与快捷采买浮卡在看板右侧就近展开不挡屏中央且 Esc/互斥切换正常。"
+}

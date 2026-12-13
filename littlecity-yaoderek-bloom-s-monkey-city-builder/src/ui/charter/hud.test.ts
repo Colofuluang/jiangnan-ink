@@ -67,8 +67,8 @@ function makeFakeDom() {
     set innerHTML(_v: string) {
       this._innerHtmlCalls++;
     }
-    get innerHtmlWriteCount() {
-      return this._innerHtmlCalls;
+    get innerHtmlWriteCount(): number {
+      return this._innerHtmlCalls + this.children.reduce((n, c) => n + c.innerHtmlWriteCount, 0);
     }
     setAttribute(k: string, v: string) {
       this.attrs.set(k, v);
@@ -125,6 +125,7 @@ function makeFakeDom() {
 
   (globalThis as { document?: unknown }).document = {
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
+    createElementNS: (_ns: string, tag: string) => new FakeNode(tag.toLowerCase()),
   };
   (globalThis as { window?: unknown }).window = {
     addEventListener(type: string, fn: EventListenerOrEventListenerObject, capture?: boolean) {
@@ -337,14 +338,16 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
 
       // Sandbox mode: HUD stays hidden
       expect(hud.topEl.hasAttribute('hidden')).toBe(true);
+      expect(hud.currencyEl.hasAttribute('hidden')).toBe(true);
       expect(hud.draftEl.hasAttribute('hidden')).toBe(true);
       expect(hud.upgradesCardEl.hasAttribute('hidden')).toBe(true);
       expect(hud.raidAlertEl.hasAttribute('hidden')).toBe(true);
 
-      // Charter mode: top bar shows, draft bar hides until dirty
+      // Charter mode: top bar & currency panel show, draft bar hides until dirty
       bridge.setMode('charter');
       hud.update();
       expect(hud.topEl.hasAttribute('hidden')).toBe(false);
+      expect(hud.currencyEl.hasAttribute('hidden')).toBe(false);
       expect(hud.draftEl.hasAttribute('hidden')).toBe(true);
       expect(hud.raidAlertEl.hasAttribute('hidden')).toBe(true);
 
@@ -359,8 +362,21 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
         }
         return null;
       };
+      const countByTag = (node: unknown, tag: string): number => {
+        const n = node as { tagName?: string; children?: unknown[] };
+        let count = n.tagName?.toLowerCase() === tag.toLowerCase() ? 1 : 0;
+        for (const c of n.children ?? []) count += countByTag(c, tag);
+        return count;
+      };
 
-      const popBtn = findByAttr(hud.topEl, 'data-charter-res', 'population') as {
+      expect(countByTag(hud.currencyEl, 'svg')).toBe(5);
+      expect(findByAttr(hud.topEl, 'data-charter-res', 'florins')).toBeNull();
+      expect(findByAttr(hud.topEl, 'data-charter-res', 'materials')).toBeNull();
+      expect(findByAttr(hud.topEl, 'data-charter-res', 'provisions')).toBeNull();
+      expect(findByAttr(hud.topEl, 'data-charter-res', 'prosperity')).toBeNull();
+      expect(findByAttr(hud.topEl, 'data-charter-res', 'population')).toBeNull();
+
+      const popBtn = findByAttr(hud.currencyEl, 'data-charter-res', 'population') as {
         listeners: Map<string, Array<(e: unknown) => void>>;
       } | null;
       const defBtn = findByAttr(hud.topEl, 'data-charter-res', 'defense') as {
@@ -380,9 +396,9 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       expect(wavePill?.textContent).toContain('1');
       expect(bellBtn).not.toBeNull();
       expect(bellBtn?.disabled).toBe(true);
-      expect(findByAttr(hud.topEl, 'data-charter-rate', 'provisions')).not.toBeNull();
-      expect(findByAttr(hud.topEl, 'data-charter-rate', 'materials')).not.toBeNull();
-      expect(findByAttr(hud.topEl, 'data-charter-rate', 'florins')).not.toBeNull();
+      expect(findByAttr(hud.currencyEl, 'data-charter-rate', 'provisions')).not.toBeNull();
+      expect(findByAttr(hud.currencyEl, 'data-charter-rate', 'materials')).not.toBeNull();
+      expect(findByAttr(hud.currencyEl, 'data-charter-rate', 'florins')).not.toBeNull();
       const islandBtn = findByAttr(hud.topEl, 'data-charter-island', 'true') as {
         getAttribute(k: string): string | null;
         textContent: string;
@@ -399,6 +415,52 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       defBtn?.listeners.get('click')?.[0]?.({});
       expect(hud.resCardEl.hasAttribute('hidden')).toBe(false);
       expect((hud.resCardEl as unknown as { innerHtmlWriteCount: number }).innerHtmlWriteCount).toBe(0);
+
+      // Quick actions on currency card popovers: Grain Ship on provisions, Timber Ship on materials, Trade & Decrees on florins
+      bridge.loadLedger({ ...bridge.getState(), provisions: 10, materials: 10, florins: 40 });
+      hud.update();
+      const foodBtn = findByAttr(hud.currencyEl, 'data-charter-res', 'provisions') as {
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      foodBtn?.listeners.get('click')?.[0]?.({});
+      const cardFoodBtn = findByAttr(hud.resCardEl, 'data-charter-card-food-import', 'true') as {
+        hasAttribute(k: string): boolean;
+        disabled: boolean;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(cardFoodBtn?.hasAttribute('hidden')).toBe(false);
+      expect(cardFoodBtn?.disabled).toBe(false);
+      cardFoodBtn?.listeners.get('click')?.[0]?.({});
+      expect(bridge.getState().provisions).toBeGreaterThan(10);
+
+      const timberBtn = findByAttr(hud.currencyEl, 'data-charter-res', 'materials') as {
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      timberBtn?.listeners.get('click')?.[0]?.({});
+      const cardTimberBtn = findByAttr(hud.resCardEl, 'data-charter-card-import', 'true') as {
+        hasAttribute(k: string): boolean;
+        disabled: boolean;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(cardTimberBtn?.hasAttribute('hidden')).toBe(false);
+      cardTimberBtn?.listeners.get('click')?.[0]?.({});
+      expect(bridge.getState().materials).toBeGreaterThan(10);
+
+      const florinsBtn = findByAttr(hud.currencyEl, 'data-charter-res', 'florins') as {
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      florinsBtn?.listeners.get('click')?.[0]?.({});
+      const cardDecreesShortcut = findByAttr(hud.resCardEl, 'data-charter-card-decrees', 'true') as {
+        hasAttribute(k: string): boolean;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(cardDecreesShortcut?.hasAttribute('hidden')).toBe(false);
+      cardDecreesShortcut?.listeners.get('click')?.[0]?.({});
+      expect(hud.decreesCardEl.hasAttribute('hidden')).toBe(false);
+      expect(hud.resCardEl.hasAttribute('hidden')).toBe(true);
+      expect(hud.closePopover()).toBe(true);
+      bridge.loadLedger({ ...bridge.getState(), provisions: 40, materials: 45, florins: 20 });
+      hud.update();
 
       // Opening Trade & Decrees popover closes resource card (mutually exclusive) and supports Esc closePopover()
       const decreesBtn = findByAttr(hud.topEl, 'data-charter-decrees', 'true') as {
@@ -462,7 +524,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       expect(hud.stewardCardEl.hasAttribute('hidden')).toBe(true);
 
       // Tier pill opens Citizen Tier & Monument Guide
-      const tierBtn = findByAttr(hud.topEl, 'data-charter-res', 'tier') as {
+      const tierBtn = findByAttr(hud.currencyEl, 'data-charter-res', 'tier') as {
         getAttribute(k: string): string | null;
         listeners: Map<string, Array<(e: unknown) => void>>;
       } | null;
@@ -541,6 +603,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       expect(projectedNode).not.toBeNull();
       expect(projectedNode!.children.length).toBeGreaterThan(0);
       expect((hud.topEl as unknown as { innerHtmlWriteCount: number }).innerHtmlWriteCount).toBe(0);
+      expect((hud.currencyEl as unknown as { innerHtmlWriteCount: number }).innerHtmlWriteCount).toBe(0);
       expect((hud.draftEl as unknown as { innerHtmlWriteCount: number }).innerHtmlWriteCount).toBe(0);
       expect((hud.raidAlertEl as unknown as { innerHtmlWriteCount: number }).innerHtmlWriteCount).toBe(0);
 

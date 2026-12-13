@@ -229,6 +229,7 @@
 }
 
 .lc-flying .lc-charter-top,
+.lc-flying .lc-charter-currency,
 .lc-flying .lc-charter-draft,
 .lc-flying .lc-charter-scroll {
   display: none;
@@ -413,13 +414,135 @@
   border-color: var(--lc-ink);
 }
 
+.lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-corner-guide {
+  top: calc(10px + env(safe-area-inset-top));
+  left: calc(64px + env(safe-area-inset-left));
+}
+
+.lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-guide {
+  z-index: 26;
+}
+
+.lc-charter-currency {
+  position: fixed;
+  top: max(58px, calc(env(safe-area-inset-top) + 58px));
+  left: max(10px, calc(env(safe-area-inset-left) + 10px));
+  z-index: 3;
+  box-sizing: border-box;
+  width: 242px;
+  max-width: calc(100vw - 20px);
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lc-charter-cur-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  border: 1.2px solid transparent;
+  border-radius: 9px 8px 10px 7px / 8px 10px 7px 9px;
+  background: var(--lc-soft);
+  color: var(--lc-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lc-charter-cur-btn:hover,
+.lc-charter-cur-tier:hover {
+  border-color: var(--lc-ink);
+}
+
+.lc-charter-cur-btn[aria-expanded='true'],
+.lc-charter-cur-tier[aria-expanded='true'] {
+  background: var(--lc-pick);
+  border-color: var(--lc-ink);
+}
+
+.lc-charter-cur-btn.lc-warn,
+.lc-charter-cur-tier.lc-warn {
+  background: rgba(229, 107, 88, 0.18);
+  color: var(--lc-refuse);
+}
+
+.lc-charter-res-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: block;
+}
+
+.lc-charter-cur-name {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.88;
+}
+
+.lc-charter-cur-val {
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.lc-charter-currency .lc-charter-rate {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.lc-charter-cur-split {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+}
+
+.lc-charter-cur-pop {
+  flex: 1;
+  min-width: 0;
+}
+
+.lc-charter-cur-tier {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 7px;
+  border: 1.2px solid transparent;
+  border-radius: 9px 8px 10px 7px / 8px 10px 7px 9px;
+  background: var(--lc-soft);
+  color: var(--lc-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .lc-charter-res-card {
   position: fixed;
-  top: max(58px, calc(env(safe-area-inset-top) + 48px));
-  left: 50%;
-  transform: translateX(-50%);
+  top: max(58px, calc(env(safe-area-inset-top) + 58px));
+  left: max(262px, calc(env(safe-area-inset-left) + 262px));
   z-index: 25;
-  width: min(368px, calc(100vw - 24px));
+  box-sizing: border-box;
+  width: min(352px, calc(100vw - 274px));
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -984,7 +1107,7 @@
 
 .lc-charter-zones {
   position: fixed;
-  top: max(116px, calc(env(safe-area-inset-top) + 106px));
+  top: max(230px, calc(env(safe-area-inset-top) + 230px));
   left: max(10px, env(safe-area-inset-left));
   z-index: 3;
   display: flex;
@@ -1035,8 +1158,11 @@
 }
 
 @media (max-width: 640px) {
+  .lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-corner-guide {
+    left: calc(70px + env(safe-area-inset-left));
+  }
   .lc-charter-top {
-    top: max(54px, env(safe-area-inset-top));
+    top: max(68px, calc(env(safe-area-inset-top) + 68px));
     flex-wrap: nowrap;
     justify-content: flex-start;
     overflow-x: auto;
@@ -1044,21 +1170,42 @@
     padding: 4px 8px;
     gap: 6px;
   }
-  .lc-charter-res-card,
+  .lc-charter-currency {
+    top: max(104px, calc(env(safe-area-inset-top) + 104px));
+    left: max(8px, env(safe-area-inset-left));
+    width: min(228px, calc(100vw - 16px));
+    padding: 4px 6px;
+    gap: 2px;
+  }
+  .lc-charter-cur-btn {
+    padding: 2px 5px;
+  }
+  .lc-charter-cur-tier {
+    padding: 2px 6px;
+  }
+  .lc-charter-res-card {
+    top: auto;
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 132px);
+    left: max(8px, env(safe-area-inset-left));
+    width: calc(100vw - 16px);
+    max-height: min(222px, calc(100dvh - 410px));
+    padding: 8px 10px;
+    gap: 5px;
+  }
   .lc-charter-decrees-card,
   .lc-charter-steward-card,
   .lc-charter-upgrades-card,
   .lc-charter-blessings-card {
-    top: max(96px, calc(env(safe-area-inset-top) + 86px));
+    top: max(104px, calc(env(safe-area-inset-top) + 104px));
   }
   .lc-charter-blessing-cards {
     grid-template-columns: 1fr;
   }
   .lc-charter-raid-alert {
-    top: max(92px, calc(env(safe-area-inset-top) + 82px));
+    top: max(104px, calc(env(safe-area-inset-top) + 104px));
   }
   .lc-charter-guide-banner {
-    top: max(94px, calc(env(safe-area-inset-top) + 84px));
+    top: max(104px, calc(env(safe-area-inset-top) + 104px));
   }
   .lc-charter-draft {
     bottom: calc(max(10px, env(safe-area-inset-bottom)) + 124px);
@@ -1070,12 +1217,19 @@
     bottom: calc(max(10px, env(safe-area-inset-bottom)) + 246px);
   }
   .lc-charter-scroll {
-    top: max(96px, calc(env(safe-area-inset-top) + 88px));
+    box-sizing: border-box;
+    top: max(248px, calc(env(safe-area-inset-top) + 248px));
     right: max(8px, env(safe-area-inset-right));
-    width: min(244px, calc(100vw - 16px));
+    width: min(236px, calc(100vw - 144px));
+    max-height: 228px;
+    overflow-y: auto;
+  }
+  .lc-charter-goals {
+    gap: 4px;
+    font-size: 11px;
   }
   .lc-charter-zones {
-    top: max(98px, calc(env(safe-area-inset-top) + 88px));
+    top: max(248px, calc(env(safe-area-inset-top) + 248px));
     left: max(8px, env(safe-area-inset-left));
   }
 }

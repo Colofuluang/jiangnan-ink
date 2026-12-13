@@ -18,6 +18,7 @@ import type {
 import { REPEL_RAID_COST } from '@/life/economy/bridge';
 import { seasonAt, type Season } from '@/life/season';
 import { ECONOMY } from '@/style/economy';
+import { PALETTE, RAMPS } from '@/style/palette';
 import {
   getBlessingDef,
   type BlessingEffects,
@@ -295,6 +296,7 @@ export interface CharterHudOptions {
 
 export interface CharterHud {
   readonly topEl: HTMLElement;
+  readonly currencyEl: HTMLElement;
   readonly draftEl: HTMLElement;
   readonly zoneBarEl: HTMLElement;
   readonly resCardEl: HTMLElement;
@@ -370,6 +372,124 @@ function stewardLogLine(entry: StewardLogEntry): string {
         n: REPEL_RAID_COST,
       });
   }
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string> = {},
+  children: SVGElement[] = [],
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, v);
+  }
+  for (const child of children) {
+    node.append(child);
+  }
+  return node;
+}
+
+type CurrencyIconKind = 'florins' | 'materials' | 'provisions' | 'prosperity' | 'population';
+
+function makeCurrencyIcon(kind: CurrencyIconKind): SVGSVGElement {
+  const svg = svgEl('svg', {
+    class: 'lc-charter-res-icon',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: PALETTE.ink,
+    'stroke-width': '1.6',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+  });
+  switch (kind) {
+    case 'florins':
+      svg.append(
+        svgEl('circle', { cx: '14.2', cy: '9.8', r: '6.2', fill: '#f0c44d' }),
+        svgEl('circle', { cx: '10.2', cy: '13.6', r: '6.6', fill: PALETTE.yellow }),
+        svgEl('circle', { cx: '10.2', cy: '13.6', r: '4.1', 'stroke-width': '1.1' }),
+        svgEl('path', { d: 'M10.2 11.4 L10.2 15.8 M8.5 13.6 L11.9 13.6', 'stroke-width': '1.3' }),
+      );
+      break;
+    case 'materials':
+      svg.append(
+        svgEl('path', {
+          d: 'M4.5 11.4 L15.5 6.4 Q18.2 7.2 18.6 9.8 L7.6 14.8 Z',
+          fill: PALETTE.wood,
+        }),
+        svgEl('ellipse', { cx: '6.1', cy: '13.1', rx: '2.2', ry: '2.1', fill: RAMPS.wood[5]! }),
+        svgEl('path', {
+          d: 'M6.8 17.8 L17.8 12.8 Q20.4 13.6 20.8 16.2 L9.8 21.2 Z',
+          fill: RAMPS.wood[1]!,
+        }),
+        svgEl('ellipse', { cx: '8.3', cy: '19.5', rx: '2.2', ry: '2.1', fill: RAMPS.wood[5]! }),
+        svgEl('path', { d: 'M11.6 10.6 L15.2 9 M13.8 17 L17.4 15.4', 'stroke-width': '1.1' }),
+      );
+      break;
+    case 'provisions':
+      svg.append(
+        svgEl('path', { d: 'M6.2 19.6 L17.6 5.2', 'stroke-width': '1.5' }),
+        svgEl('ellipse', {
+          cx: '10.4',
+          cy: '14.2',
+          rx: '2.1',
+          ry: '3.2',
+          transform: 'rotate(-24 10.4 14.2)',
+          fill: PALETTE.yellow,
+        }),
+        svgEl('ellipse', {
+          cx: '13.6',
+          cy: '10.4',
+          rx: '2',
+          ry: '3',
+          transform: 'rotate(-24 13.6 10.4)',
+          fill: PALETTE.yellow,
+        }),
+        svgEl('ellipse', {
+          cx: '14.5',
+          cy: '14.6',
+          rx: '3.1',
+          ry: '2',
+          transform: 'rotate(-24 14.5 14.6)',
+          fill: PALETTE.sand,
+        }),
+        svgEl('ellipse', {
+          cx: '17',
+          cy: '7.4',
+          rx: '1.8',
+          ry: '2.6',
+          transform: 'rotate(24 17 7.4)',
+          fill: PALETTE.yellow,
+        }),
+      );
+      break;
+    case 'prosperity':
+      svg.append(
+        svgEl('path', {
+          d: 'M12 19.6 C7.2 16.4 4.2 13.2 4.2 9.4 C4.2 6.8 6.3 5 8.8 5 C10.3 5 11.4 5.8 12 6.9 C12.6 5.8 13.7 5 15.2 5 C17.7 5 19.8 6.8 19.8 9.4 C19.8 13.2 16.8 16.4 12 19.6 Z',
+          fill: PALETTE.pink,
+        }),
+        svgEl('path', { d: 'M7.4 8.6 Q8.2 7.4 9.6 7.5', 'stroke-width': '1.2', stroke: PALETTE.white }),
+      );
+      break;
+    case 'population':
+      svg.append(
+        svgEl('circle', { cx: '15.2', cy: '8.6', r: '2.6', fill: PALETTE.white }),
+        svgEl('path', {
+          d: 'M11.6 18.6 C11.8 14.4 13.4 12.6 15.2 12.6 C17.2 12.6 18.8 14.4 19 18.6 Z',
+          fill: RAMPS.wall[4]!,
+        }),
+        svgEl('circle', { cx: '9.2', cy: '9.4', r: '3', fill: PALETTE.white }),
+        svgEl('path', {
+          d: 'M4.6 19.6 C4.8 14.8 6.8 13.2 9.2 13.2 C11.6 13.2 13.6 14.8 13.8 19.6 Z',
+          fill: RAMPS.wall[0]!,
+        }),
+      );
+      break;
+  }
+  return svg;
 }
 
 export function createCharterHud(opts: CharterHudOptions): CharterHud {
@@ -469,13 +589,22 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       },
     },
   });
-  const popPill = el('button', {
-    class: 'lc-charter-pill lc-charter-pill-btn',
-    attrs: { type: 'button', 'data-charter-res': 'population', 'aria-expanded': 'false' },
-    on: { click: () => toggleResource('population') },
-  });
+  const popValueEl = el('span', { class: 'lc-charter-cur-val' });
+  const popPill = el(
+    'button',
+    {
+      class: 'lc-charter-cur-btn lc-charter-cur-pop',
+      attrs: { type: 'button', 'data-charter-res': 'population', 'aria-expanded': 'false' },
+      on: { click: () => toggleResource('population') },
+    },
+    [
+      makeCurrencyIcon('population'),
+      el('span', { class: 'lc-charter-cur-name', text: t('Pop') }),
+      popValueEl,
+    ],
+  );
   const tierPill = el('button', {
-    class: 'lc-charter-pill lc-charter-pill-btn',
+    class: 'lc-charter-cur-tier',
     attrs: {
       type: 'button',
       'data-charter-res': 'tier',
@@ -485,7 +614,9 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     },
     on: { click: () => toggleResource('tier') },
   });
-  const foodValueEl = el('span');
+  const popTierRowEl = el('div', { class: 'lc-charter-cur-split' }, [popPill, tierPill]);
+
+  const foodValueEl = el('span', { class: 'lc-charter-cur-val' });
   const foodRateEl = el('span', {
     class: 'lc-charter-rate',
     attrs: { 'data-charter-rate': 'provisions' },
@@ -493,13 +624,18 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const foodPill = el(
     'button',
     {
-      class: 'lc-charter-pill lc-charter-pill-btn',
+      class: 'lc-charter-cur-btn',
       attrs: { type: 'button', 'data-charter-res': 'provisions', 'aria-expanded': 'false' },
       on: { click: () => toggleResource('provisions') },
     },
-    [foodValueEl, foodRateEl],
+    [
+      makeCurrencyIcon('provisions'),
+      el('span', { class: 'lc-charter-cur-name', text: t('Food') }),
+      foodValueEl,
+      foodRateEl,
+    ],
   );
-  const timberValueEl = el('span');
+  const timberValueEl = el('span', { class: 'lc-charter-cur-val' });
   const timberRateEl = el('span', {
     class: 'lc-charter-rate',
     attrs: { 'data-charter-rate': 'materials' },
@@ -507,13 +643,18 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const timberPill = el(
     'button',
     {
-      class: 'lc-charter-pill lc-charter-pill-btn',
+      class: 'lc-charter-cur-btn',
       attrs: { type: 'button', 'data-charter-res': 'materials', 'aria-expanded': 'false' },
       on: { click: () => toggleResource('materials') },
     },
-    [timberValueEl, timberRateEl],
+    [
+      makeCurrencyIcon('materials'),
+      el('span', { class: 'lc-charter-cur-name', text: t('Timber') }),
+      timberValueEl,
+      timberRateEl,
+    ],
   );
-  const florinValueEl = el('span');
+  const florinValueEl = el('span', { class: 'lc-charter-cur-val' });
   const florinRateEl = el('span', {
     class: 'lc-charter-rate',
     attrs: { 'data-charter-rate': 'florins' },
@@ -521,17 +662,44 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const florinPill = el(
     'button',
     {
-      class: 'lc-charter-pill lc-charter-pill-btn',
+      class: 'lc-charter-cur-btn',
       attrs: { type: 'button', 'data-charter-res': 'florins', 'aria-expanded': 'false' },
       on: { click: () => toggleResource('florins') },
     },
-    [florinValueEl, florinRateEl],
+    [
+      makeCurrencyIcon('florins'),
+      el('span', { class: 'lc-charter-cur-name', text: t('Florins') }),
+      florinValueEl,
+      florinRateEl,
+    ],
   );
-  const moralePill = el('button', {
-    class: 'lc-charter-pill lc-charter-pill-btn',
-    attrs: { type: 'button', 'data-charter-res': 'prosperity', 'aria-expanded': 'false' },
-    on: { click: () => toggleResource('prosperity') },
-  });
+  const moraleValueEl = el('span', { class: 'lc-charter-cur-val' });
+  const moralePill = el(
+    'button',
+    {
+      class: 'lc-charter-cur-btn',
+      attrs: { type: 'button', 'data-charter-res': 'prosperity', 'aria-expanded': 'false' },
+      on: { click: () => toggleResource('prosperity') },
+    },
+    [
+      makeCurrencyIcon('prosperity'),
+      el('span', { class: 'lc-charter-cur-name', text: t('Morale') }),
+      moraleValueEl,
+    ],
+  );
+  const currencyEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-currency',
+      attrs: {
+        'data-ui': 'charter-currency',
+        role: 'region',
+        'aria-label': t('Charter Resources'),
+        hidden: '',
+      },
+    },
+    [florinPill, timberPill, foodPill, moralePill, popTierRowEl],
+  );
   const defensePill = el('button', {
     class: 'lc-charter-pill lc-charter-pill-btn',
     attrs: {
@@ -1168,14 +1336,44 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   });
   const cardImportBtn = el('button', {
     class: 'lc-charter-btn',
-    text: t('Import +{n} ({cost}F)', {
+    text: t('Timber Ship (+{n} Timber · {cost}F)', {
       n: ECONOMY.importMaterialsAmount,
       cost: ECONOMY.importMaterialsCostFlorins,
     }),
     attrs: { type: 'button', 'data-charter-card-import': 'true' },
     on: { click: runHarborImport },
   });
-  const resActionsEl = el('div', { class: 'lc-charter-res-actions' }, [chopBtn, cardImportBtn]);
+  const cardFoodImportBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Grain Ship (+{n} Food · {cost}F)', {
+      n: ECONOMY.importProvisionsAmount,
+      cost: ECONOMY.importProvisionsCostFlorins,
+    }),
+    attrs: { type: 'button', 'data-charter-card-food-import': 'true' },
+    on: { click: runFoodImport },
+  });
+  const cardDecreesBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Trade & Decrees'),
+    attrs: { type: 'button', 'data-charter-card-decrees': 'true' },
+    on: { click: toggleDecrees },
+  });
+  const cardFestivalBtn = el('button', {
+    class: 'lc-charter-btn lc-primary',
+    text: t('Market Festival (+{n} Morale · {cost}F)', {
+      n: ECONOMY.festivalDecreeProsperity,
+      cost: ECONOMY.festivalDecreeCostFlorins,
+    }),
+    attrs: { type: 'button', 'data-charter-card-festival': 'true' },
+    on: { click: runFestivalDecree },
+  });
+  const resActionsEl = el('div', { class: 'lc-charter-res-actions' }, [
+    chopBtn,
+    cardImportBtn,
+    cardFoodImportBtn,
+    cardDecreesBtn,
+    cardFestivalBtn,
+  ]);
   const resCardEl = el(
     'div',
     {
@@ -1187,6 +1385,8 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
 
   const renderResourceCard = (
     kind: CharterResourceKind,
+    st: { readonly provisions: number; readonly materials: number; readonly florins: number; readonly prosperity: number },
+    caps: { readonly provisions: number; readonly materials: number },
     metrics: CharterMetrics,
     defense: CharterDefenseStatus,
     tier: CitizenTierEvaluation,
@@ -1201,7 +1401,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       : 'none';
     switch (kind) {
       case 'population':
-        sig = `pop:${metrics.population}:${metrics.popCap}:${metrics.shutInCount}:${metrics.ruinCount}:${tier.tier}`;
+        sig = `pop:${metrics.population}:${metrics.popCap}:${metrics.shutInCount}:${metrics.ruinCount}:${metrics.projected.laborNeeded}:${metrics.projected.laborAvailable}:${tier.tier}`;
         if (renderedSignature === sig) return;
         title = t('Population Guide');
         lines = [
@@ -1210,6 +1410,15 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
             cap: metrics.popCap,
             tier: citizenTierName(tier.tier),
           }),
+          ...(metrics.projected.laborNeeded > 0
+            ? [
+                t('Workforce staffing: {have}/{need} active citizens ({pct}% output).', {
+                  have: Math.min(metrics.projected.laborAvailable, metrics.projected.laborNeeded),
+                  need: metrics.projected.laborNeeded,
+                  pct: Math.round(metrics.projected.laborRatio * 100),
+                }),
+              ]
+            : []),
           ...(metrics.shutInCount > 0
             ? [
                 t('Blocked doorways: {n} house(s) cannot send workers out.', {
@@ -1255,10 +1464,11 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'provisions':
-        sig = `food:${metrics.projected.foodIn}:${metrics.projected.foodOut}:${metrics.projected.foodNet}:${metrics.projected.laborNeeded}:${metrics.projected.laborAvailable}:${metrics.provisionsInToday}:${metrics.isWinter}:${empireSig}`;
+        sig = `food:${st.provisions}:${caps.provisions}:${metrics.projected.foodIn}:${metrics.projected.foodOut}:${metrics.projected.foodNet}:${metrics.projected.laborNeeded}:${metrics.projected.laborAvailable}:${metrics.provisionsInToday}:${metrics.isWinter}:${empireSig}`;
         if (renderedSignature === sig) return;
         title = t('Food Guide');
         lines = [
+          t('Food Stock: {cur}/{cap}.', { cur: st.provisions, cap: caps.provisions }),
           t('Projected daily: +{in} food · -{out} dawn ration (Est {net}).', {
             in: metrics.projected.foodIn,
             out: metrics.projected.foodOut,
@@ -1294,10 +1504,11 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'materials':
-        sig = `mat:${metrics.projected.timberIn}:${metrics.materialsInToday}:${metrics.materialsOutToday}:${metrics.daysToSeasonSupply}:${empireSig}`;
+        sig = `mat:${st.materials}:${caps.materials}:${metrics.projected.timberIn}:${metrics.materialsInToday}:${metrics.materialsOutToday}:${metrics.daysToSeasonSupply}:${empireSig}`;
         if (renderedSignature === sig) return;
         title = t('Timber Guide');
         lines = [
+          t('Timber Stock: {cur}/{cap}.', { cur: st.materials, cap: caps.materials }),
           t('Projected daily: +{in} timber (Forest + Supply + Trade, Est {net}).', {
             in: metrics.projected.timberIn,
             net: formatRate(metrics.projected.timberNet),
@@ -1333,10 +1544,11 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'florins':
-        sig = `fl:${metrics.projected.florinsIn}:${metrics.projected.florinsOut}:${metrics.projected.florinsNet}:${metrics.florinsInToday}:${metrics.florinsOutToday}:${empireSig}`;
+        sig = `fl:${st.florins}:${metrics.projected.florinsIn}:${metrics.projected.florinsOut}:${metrics.projected.florinsNet}:${metrics.florinsInToday}:${metrics.florinsOutToday}:${empireSig}`;
         if (renderedSignature === sig) return;
         title = t('Florins Guide');
         lines = [
+          t('Treasury: {n} florins.', { n: st.florins }),
           t('Projected daily: +{in} · -{out} florins (Est {net}).', {
             in: metrics.projected.florinsIn,
             out: metrics.projected.florinsOut,
@@ -1369,10 +1581,21 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'prosperity':
-        sig = 'morale';
+        sig = `morale:${st.prosperity}:${tier.moraleCap}:${metrics.shutInCount}:${metrics.ruinCount}`;
         if (renderedSignature === sig) return;
         title = t('Morale Guide');
         lines = [
+          t('Morale: {cur}/{cap}.', { cur: st.prosperity, cap: tier.moraleCap }),
+          ...(metrics.shutInCount > 0
+            ? [
+                t('Blocked doorways: {n} house(s) cannot send workers out.', {
+                  n: metrics.shutInCount,
+                }),
+              ]
+            : []),
+          ...(metrics.ruinCount > 0
+            ? [t('Unrepaired ruins: {n} site(s) hurting morale daily.', { n: metrics.ruinCount })]
+            : []),
           t('Wells, dusk street lamps, shows, gardens, weddings (+15), and festivals (+10) lift morale.'),
           t('80+ morale accelerates settlers; under 40 causes emigration; 0 population or collapse revokes the Charter.'),
           t('Clear blocked house doorways and repair ruins quickly to avoid daily morale penalties.'),
@@ -1437,8 +1660,25 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     renderedSignature = sig;
     resTitleEl.textContent = title;
     resListEl.replaceChildren(...lines.map((line) => el('li', { text: line })));
-    if (kind === 'materials') resActionsEl.removeAttribute('hidden');
-    else resActionsEl.setAttribute('hidden', '');
+    const setBtnHidden = (btn: HTMLElement, show: boolean): void => {
+      if (show) btn.removeAttribute('hidden');
+      else btn.setAttribute('hidden', '');
+    };
+    setBtnHidden(chopBtn, kind === 'materials');
+    setBtnHidden(cardImportBtn, kind === 'materials');
+    setBtnHidden(cardFoodImportBtn, kind === 'provisions');
+    setBtnHidden(cardDecreesBtn, kind === 'florins');
+    setBtnHidden(cardFestivalBtn, kind === 'prosperity');
+    if (
+      kind === 'materials' ||
+      kind === 'provisions' ||
+      kind === 'florins' ||
+      kind === 'prosperity'
+    ) {
+      resActionsEl.removeAttribute('hidden');
+    } else {
+      resActionsEl.setAttribute('hidden', '');
+    }
   };
 
   const raidAlertText = el('span', { class: 'lc-charter-raid-text' });
@@ -1571,12 +1811,6 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     [
       calendarPill,
       islandPill,
-      popPill,
-      tierPill,
-      foodPill,
-      timberPill,
-      florinPill,
-      moralePill,
       defensePill,
       wavePill,
       ringBellBtn,
@@ -1728,6 +1962,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
 
   opts.root.append(
     topEl,
+    currencyEl,
     zoneBarEl,
     resCardEl,
     decreesCardEl,
@@ -1772,6 +2007,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
 
   const api: CharterHud = {
     topEl,
+    currencyEl,
     draftEl,
     zoneBarEl,
     resCardEl,
@@ -1829,6 +2065,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         relicsSignature = null;
         blessingsCardSignature = null;
         topEl.setAttribute('hidden', '');
+        currencyEl.setAttribute('hidden', '');
         zoneBarEl.setAttribute('hidden', '');
         draftEl.setAttribute('hidden', '');
         resCardEl.setAttribute('hidden', '');
@@ -1840,6 +2077,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         return;
       }
       topEl.removeAttribute('hidden');
+      currencyEl.removeAttribute('hidden');
       zoneBarEl.removeAttribute('hidden');
 
       const zones = bridge.getZones();
@@ -1891,7 +2129,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       } else {
         islandPill.setAttribute('hidden', '');
       }
-      popPill.textContent = t('Pop {n}/{cap}', { n: metrics.population, cap: metrics.popCap });
+      popValueEl.textContent = `${metrics.population}/${metrics.popCap}`;
       popPill.classList.toggle('lc-warn', metrics.shutInCount > 0 || metrics.population === 0);
 
       tierPill.textContent = tier.needsMet
@@ -1906,24 +2144,24 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       const totalTimberNet = empireSummary ? empireSummary.empireTotalNet.timberNet : metrics.projected.timberNet;
       const totalFlorinsNet = empireSummary ? empireSummary.empireTotalNet.florinsNet : metrics.projected.florinsNet;
 
-      foodValueEl.textContent = t('Food {n}/{cap}', { n: st.provisions, cap: caps.provisions });
+      foodValueEl.textContent = `${st.provisions}/${caps.provisions}`;
       foodRateEl.textContent = formatProjectedRate(totalFoodNet);
       foodRateEl.classList.toggle('lc-pos', totalFoodNet > 0);
       foodRateEl.classList.toggle('lc-neg', totalFoodNet < 0);
       foodPill.classList.toggle('lc-warn', st.provisions === 0 || totalFoodNet < 0);
 
-      timberValueEl.textContent = t('Timber {n}/{cap}', { n: st.materials, cap: caps.materials });
+      timberValueEl.textContent = `${st.materials}/${caps.materials}`;
       timberRateEl.textContent = formatProjectedRate(totalTimberNet);
       timberRateEl.classList.toggle('lc-pos', totalTimberNet > 0);
       timberRateEl.classList.toggle('lc-neg', totalTimberNet < 0);
 
-      florinValueEl.textContent = t('Florins {n}', { n: st.florins });
+      florinValueEl.textContent = `${st.florins}`;
       florinRateEl.textContent = formatProjectedRate(totalFlorinsNet);
       florinRateEl.classList.toggle('lc-pos', totalFlorinsNet > 0);
       florinRateEl.classList.toggle('lc-neg', totalFlorinsNet < 0);
       florinPill.classList.toggle('lc-warn', totalFlorinsNet < 0);
 
-      moralePill.textContent = t('Morale {n}', { n: st.prosperity });
+      moraleValueEl.textContent = `${st.prosperity}/${tier.moraleCap}`;
       moralePill.classList.toggle('lc-warn', st.prosperity < ECONOMY.emigrationProsperityThreshold);
 
       defensePill.textContent = defenseBadgeLabel(defense.level);
@@ -1954,6 +2192,8 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
 
       const canImport = decree.canImportMaterials;
       cardImportBtn.disabled = !canImport;
+      cardFoodImportBtn.disabled = !decree.canImportProvisions;
+      cardFestivalBtn.disabled = !decree.canEnactFestival;
       decreesBtn.setAttribute('aria-expanded', String(decreesOpen));
       seaChartBtn.setAttribute('aria-expanded', String(Boolean(opts.isSeaChartOpen?.())));
       stewardBtn.setAttribute('aria-expanded', String(stewardOpen));
@@ -2052,7 +2292,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         renderedSignature = null;
         resCardEl.setAttribute('hidden', '');
       } else {
-        renderResourceCard(openResource, metrics, defense, tier, monuments, empireSummary);
+        renderResourceCard(openResource, st, caps, metrics, defense, tier, monuments, empireSummary);
         resCardEl.removeAttribute('hidden');
       }
 
@@ -2166,6 +2406,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       }
       window.removeEventListener('keydown', onKeyBubble);
       topEl.remove();
+      currencyEl.remove();
       zoneBarEl.remove();
       resCardEl.remove();
       decreesCardEl.remove();

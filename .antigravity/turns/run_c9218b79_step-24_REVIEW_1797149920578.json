@@ -1,0 +1,13 @@
+{
+  "stepId": "step-24",
+  "verdict": "REVISE",
+  "feedback": "方向与单步边界符合 PRD.md（2026-12-13 增量迭代需求）、PLAN.md Step 24 与 RULES.md（严守 Stage 0 冻结红线、不抢跑 Step 25、零 innerHTML 与静态字面量 t('...')），但在核对现网源码后存在 2 处必然触发缺陷的碰撞/崩溃问题与 2 处需在方案中明确的设计细节，请修订后动工：\n1. 【必改·左上角指南按钮与菜单遮挡冲突】现网 src/ui/interface.ts（L690-691）与 src/ui/guide.css（L6-8）中，指南按钮 .lc-corner-guide（[data-ui=\"guide-button\"]）并非与菜单按钮横向并排，而是垂直堆叠在菜单按钮正下方：top: calc(10px + 38px + 6px + 3.2px + 7px + env(safe-area-inset-top))（约 top: 64.2px, left: 10px，底部约 111.4px），且特许模式下并未隐藏。若按当前提案直接将 currencyEl 锚定于 top: 58px, left: 10px，将直接覆盖/遮挡 [data-ui=\"guide-button\"]；同时 .lc-menu（src/ui/ui.css L434-446）在 top: 60px, left: 10px 处以 z-index: 4 展开，若 currencyEl 的 z-index >= 4（如复用 topEl 的 12），打开菜单时将被货币看板挡住。请在提案中明确二选一解法（推荐仅在特许 HUD 显示时通过 hud.css 的 .lc-ui:has([data-ui=\"charter-top\"]:not([hidden])) .lc-corner-guide 将指南按钮横向移至菜单右侧 top: 10px, left: 64px——topEl max-width: calc(100vw - 240px) 在桌面端左侧留空 >=120px 不冲突，且完全不改变自由画卷模式的 guide.e2e.test.ts；或改将 currencyEl 下移至 top: 116px），并明确 currencyEl 与 zoneBarEl 统一使用 z-index: 3（小于 .lc-menu 的 4，满足 charter.e2e.test.ts L436 校验）。\n2. 【必改·guide.test.ts 假 DOM 缺 createElementNS 导致单测崩溃】src/ui/charter/guide.test.ts（L126-143, L573）中的 installFakeDom() 同样调用了 createCharterHud(...)，但其 mock 的 document 仅实现了 createElement，未实现 createElementNS。提案目前仅在 hud.test.ts 补充 createElementNS 假 DOM 支持，若 hud.ts 直接调用 document.createElementNS 而不同步更新 guide.test.ts（并在 hud.ts 对 SVG 创建做规范封装），guide.test.ts 将直接抛出 TypeError。\n3. 【需明确·人口/市民阶层合并后的测试锚点与阶层明细保留】现网 hud.ts 中 popPill（data-charter-res=\"population\"）与 tierPill（data-charter-res=\"tier\" / data-charter-tier / data-charter-tier-met）分开，hud.test.ts（L465-472）也专门断言了 data-charter-res=\"tier\"。提案需明确在“人口/市民阶层”条目中：是保留独立的阶层角标按钮（维持 data-charter-res=\"tier\" 与 case 'tier'），还是合并为单一 population 按钮（若合并，则必须将 Tier 1–4 需求清单与奇观倍率并入 case 'population' 浮卡、保留 data-charter-tier / data-charter-tier-met 属性并同步调整 hud.test.ts 断言），避免丢失市民阶层需求详情。\n4. 【需明确·移动端响应式、防跨语种溢出与快捷按钮禁用态同步】hud.css 中 @media (max-width: 640px) 将 .lc-charter-top 下移至 top: 54px，需为 currencyEl 与右侧弹出的 resCardEl 补充 <=640px 适配规则（防止重叠顶栏或被 left: ~240px 挤出窄屏）；currencyEl 与下移后的 zoneBarEl 需保证在九语种文本长度下纵向不碰撞；resCardEl 新增的粮草应急购粮按钮需在 update() 中同步 !decree.canImportProvisions 禁用态，且保留 decreesCardEl 内原有按钮与 data-charter-chop / data-charter-card-import 选择器；移除的旧顶栏胶囊静态 t('...') 键需同步从 8 个 locales/*.json 中清理，确保 0 missing / 0 stale / 0 bare。",
+  "riskFlags": [
+    "TOP_LEFT_GUIDE_BUTTON_COLLISION",
+    "MENU_ZINDEX_OCCLUSION_RISK",
+    "GUIDE_TEST_MISSING_CREATE_ELEMENT_NS",
+    "CITIZEN_TIER_ANCHOR_AND_DETAIL_REGRESSION",
+    "MOBILE_640PX_AND_ZONEBAR_SPACING_OVERLAP"
+  ],
+  "requiresStaticVisualGate": true
+}

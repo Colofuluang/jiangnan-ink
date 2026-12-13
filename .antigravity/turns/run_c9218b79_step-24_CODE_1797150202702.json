@@ -1,0 +1,17 @@
+{
+  "summary": "完成 Step 24 左上角独立货币与资源标识看板重构：将银币、建材、粮草、民心与人口/市民阶层条目从顶栏 topEl 抽离至独立挂载于 opts.root 并暴露在 CharterHud 接口的左上角货币看板 currencyEl（锚定于避开菜单/指南按钮的 top: 58px, left: 10px，12–13px 高可读字号，通过 document.createElementNS 绘制 5 枚手绘风格 SVG 图标，展示当前库存/容量上限或阶层状态与预计日净速率角标）；将互斥收支明细浮卡 resCardEl 改锚至看板右侧（left: 262px, width: 352px）就近展开以消除屏幕中央遮挡，并下移左上角划区条及补齐 .lc-flying 隐藏；重构 renderResourceCard，补充当前库存、预计日产消拆解、今日流水及对应快捷采买按钮（粮草应急购粮船、建材大宗购木与砍树、银币贸易/政令快捷入口、民心庆典）；同步更新 hud.test.ts、guide.test.ts 与八语种 locales。验证：typecheck、eslint、unit 全量测试（199 文件 2511 通过 / 6 跳过）、vite build、charter E2E（16/16 通过）及 1280×800 实机浏览器几何与交互核验均通过。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json"
+  ]
+}

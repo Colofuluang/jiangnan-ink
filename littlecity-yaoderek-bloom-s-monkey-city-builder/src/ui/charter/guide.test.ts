@@ -128,6 +128,7 @@ function installFakeDom() {
   const prevWin = (globalThis as { window?: unknown }).window;
   (globalThis as { document?: unknown }).document = {
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
+    createElementNS: (_ns: string, tag: string) => new FakeNode(tag.toLowerCase()),
   };
   (globalThis as { window?: unknown }).window = {
     addEventListener() {},
@@ -590,7 +591,7 @@ describe('createCharterGuide pin projection and HUD resource encyclopedia', () =
       expect(hud.hasOpenPopover()).toBe(false);
       expect(hud.resCardEl.hasAttribute('hidden')).toBe(true);
 
-      const timberBtn = findByAttr(hud.topEl as unknown as FakeNode, 'data-charter-res', 'materials')!;
+      const timberBtn = findByAttr(hud.currencyEl as unknown as FakeNode, 'data-charter-res', 'materials')!;
       timberBtn.dispatch('click');
       expect(hud.hasOpenPopover()).toBe(true);
       expect(hud.resCardEl.hasAttribute('hidden')).toBe(false);
@@ -603,7 +604,7 @@ describe('createCharterGuide pin projection and HUD resource encyclopedia', () =
       expect(hud.resCardEl.hasAttribute('hidden')).toBe(true);
 
       // Reopen food guide and close via closePopover()
-      findByAttr(hud.topEl as unknown as FakeNode, 'data-charter-res', 'provisions')!.dispatch('click');
+      findByAttr(hud.currencyEl as unknown as FakeNode, 'data-charter-res', 'provisions')!.dispatch('click');
       expect(hud.hasOpenPopover()).toBe(true);
       expect(hud.closePopover()).toBe(true);
       expect(hud.closePopover()).toBe(false);
