@@ -310,6 +310,8 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       let upgradesChangedCalls = 0;
       let seaChartToggles = 0;
 
+      const zoneSelections: Array<string | null> = [];
+
       const hud = createCharterHud({
         root: dom.root,
         getBridge: () => bridge,
@@ -330,14 +332,28 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
         onUpgradesChanged() {
           upgradesChangedCalls++;
         },
+        onZoneBrushChange(brush) {
+          zoneSelections.push(brush);
+        },
         onToggleSeaChart() {
           seaChartToggles++;
         },
         onToast() {},
       });
 
+      const leftDockEl = (hud.currencyEl as unknown as {
+        parent?: {
+          getAttribute(k: string): string | null;
+          hasAttribute(k: string): boolean;
+          children: unknown[];
+        } | null;
+      }).parent;
+      expect(leftDockEl?.getAttribute('data-ui')).toBe('charter-left-dock');
+      expect(leftDockEl?.children).toEqual([hud.currencyEl, hud.affairsBarEl]);
+
       // Sandbox mode: HUD stays hidden
       expect(hud.topEl.hasAttribute('hidden')).toBe(true);
+      expect(leftDockEl?.hasAttribute('hidden')).toBe(true);
       expect(hud.currencyEl.hasAttribute('hidden')).toBe(true);
       expect(hud.affairsBarEl.hasAttribute('hidden')).toBe(true);
       expect(hud.affairsCardEl.hasAttribute('hidden')).toBe(true);
@@ -349,6 +365,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       bridge.setMode('charter');
       hud.update();
       expect(hud.topEl.hasAttribute('hidden')).toBe(false);
+      expect(leftDockEl?.hasAttribute('hidden')).toBe(false);
       expect(hud.currencyEl.hasAttribute('hidden')).toBe(false);
       expect(hud.affairsBarEl.hasAttribute('hidden')).toBe(false);
       expect(hud.affairsCardEl.hasAttribute('hidden')).toBe(true);
@@ -375,13 +392,44 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       };
 
       expect(countByTag(hud.currencyEl, 'svg')).toBe(5);
-      // Minimal top bar keeps only island/calendar + speeds + wave/bell (no resources or scattered governance buttons)
+      // Independent left currency panel holds all 5 resource pills + tier + defense; minimal top bar stays clutter-free
+      for (const resKey of ['florins', 'materials', 'provisions', 'prosperity', 'population', 'tier', 'defense']) {
+        expect(findByAttr(hud.currencyEl, 'data-charter-res', resKey)).not.toBeNull();
+      }
       expect(findByAttr(hud.topEl, 'data-charter-res')).toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-decrees')).toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-steward')).toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-upgrades')).toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-sea-chart')).toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-relics')).toBeNull();
+      for (const sp of ['0', '1', '2', '4']) {
+        expect(findByAttr(hud.topEl, 'data-charter-speed', sp)).not.toBeNull();
+      }
+
+      // Bottom zone bar toggles brushes and reflects painted counts
+      const resZoneBtn = findByAttr(hud.zoneBarEl, 'data-charter-zone-brush', 'residential') as {
+        getAttribute(k: string): string | null;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      const agroZoneBtn = findByAttr(hud.zoneBarEl, 'data-charter-zone-brush', 'agro') as {
+        getAttribute(k: string): string | null;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      const zoneCountNode = findByAttr(hud.zoneBarEl, 'data-charter-zone-count', 'true') as {
+        textContent: string;
+      } | null;
+      expect(resZoneBtn).not.toBeNull();
+      expect(agroZoneBtn).not.toBeNull();
+      resZoneBtn?.listeners.get('click')?.[0]?.({});
+      expect(hud.getZoneBrush()).toBe('residential');
+      expect(resZoneBtn?.getAttribute('aria-pressed')).toBe('true');
+      agroZoneBtn?.listeners.get('click')?.[0]?.({});
+      expect(hud.getZoneBrush()).toBe('agro');
+      expect(resZoneBtn?.getAttribute('aria-pressed')).toBe('false');
+      expect(agroZoneBtn?.getAttribute('aria-pressed')).toBe('true');
+      expect(hud.clearZoneBrush()).toBe(true);
+      expect(zoneSelections).toEqual(['residential', 'agro', null]);
+      expect(zoneCountNode?.textContent).toContain('0');
 
       const popBtn = findByAttr(hud.currencyEl, 'data-charter-res', 'population') as {
         listeners: Map<string, Array<(e: unknown) => void>>;
@@ -565,6 +613,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
 
       // Upgrades tab inside unified drawer opens Old-Town Upgrades & Monuments, runs upgrade & closes on Esc
       const upgradesTabBtn = findByAttr(hud.affairsCardEl, 'data-charter-affairs-tab', 'upgrades') as {
+        getAttribute(k: string): string | null;
         listeners: Map<string, Array<(e: unknown) => void>>;
       } | null;
       expect(upgradesTabBtn).not.toBeNull();
@@ -591,17 +640,25 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       expect(upkeepEl?.textContent).toContain('2');
       expect(findByAttr(hud.upgradesCardEl, 'data-charter-monument', 'castle')).not.toBeNull();
 
-      // Relics tab switches cleanly inside the unified drawer
+      // Relics tab switches cleanly inside the unified drawer and close button dismisses it
       const blessingsTabBtn = findByAttr(hud.affairsCardEl, 'data-charter-affairs-tab', 'blessings') as {
+        getAttribute(k: string): string | null;
         listeners: Map<string, Array<(e: unknown) => void>>;
       } | null;
       expect(blessingsTabBtn).not.toBeNull();
       blessingsTabBtn?.listeners.get('click')?.[0]?.({});
       expect(hud.getAffairsTab()).toBe('blessings');
+      expect(blessingsTabBtn?.getAttribute('aria-selected')).toBe('true');
+      expect(upgradesTabBtn?.getAttribute('aria-selected')).toBe('false');
       expect(hud.blessingsCardEl.hasAttribute('hidden')).toBe(false);
       expect(hud.upgradesCardEl.hasAttribute('hidden')).toBe(true);
-      expect(hud.closePopover()).toBe(true);
+      const affairsCloseBtn = findByAttr(hud.affairsCardEl, 'data-charter-affairs-close', 'true') as {
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(affairsCloseBtn).not.toBeNull();
+      affairsCloseBtn?.listeners.get('click')?.[0]?.({});
       expect(hud.affairsCardEl.hasAttribute('hidden')).toBe(true);
+      expect(hud.hasOpenPopover()).toBe(false);
 
       // Restore materials & florins to 20 for raid repel test below
       bridge.loadLedger({ ...bridge.getState(), materials: 45, florins: 20 });

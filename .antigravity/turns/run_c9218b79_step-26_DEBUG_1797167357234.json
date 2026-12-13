@@ -1,0 +1,9 @@
+{
+  "summary": "定位并修复 Step 26 实机验收中点击右侧人口任务一键筑城后偶发门前受阻（shutInCount > 0）的两个根因：1）src/ui/charter/guide.ts 的 findResidentialClusterPlan 未排除 h=1 邻海地块（触发 R-H05 boathouse 强制门朝大海导致 door.node=-1）、在铺路遇到原生树木时静默跳过且未用 resolveShape + buildNav(usableDoors) 校验零堵门（同期补强 findCathedralSteeplePlan 与 findBarnAndFieldPlan）；2）src/ui/charter/guide.test.ts 与 tests/e2e/charter.e2e.test.ts 缺少真实多海岛种子（含 481937133 等曾失败种子）的零 indoors/shutIn 回归校验。修复后已重跑 dot_clean -m . && node tools/translate.mjs --bare（1186 行 0 missing / 0 stale / 0 bare）、npm run check（typecheck、eslint --max-warnings 0、vitest 226/226 文件 2676 passed | 12 skipped）及 npm run build（1141 modules），全量通过并同步更新 docs/PROGRESS.md。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+    "docs/PROGRESS.md"
+  ]
+}

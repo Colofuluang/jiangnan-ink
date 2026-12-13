@@ -1,0 +1,71 @@
+{
+  "stepId": "step-26",
+  "summarySentences": [
+    "核验并补齐 src/i18n/locales/{zh,es,fr,pt,ja,ko,de,tr}.json 全部新增与调整词条的九语种静态字面量译文，确保 node tools/translate.mjs --bare 与 tools/translate/lines.test.ts 达到 0 missing / 0 stale / 0 bare 且无占位词对齐遗漏。",
+    "补充或更新 src/ui/charter/hud.test.ts、src/ui/charter/guide.test.ts 与 tests/e2e/charter.e2e.test.ts，完整覆盖“划区日内脉冲自动长建筑”、“点击右侧任务自动圈区并确认一键筑城”及“左上角独立货币面板（charter-left-dock / charter-currency）在 1280×800 下与角标/顶栏/浮卡/抽屉零重叠”三大实机验收链路。",
+    "在源码目录跑通 dot_clean -m . && npm run check && npm run build 全量门禁后，同步更新 docs/PLAN.md（勾选 Step 26）与 docs/PROGRESS.md（补齐 Step 15–26 架构索引、测试基线与交接记录）。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json",
+      "action": "modify",
+      "reason": "核验并对齐九语种静态字面量中文译文，确保 0 missing / 0 stale / 0 bare"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+      "action": "modify",
+      "reason": "核验并对齐西班牙语静态字面量译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+      "action": "modify",
+      "reason": "核验并对齐法语静态字面量译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+      "action": "modify",
+      "reason": "核验并对齐葡萄牙语静态字面量译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+      "action": "modify",
+      "reason": "核验并对齐日语静态字面量译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+      "action": "modify",
+      "reason": "核验并对齐韩语静态字面量译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+      "action": "modify",
+      "reason": "核验并对齐德语静态字面量译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+      "action": "modify",
+      "reason": "核验并对齐土耳其语静态字面量译文"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.test.ts",
+      "action": "modify",
+      "reason": "补充左上角独立货币面板、极简顶栏及四合一领主内政抽屉的单元测试断言"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "新增并巩固划区日内自动长建筑、点击任务自动圈区一键筑城、以及 1280×800 左上角独立货币面板与展开浮卡/抽屉零重叠的 Playwright E2E 回归用例"
+    },
+    {
+      "path": "docs/PLAN.md",
+      "action": "modify",
+      "reason": "验收通过后勾选 Step 26 为已完成"
+    },
+    {
+      "path": "docs/PROGRESS.md",
+      "action": "modify",
+      "reason": "同步更新 Step 15–26 的模块职责地图、检查门禁数据与进度快照"
+    }
+  ],
+  "selfCheckPlan": "在 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 下执行 dot_clean -m . && node tools/translate.mjs --bare 确认 0 missing / 0 stale / 0 bare，随后运行 npm run check（覆盖 tsc --noEmit、eslint --max-warnings 0、全部 unit 单测与 Playwright E2E，含 1280×800 实机视口下划区日内自生长、点击任务圈区一键筑城与左上角货币面板零重叠检查）及 npm run build 确认产物打包零报错。"
+}

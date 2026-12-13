@@ -21,7 +21,7 @@ import type { Terrain } from '@/core/world';
 import type { LifeStage } from '@/life/api';
 import { plazas } from '@/resolve/facts/plazas.fact';
 import type { DressingPlan, ShapePlan, Structure, StructureId } from '@/resolve/plan';
-import { planRaid } from '../raid/site';
+import { landingsOf, planRaid, raidField } from '../raid/site';
 import { ECONOMY } from '@/style/economy';
 import type { BlessingEffects, BlessingId } from '@/world/blessings';
 import { isRuin } from '@/world/damage';
@@ -1069,26 +1069,32 @@ export function countRaidableBuildings(shape: ShapePlan | null): number {
 }
 
 /**
- * Predict a coastal sea approach point `[x, SEA_Y, z]` for the next pirate wave warning marker.
- * Uses `planRaid` when navigation is available, falling back to nearest coastal sea column.
+ * Predict a coastal sea approach point `[x, SEA_Y, z]` and whether `planRaid` found a reachable shore landing.
+ * Uses `planRaid` when navigation is available, falling back to nearest coastal sea column for visual preview.
  */
-export function predictRaidLanding(
+export function resolveRaidPrediction(
   shape: ShapePlan | null,
   dressing: DressingPlan | null,
   wave: number,
-): readonly [number, number, number] | null {
-  if (!shape) return null;
+): { readonly pos: readonly [number, number, number] | null; readonly reachable: boolean } {
+  if (!shape) return { pos: null, reachable: false };
   const seed = hash(shape.world.seed, 'charter-wave', Math.max(1, Math.floor(wave)));
+  let reachable = false;
   if (dressing?.nav && countRaidableBuildings(shape) >= 3) {
     const site = planRaid(shape, dressing.nav, seed);
     const l = site?.landings[0];
     if (l) {
-      return [
-        Math.max(1.5, Math.min(SIZE_X - 1.5, l.x + l.ox * 2.5)),
-        SEA_Y,
-        Math.max(1.5, Math.min(SIZE_Z - 1.5, l.z + l.oz * 2.5)),
-      ];
+      return {
+        pos: [
+          Math.max(1.5, Math.min(SIZE_X - 1.5, l.x + l.ox * 2.5)),
+          SEA_Y,
+          Math.max(1.5, Math.min(SIZE_Z - 1.5, l.z + l.oz * 2.5)),
+        ],
+        reachable: true,
+      };
     }
+    // Fall back to checking whether mainPart(nav) has any y<=1 open-sea landing (handles compact test islands).
+    reachable = landingsOf(shape, dressing.nav, raidField(shape, [])).length > 0;
   }
   let sumX = 0;
   let sumZ = 0;
@@ -1128,7 +1134,19 @@ export function predictRaidLanding(
       }
     }
   }
-  return best;
+  return { pos: best, reachable };
+}
+
+/**
+ * Predict a coastal sea approach point `[x, SEA_Y, z]` for the next pirate wave warning marker.
+ * Uses `planRaid` when navigation is available, falling back to nearest coastal sea column.
+ */
+export function predictRaidLanding(
+  shape: ShapePlan | null,
+  dressing: DressingPlan | null,
+  wave: number,
+): readonly [number, number, number] | null {
+  return resolveRaidPrediction(shape, dressing, wave).pos;
 }
 
 export function countRuinedStructures(shape: ShapePlan | null): number {

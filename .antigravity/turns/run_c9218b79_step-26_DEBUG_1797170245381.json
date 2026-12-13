@@ -1,0 +1,11 @@
+{
+  "summary": "定位并最小化修复 Step 26 全量门禁未通过的两个根因：1）src/life/economy/bridge.ts 与 src/life/economy/economy.system.ts 中 canRingBell 原先仅判断 countRaidableBuildings >= 3 而未校核 dressing.nav 主连通分量是否存在可达 y<=1 海盗登陆点，导致内陆建房时摇铃按钮可用但点击因 planRaid 返回 null 而静默失败，同时 tests/e2e/charter.e2e.test.ts 第 1690 行用例未优先选取近海 h=1 格位造房（在 37/82 等种子必现超时）；现已新增 resolveRaidPrediction 并在 State 中缓存 reachable 状态供 canRingBell 校核，补充 economy.system.test.ts 单测，同时调整 charter.e2e.test.ts 优先选取近海 h=1 格位；2）tests/e2e/start.e2e.test.ts 中 fetched() 未关闭首个页面上下文即并行重载 bench-600 且 waitForFunction 沿用默认 30s 超时，在全量 3-worker E2E 负载下易触发超时；现已在 fetched() 的 finally 中关闭页面上下文并将重载/等待超时放宽至 60s。修复后已跑通 dot_clean -m . && node tools/translate.mjs --bare（1186 行 0 missing / 0 stale / 0 bare）、npm run check（typecheck、eslint --max-warnings 0、226/226 测试文件 2677 passed | 12 skipped）及 npm run build（1141 modules），并同步更新 docs/PROGRESS.md。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/bridge.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/start.e2e.test.ts",
+    "docs/PROGRESS.md"
+  ]
+}

@@ -16,12 +16,16 @@ afterAll(async () => {
 /** Every file a visit to this address fetches. (Not the browser's own list: that stops at 250, and the dev server has more.) */
 async function fetched(path: string): Promise<string[]> {
   const { page, errors } = await app.open(path);
-  const urls: string[] = [];
-  page.on('request', (r) => urls.push(r.url()));
-  await page.reload();
-  await page.waitForFunction('window.__lc !== undefined');
-  expect(errors).toEqual([]);
-  return urls;
+  try {
+    const urls: string[] = [];
+    page.on('request', (r) => urls.push(r.url()));
+    await page.reload({ timeout: 60_000 });
+    await page.waitForFunction('window.__lc !== undefined', null, { timeout: 60_000 });
+    expect(errors).toEqual([]);
+    return urls;
+  } finally {
+    await page.context().close().catch(() => {});
+  }
 }
 const towns = (urls: readonly string[]): string[] => urls.filter((u) => u.includes('/scenarios/core/') || u.includes('/src/scenario/discover'));
 

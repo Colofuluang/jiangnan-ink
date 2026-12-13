@@ -1,0 +1,10 @@
+{
+  "summary": "完成 Step 26：核验并确认九语种静态 i18n（1186 行 0 missing / 0 stale / 0 bare 且全占位词匹配）；补充 src/ui/charter/hud.test.ts 单测与 tests/e2e/charter.e2e.test.ts 实机 E2E 回归（覆盖划区日内脉冲自动长建筑、点击右侧任务自动圈区并确认一键筑城、1280×800 左上角独立货币面板与角标/顶栏/浮卡/抽屉零重叠三大验收链路），并同步 tests/e2e/interface.e2e.test.ts 菜单项断言以匹配 charter-mode 入口；全量通过 dot_clean -m . && npm run check（226/226 文件、2675 passed | 12 skipped）与 npm run build（1141 modules），同步更新 docs/PLAN.md 与 docs/PROGRESS.md。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/interface.e2e.test.ts",
+    "docs/PLAN.md",
+    "docs/PROGRESS.md"
+  ]
+}

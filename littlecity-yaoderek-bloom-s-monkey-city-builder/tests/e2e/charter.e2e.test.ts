@@ -118,6 +118,15 @@ interface CharterWindow {
       readonly residential: readonly number[];
       readonly agro: readonly number[];
     };
+    getZoneGrowthStatus?(): {
+      readonly active: boolean;
+      readonly hasZones: boolean;
+      readonly countdownSec: number;
+      readonly blockReason: string | null;
+      readonly lastGrowthDay: number;
+      readonly lastGrowthHouses: number;
+      readonly lastGrowthAgro: number;
+    };
     getSummary(): {
       readonly shutInCount: number;
       readonly hasWell?: boolean;
@@ -417,40 +426,92 @@ describe('Little Harbor Charter E2E', () => {
     await page.waitForSelector('[data-charter-res="defense"]', { state: 'visible' });
     expect(await page.getAttribute('[data-charter-res="defense"]', 'data-charter-defense-level')).toBe('none');
 
-    // Verify single-row top Charter bar does not overlap corner buttons at 1280px,
-    // the ring-bell button is not clipped horizontally, the menu sits above the zone bar,
-    // and bottom zone bar sits cleanly above the build tray
-    const overlap = await page.evaluate(() => {
-      const top = document.querySelector('[data-ui="charter-top"]')?.getBoundingClientRect();
-      const left = document.querySelector('.lc-corner-left')?.getBoundingClientRect();
-      const right = document.querySelector('.lc-corner-right')?.getBoundingClientRect();
-      const bell = document.querySelector('[data-charter-ring-bell="true"]')?.getBoundingClientRect();
-      const affairs = document.querySelector('[data-charter-affairs="true"]')?.getBoundingClientRect();
-      const menu = document.querySelector('[data-ui="menu"]');
-      const zones = document.querySelector('[data-ui="charter-zones"]');
-      const zonesRect = zones?.getBoundingClientRect();
-      const trayRect = document.querySelector('.lc-tray')?.getBoundingClientRect();
-      if (!top || !left || !right || !bell || !affairs || !menu || !zones || !zonesRect || !trayRect) return true;
-      const menuZ = Number(getComputedStyle(menu).zIndex) || 0;
-      const zonesZ = Number(getComputedStyle(zones).zIndex) || 0;
-      return (
-        top.height > 46 ||
-        top.left < left.right ||
-        top.right > right.left ||
-        bell.right > top.right + 1 ||
-        zonesZ >= menuZ ||
-        zonesRect.bottom > trayRect.top + 1
-      );
-    });
-    expect(overlap).toBe(false);
+    // Verify single-row top Charter bar, independent top-left currency dock (charter-left-dock / charter-currency),
+    // bottom zone bar, tray, corner buttons, and right scroll have zero overlap at 1280×800
+    const checkZeroOverlap = async (extraVisibleSelector?: string) =>
+      page.evaluate((extraSel) => {
+        const rectsOverlap = (a: DOMRect, b: DOMRect) =>
+          a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+        const rect = (sel: string) => {
+          const el = document.querySelector(sel);
+          if (!el || el.hasAttribute('hidden')) return null;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 ? r : null;
+        };
+        const top = rect('[data-ui="charter-top"]');
+        const leftCorner = rect('.lc-corner-left');
+        const guideCorner = rect('.lc-corner-guide');
+        const rightCorner = rect('.lc-corner-right');
+        const bell = rect('[data-charter-ring-bell="true"]');
+        const leftDock = rect('[data-ui="charter-left-dock"]');
+        const currency = rect('[data-ui="charter-currency"]');
+        const affairsBar = rect('[data-ui="charter-affairs-bar"]');
+        const scroll = rect('[data-ui="charter-scroll"]');
+        const zonesEl = document.querySelector('[data-ui="charter-zones"]');
+        const zones = rect('[data-ui="charter-zones"]');
+        const tray = rect('.lc-tray');
+        const menu = document.querySelector('[data-ui="menu"]');
+        if (
+          !top ||
+          !leftCorner ||
+          !guideCorner ||
+          !rightCorner ||
+          !bell ||
+          !leftDock ||
+          !currency ||
+          !affairsBar ||
+          !scroll ||
+          !zonesEl ||
+          !zones ||
+          !tray ||
+          !menu
+        ) {
+          return 'missing_required_element';
+        }
+        const menuZ = Number(getComputedStyle(menu).zIndex) || 0;
+        const zonesZ = Number(getComputedStyle(zonesEl).zIndex) || 0;
+        if (top.height > 46) return 'top_too_tall';
+        if (top.left < leftCorner.right || top.left < guideCorner.right || top.right > rightCorner.left) {
+          return 'top_hits_corners';
+        }
+        if (bell.right > top.right + 1) return 'bell_clipped';
+        if (zonesZ >= menuZ) return 'zones_above_menu';
+        if (zones.bottom > tray.top + 1) return 'zones_hits_tray';
+        if (leftDock.top < leftCorner.bottom - 1 || leftDock.top < guideCorner.bottom - 1) {
+          return 'left_dock_hits_top_corners';
+        }
+        const dockNeighbors = [top, leftCorner, guideCorner, scroll, zones, tray];
+        if (dockNeighbors.some((n) => rectsOverlap(leftDock, n))) return 'left_dock_overlap';
+        if (rectsOverlap(currency, affairsBar)) return 'currency_hits_affairs_bar';
+        if (extraSel) {
+          const extra = rect(extraSel);
+          if (!extra) return `missing_${extraSel}`;
+          if (extra.left < leftDock.right - 1) return `${extraSel}_hits_left_dock_x`;
+          for (const n of [leftDock, top, leftCorner, guideCorner, scroll, zones, tray]) {
+            if (rectsOverlap(extra, n)) return `${extraSel}_overlap`;
+          }
+        }
+        return null;
+      }, extraVisibleSelector ?? null);
 
-    // Click Population & Defense pills to verify live guide cards
+    expect(await checkZeroOverlap()).toBeNull();
+
+    // Click Population, Florins & Defense pills to verify live guide cards and zero overlap at 1280×800
     await page.click('[data-charter-res="population"]');
     await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'visible' });
+    expect(await checkZeroOverlap('[data-ui="charter-resource-card"]')).toBeNull();
     await page.click('[data-charter-res="defense"]');
     await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'visible' });
+    expect(await checkZeroOverlap('[data-ui="charter-resource-card"]')).toBeNull();
     await page.click('[data-charter-res-close="true"]');
     await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'hidden' });
+
+    // Open Lord's Affairs 4-in-1 drawer and verify zero overlap at 1280×800
+    await page.click('[data-charter-affairs="true"]');
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'visible' });
+    expect(await checkZeroOverlap('[data-ui="charter-affairs-drawer"]')).toBeNull();
+    await page.click('[data-charter-affairs-close="true"]');
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'hidden' });
 
     // Build 3 houses + 1 tower at coastal elevation (h <= 3) via BlueprintSession so town qualifies for watchtower & real raid summon
     const built = await page.evaluate(() => {
@@ -542,6 +603,115 @@ describe('Little Harbor Charter E2E', () => {
       initialMaterials,
     );
     expect(errors).toEqual([]);
+  });
+
+  test('clicking right-side population goal auto-zones residential district, previews 3D cluster, and confirms one-click auto-build', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    const initial = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        materials: c.getState().materials,
+        resZones: c.getZones().residential.length,
+      };
+    });
+    expect(initial.resZones).toBe(0);
+
+    // Click right-side Population goal -> auto-plans residential zone + multi-house street preview without premature deduction
+    await page.click('[data-charter-goal="pop"]');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'visible' });
+    await page.waitForSelector('[data-ui="charter-guide-overlay"]', { state: 'visible' });
+    await page.waitForSelector('[data-guide-cell="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-confirm-build="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'hidden' });
+
+    const beforeConfirm = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return {
+        dirty: w.__lc?.charter?.blueprint.dirty ?? false,
+        materials: w.__lcCharter!.getState().materials,
+        guideCells: document.querySelectorAll('[data-guide-cell="true"]').length,
+      };
+    });
+    expect(beforeConfirm.dirty).toBe(true);
+    expect(beforeConfirm.materials).toBe(initial.materials);
+    expect(beforeConfirm.guideCells).toBeGreaterThanOrEqual(4);
+
+    // Click [Confirm Auto-Build] button -> deducts timber, steps out houses + paths, and paints residential zones
+    await page.click('[data-charter-confirm-build="true"]');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-guide-overlay"]', { state: 'hidden' });
+
+    await page.waitForFunction(
+      (prevMat) => {
+        const w = window as unknown as CharterWindow;
+        const c = w.__lcCharter!;
+        const blocks = w.__lc!.world().blocks;
+        let houses = 0;
+        for (const b of blocks.values()) if (b.kind === 'house') houses++;
+        return c.getState().materials < prevMat && houses >= 2 && c.getZones().residential.length >= 9;
+      },
+      initial.materials,
+    );
+    await page.waitForSelector('[data-ui="charter-zones-overlay"]', { state: 'visible' });
+
+    const built = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      let houses = 0;
+      for (const b of w.__lc!.world().blocks.values()) if (b.kind === 'house') houses++;
+      let paths = 0;
+      for (const f of w.__lc!.world().floors.values()) if (f === 'path') paths++;
+      return {
+        houses,
+        paths,
+        resZones: w.__lcCharter!.getZones().residential,
+        shutInCount: w.__lcCharter!.getSummary().shutInCount,
+        resEdges: document.querySelectorAll('[data-zone-edge="residential"]').length,
+      };
+    });
+    expect(built.houses).toBeGreaterThanOrEqual(2);
+    expect(built.paths).toBeGreaterThanOrEqual(1);
+    expect(built.resZones.length).toBeGreaterThanOrEqual(9);
+    expect(built.shutInCount).toBe(0);
+    expect(built.resEdges).toBeGreaterThan(0);
+
+    // Reload and confirm auto-built houses & painted residential zones persist cleanly
+    await page.reload();
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+    await page.waitForSelector('[data-ui="charter-zones-overlay"]', { state: 'visible' });
+    const reloaded = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      let houses = 0;
+      for (const b of w.__lc!.world().blocks.values()) if (b.kind === 'house') houses++;
+      return {
+        houses,
+        resZones: w.__lcCharter!.getZones().residential,
+      };
+    });
+    expect(reloaded.houses).toBe(built.houses);
+    expect(reloaded.resZones).toEqual(built.resZones);
+    expect(errors).toEqual([]);
+
+    // Regression: verify previously problematic coastal/forested seed=481937133 also auto-builds with zero shut-in houses
+    const { page: pageSeeded, errors: seededErrors } = await openCharterPage('/?mode=charter&season=spring&seed=481937133');
+    await pageSeeded.click('[data-charter-goal="pop"]');
+    await pageSeeded.waitForSelector('[data-charter-confirm-build="true"]', { state: 'visible' });
+    await pageSeeded.click('[data-charter-confirm-build="true"]');
+    await pageSeeded.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      const c = w.__lcCharter!;
+      let houses = 0;
+      for (const b of w.__lc!.world().blocks.values()) if (b.kind === 'house') houses++;
+      return houses >= 2 && c.getZones().residential.length >= 9;
+    });
+    const seededShutIn = await pageSeeded.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getSummary().shutInCount,
+    );
+    expect(seededShutIn).toBe(0);
+    expect(seededErrors).toEqual([]);
   });
 
   test('Trade & Decrees panel executes 10->16 timber ship and daily Festival decree with Esc close', async () => {
@@ -823,27 +993,56 @@ describe('Little Harbor Charter E2E', () => {
       const lc = w.__lc!;
       const terrain = lc.terrain();
       const blocks = lc.world().blocks;
-      const resCols: number[] = [];
-      const agroCols: number[] = [];
-      let draftResCell = -1;
-      let draftAgroCell = -1;
-
-      for (let z = 14; z < 34 && (resCols.length < 4 || agroCols.length < 4); z++) {
-        for (let x = 14; x < 34 && (resCols.length < 4 || agroCols.length < 4); x++) {
-          const col = x + z * 48;
-          const h = terrain.height[col] ?? 0;
-          if (h < 1 || h >= 10) continue;
-          const cell = x | (z << 6) | (h << 12);
-          if (blocks.has(cell)) continue;
-          if (resCols.length < 4) {
-            resCols.push(col);
-            if (resCols.length === 1) draftResCell = cell;
-          } else if (agroCols.length < 4) {
-            agroCols.push(col);
-            if (agroCols.length === 1) draftAgroCell = cell;
+      const floors = lc.world().floors;
+      const findFlatPatch = (wTiles: number, hTiles: number, excludeCols: Set<number>): number[] => {
+        for (let z = 10; z < 38 - hTiles; z++) {
+          for (let x = 10; x < 38 - wTiles; x++) {
+            const baseH = terrain.height[x + z * 48] ?? 0;
+            if (baseH < 1 || baseH >= 9) continue;
+            const cols: number[] = [];
+            let ok = true;
+            for (let dz = 0; dz < hTiles && ok; dz++) {
+              for (let dx = 0; dx < wTiles; dx++) {
+                const col = x + dx + (z + dz) * 48;
+                if (excludeCols.has(col)) {
+                  ok = false;
+                  break;
+                }
+                const nh = terrain.height[col] ?? 0;
+                const cell = (x + dx) | ((z + dz) << 6) | (nh << 12);
+                if (nh !== baseH || blocks.has(cell) || floors.has(cell)) {
+                  ok = false;
+                  break;
+                }
+                cols.push(col);
+              }
+            }
+            if (ok) return cols;
           }
         }
+        return [];
+      };
+      const resCols = findFlatPatch(3, 2, new Set());
+      const agroCols = findFlatPatch(3, 2, new Set(resCols));
+      if (resCols.length < 6 || agroCols.length < 6) {
+        return {
+          ok: false,
+          resCols,
+          agroCols,
+          draftResCell: -1,
+          draftAgroCell: -1,
+          treesBefore: 0,
+          forestTimberExpected: 0,
+          materialsBefore: 0,
+          florinsBefore: 0,
+        };
       }
+      const rx = resCols[0]! % 48;
+      const rz = Math.floor(resCols[0]! / 48);
+      const draftResCell = rx | (rz << 6) | ((terrain.height[resCols[0]!] ?? 1) << 12);
+      const ax = agroCols[0]! % 48;
+      const az = Math.floor(agroCols[0]! / 48);
+      const draftAgroCell = ax | (az << 6) | ((terrain.height[agroCols[0]!] ?? 1) << 12);
       w.__lcCharter!.paintZones(resCols, 'residential');
       w.__lcCharter!.paintZones(agroCols, 'agro');
 
@@ -945,6 +1144,166 @@ describe('Little Harbor Charter E2E', () => {
     expect(after.committedDraftRes).toBe(false);
     expect(after.committedDraftAgro).toBe(false);
     expect(after.noticeText.length).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('intraday zone growth pulse auto-builds shutIn=0 house + path and agro plots on Day 1 while avoiding draftWorld and reporting block reasons', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow & {
+        __lcCharter?: CharterWindow['__lcCharter'] & {
+          paintZones(cols: readonly number[], brush: string): boolean;
+        };
+      };
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      const floors = lc.world().floors;
+      const findFlatPatch = (wTiles: number, hTiles: number, excludeCols: Set<number>): number[] => {
+        for (let z = 10; z < 38 - hTiles; z++) {
+          for (let x = 10; x < 38 - wTiles; x++) {
+            const baseH = terrain.height[x + z * 48] ?? 0;
+            if (baseH < 1 || baseH >= 9) continue;
+            const cols: number[] = [];
+            let ok = true;
+            for (let dz = 0; dz < hTiles && ok; dz++) {
+              for (let dx = 0; dx < wTiles; dx++) {
+                const col = x + dx + (z + dz) * 48;
+                if (excludeCols.has(col)) {
+                  ok = false;
+                  break;
+                }
+                const nh = terrain.height[col] ?? 0;
+                const cell = (x + dx) | ((z + dz) << 6) | (nh << 12);
+                if (nh !== baseH || blocks.has(cell) || floors.has(cell)) {
+                  ok = false;
+                  break;
+                }
+                cols.push(col);
+              }
+            }
+            if (ok) return cols;
+          }
+        }
+        return [];
+      };
+      const resCols = findFlatPatch(3, 2, new Set());
+      const agroCols = findFlatPatch(3, 2, new Set(resCols));
+      if (resCols.length < 6 || agroCols.length < 6) return { ok: false, draftResCell: -1, draftAgroCell: -1, treesBefore: 0, status: null };
+      const rx = resCols[0]! % 48;
+      const rz = Math.floor(resCols[0]! / 48);
+      const draftResCell = rx | (rz << 6) | ((terrain.height[resCols[0]!] ?? 1) << 12);
+      const ax = agroCols[0]! % 48;
+      const az = Math.floor(agroCols[0]! / 48);
+      const draftAgroCell = ax | (az << 6) | ((terrain.height[agroCols[0]!] ?? 1) << 12);
+      w.__lcCharter!.paintZones(resCols, 'residential');
+      w.__lcCharter!.paintZones(agroCols, 'agro');
+
+      // Stage uncommitted draft blocks in one column of each zone to verify intraday growth avoids draftWorld
+      const s1 = lc.charter!.blueprint.stage({
+        type: 'placeBlock',
+        cell: draftResCell,
+        kind: 'house',
+        color: 0,
+        from: null,
+      });
+      const s2 = lc.charter!.blueprint.stage({
+        type: 'placeFloor',
+        cell: draftAgroCell,
+        floor: 'garden',
+      });
+      lc.ui!.sync();
+
+      let treesBefore = 0;
+      for (const b of blocks.values()) {
+        if (b.kind === 'tree') treesBefore++;
+      }
+      return {
+        ok: s1.ok && s2.ok,
+        draftResCell,
+        draftAgroCell,
+        treesBefore,
+        status: w.__lcCharter!.getZoneGrowthStatus?.() ?? null,
+      };
+    });
+    expect(setup.ok).toBe(true);
+    expect(setup.status?.active).toBe(true);
+    expect(setup.status?.hasZones).toBe(true);
+    expect(setup.status?.blockReason).toBeNull();
+
+    // Run normal 4x simulation clock on Day 1 (NO dawn jump) and verify ~2.5s intraday initial pulse fires
+    await page.click('[data-charter-speed="4"]');
+    await page.waitForFunction(
+      () => {
+        const st = (window as unknown as CharterWindow).__lcCharter?.getZoneGrowthStatus?.();
+        return (st?.lastGrowthHouses ?? 0) >= 1 && (st?.lastGrowthAgro ?? 0) >= 1;
+      },
+      null,
+      { timeout: 45_000 },
+    );
+
+    const afterPulse = await page.evaluate(
+      ({ draftResCell, draftAgroCell }) => {
+        const w = window as unknown as CharterWindow;
+        const world = w.__lc!.world();
+        let houses = 0;
+        let trees = 0;
+        let paths = 0;
+        let gardens = 0;
+        for (const b of world.blocks.values()) {
+          if (b.kind === 'house') houses++;
+          if (b.kind === 'tree') trees++;
+        }
+        for (const f of world.floors.values()) {
+          if (f === 'path') paths++;
+          if (f === 'garden') gardens++;
+        }
+        return {
+          state: w.__lcCharter!.getState(),
+          growthStatus: w.__lcCharter!.getZoneGrowthStatus?.(),
+          shutInCount: w.__lcCharter!.getSummary().shutInCount,
+          houses,
+          paths,
+          trees,
+          gardens,
+          committedDraftRes: world.blocks.has(draftResCell),
+          committedDraftAgro: world.floors.has(draftAgroCell),
+          noticeText: document.querySelector('[data-ui="charter-scroll"] .lc-charter-notice')?.textContent ?? '',
+        };
+      },
+      { draftResCell: setup.draftResCell, draftAgroCell: setup.draftAgroCell },
+    );
+
+    expect(afterPulse.state.day).toBe(1);
+    expect(afterPulse.houses).toBeGreaterThanOrEqual(1);
+    expect(afterPulse.paths).toBeGreaterThanOrEqual(1);
+    expect(afterPulse.trees - setup.treesBefore + afterPulse.gardens).toBeGreaterThanOrEqual(1);
+    expect(afterPulse.shutInCount).toBe(0);
+    expect(afterPulse.committedDraftRes).toBe(false);
+    expect(afterPulse.committedDraftAgro).toBe(false);
+    expect(afterPulse.noticeText.length).toBeGreaterThan(0);
+
+    // Verify blockReason flips to low_provisions when food runs dry and clears when replenished
+    await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      c.loadLedger({ ...c.getState(), provisions: 0 });
+    });
+    expect(
+      await page.evaluate(
+        () => (window as unknown as CharterWindow).__lcCharter!.getZoneGrowthStatus?.()?.blockReason,
+      ),
+    ).toBe('low_provisions');
+
+    await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      c.loadLedger({ ...c.getState(), provisions: 40 });
+    });
+    expect(
+      await page.evaluate(
+        () => (window as unknown as CharterWindow).__lcCharter!.getZoneGrowthStatus?.()?.blockReason,
+      ),
+    ).toBeNull();
     expect(errors).toEqual([]);
   });
 
@@ -1339,11 +1698,32 @@ describe('Little Harbor Charter E2E', () => {
       const terrain = lc.terrain();
       const blocks = lc.world().blocks;
       let placed = 0;
-      for (const maxH of [3, 8]) {
-        for (let z = 8; z < 40 && placed < 9; z += 2) {
-          for (let x = 8; x < 40 && placed < 9; x += 2) {
+      const isNearSea = (x: number, z: number): boolean =>
+        [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+          [2, 0],
+          [-2, 0],
+          [0, 2],
+          [0, -2],
+        ].some(([dx, dz]) => {
+          const nx = x + dx;
+          const nz = z + dz;
+          return nx >= 0 && nx < 48 && nz >= 0 && nz < 48 && (terrain.height[nx + nz * 48] ?? 0) === 0;
+        });
+      for (const [maxH, requireCoast] of [
+        [1, true],
+        [3, true],
+        [3, false],
+        [8, false],
+      ] as const) {
+        for (let z = 4; z < 44 && placed < 9; z += 2) {
+          for (let x = 4; x < 44 && placed < 9; x += 2) {
             const h = terrain.height[x + z * 48] ?? 0;
             if (h < 1 || h > maxH) continue;
+            if (requireCoast && !isNearSea(x, z)) continue;
             const base = x | (z << 6) | (h << 12);
             if (blocks.has(base)) continue;
             const hasNeighbor = [

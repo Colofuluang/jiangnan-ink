@@ -10,6 +10,8 @@ import { hasKind, hasRole } from '@/life/economy/bridge';
 import type { Crowd } from '@/life/people/crowd';
 import type { TownView } from '@/render/api';
 import { plazas } from '@/resolve/facts/plazas.fact';
+import { resolveShape } from '@/resolve/index';
+import { buildNav, usableDoors } from '@/resolve/nav';
 import type { ShapePlan, StructureId } from '@/resolve/plan';
 import { isRuin } from '@/world/damage';
 import { STALL } from '@/style/props';
@@ -379,6 +381,27 @@ function findBestFloorEdit(
   return bestCell !== null && bestEdit ? { cell: bestCell, edits: [bestEdit] } : { cell: null, edits: [] };
 }
 
+function touchesWaterColumn(terrain: Terrain, x: number, z: number): boolean {
+  for (const [dx, dz] of DIR4) {
+    const nx = x + dx;
+    const nz = z + dz;
+    if (nx < 0 || nx >= SIZE_X || nz < 0 || nz >= SIZE_Z) continue;
+    if ((terrain.height[columnIndex(nx, nz)] ?? 0) === 0) return true;
+  }
+  return false;
+}
+
+function countPlanShutInHouses(world: World, terrain: Terrain): number {
+  const shape = resolveShape(world, terrain, {});
+  const nav = buildNav(shape, { props: [], actors: [], sockets: [], nav: null });
+  let shutIn = 0;
+  for (const s of shape.structures.values()) {
+    if (s.kind !== 'house' || s.cells.length === 0) continue;
+    if (usableDoors(nav, s.id).length === 0) shutIn++;
+  }
+  return shutIn;
+}
+
 function findFlatColsInRect(
   terrain: Terrain,
   x0: number,
@@ -405,10 +428,13 @@ function findResidentialClusterPlan(
   terrain: Terrain,
   conn: TownConnectivity,
 ): { readonly cell: CellKey | null; readonly edits: readonly Edit[]; readonly zoneCols: readonly number[] } {
-  let bestScore = -Infinity;
-  let bestCell: CellKey | null = null;
-  let bestEdits: Edit[] = [];
-  let bestZoneCols: number[] = [];
+  const candidates: Array<{
+    readonly score: number;
+    readonly cell: CellKey;
+    readonly edits: Edit[];
+    readonly zoneCols: number[];
+    readonly sim: World;
+  }> = [];
 
   const tryRectPattern = (x0: number, z0: number, horizontal: boolean): void => {
     const w = horizontal ? 4 : 3;
@@ -447,18 +473,33 @@ function findResidentialClusterPlan(
 
     let sim = world;
     const edits: Edit[] = [];
+    let clearedTrees = 0;
     for (const [dx, dz] of pathOffsets) {
       const cell = key(x0 + dx, h, z0 + dz);
       if (sim.floors.get(cell) === 'path' || sim.floors.get(cell) === 'plaza') continue;
+      if (sim.blocks.get(cell)?.kind === 'tree') {
+        const cleared = tryPlace(sim, terrain, { type: 'eraseBlock', cell }, edits);
+        if (!cleared) return;
+        sim = cleared;
+        clearedTrees++;
+      }
       const next = tryPlace(sim, terrain, { type: 'placeFloor', cell, floor: 'path' }, edits);
-      if (next) sim = next;
+      if (!next) return;
+      sim = next;
     }
 
     let firstHouse: CellKey | null = null;
     let houseCount = 0;
     for (const [dx, dz] of houseOffsets) {
       if (houseCount >= 3) break;
-      const cell = key(x0 + dx, h, z0 + dz);
+      const hx = x0 + dx;
+      const hz = z0 + dz;
+      // Avoid h=1 waterfront tiles: R-H05 makes them boathouses whose door opens into unwalkable water
+      if (h === 1 && touchesWaterColumn(terrain, hx, hz)) continue;
+      const streetCell = horizontal ? key(hx, h, z0 + 1) : key(x0 + 1, h, hz);
+      const streetFloor = sim.floors.get(streetCell);
+      if ((streetFloor !== 'path' && streetFloor !== 'plaza') || sim.blocks.has(streetCell)) continue;
+      const cell = key(hx, h, hz);
       const next = tryPlace(
         sim,
         terrain,
@@ -476,13 +517,9 @@ function findResidentialClusterPlan(
     const score =
       scorePatchBase(terrain, cols, x0 + w / 2, z0 + d / 2, h, conn) +
       houseCount * 50_000 +
-      edits.length * 100;
-    if (score > bestScore || (score === bestScore && (bestCell === null || firstHouse < bestCell))) {
-      bestScore = score;
-      bestCell = firstHouse;
-      bestEdits = edits;
-      bestZoneCols = cols;
-    }
+      edits.length * 100 -
+      clearedTrees * 50_000;
+    candidates.push({ score, cell: firstHouse, edits, zoneCols: cols, sim });
   };
 
   for (let z0 = 1; z0 < SIZE_Z - 3; z0++) {
@@ -492,12 +529,25 @@ function findResidentialClusterPlan(
     }
   }
 
-  if (bestCell !== null) {
-    return { cell: bestCell, edits: bestEdits, zoneCols: bestZoneCols };
+  const baselineShutIn = countPlanShutInHouses(world, terrain);
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.score - a.score || a.cell - b.cell);
+    for (const cand of candidates) {
+      if (countPlanShutInHouses(cand.sim, terrain) <= baselineShutIn) {
+        return { cell: cand.cell, edits: cand.edits, zoneCols: cand.zoneCols };
+      }
+    }
   }
 
-  // Fallback on rugged terrain: anchor on best legal house tile and collect connected same-height neighbors
-  const single = findBestLandBlock(world, terrain, 'house', conn);
+  // Fallback on rugged terrain: anchor on best legal non-boathouse tile and collect connected same-height neighbors
+  const single = findBestLandBlock(
+    world,
+    terrain,
+    'house',
+    conn,
+    undefined,
+    (c) => !(keyY(c) === 1 && touchesWaterColumn(terrain, keyX(c), keyZ(c))),
+  );
   if (single.cell === null) return { cell: null, edits: [], zoneCols: [] };
 
   const ax = keyX(single.cell);
@@ -550,6 +600,7 @@ function findResidentialClusterPlan(
       const nx = px + dx;
       const nz = pz + dz;
       if ((terrain.height[columnIndex(nx, nz)] ?? 0) !== ah) continue;
+      if (ah === 1 && touchesWaterColumn(terrain, nx, nz)) continue;
       const candHouse = key(nx, ah, nz);
       if (candHouse === single.cell) continue;
       if (
@@ -1032,10 +1083,13 @@ function findBarnAndFieldPlan(
   conn: TownConnectivity,
 ): { readonly cell: CellKey | null; readonly edits: readonly Edit[]; readonly zoneCols: readonly number[] } {
   const squares = plazas(shape.facts).list.filter((p) => p.square);
-  let bestScore = -Infinity;
-  let bestCell: CellKey | null = null;
-  let bestEdits: Edit[] = [];
-  let bestZoneCols: number[] = [];
+  const candidates: Array<{
+    readonly score: number;
+    readonly cell: CellKey;
+    readonly edits: Edit[];
+    readonly zoneCols: number[];
+    readonly sim: World;
+  }> = [];
 
   for (let z0 = 1; z0 < SIZE_Z - 4; z0++) {
     for (let x0 = 1; x0 < SIZE_X - 3; x0++) {
@@ -1091,17 +1145,19 @@ function findBarnAndFieldPlan(
         sq.cells.every((pc) => Math.abs(keyX(pc) - (x0 + 1)) > 6 || Math.abs(keyZ(pc) - (z0 + 2)) > 6),
       );
       const score = scorePatchBase(terrain, cols, x0 + 1, z0 + 2, h, conn) + (awayFromPlaza ? 300_000 : 0);
-      if (score > bestScore || (score === bestScore && (bestCell === null || firstHouse < bestCell))) {
-        bestScore = score;
-        bestCell = firstHouse;
-        bestEdits = edits;
-        bestZoneCols = agroCols;
-      }
+      candidates.push({ score, cell: firstHouse, edits, zoneCols: agroCols, sim });
     }
   }
 
-  if (bestCell !== null) {
-    return { cell: bestCell, edits: bestEdits, zoneCols: bestZoneCols };
+  if (candidates.length > 0) {
+    const baselineShutIn = countPlanShutInHouses(world, terrain);
+    candidates.sort((a, b) => b.score - a.score || a.cell - b.cell);
+    for (const cand of candidates) {
+      if (countPlanShutInHouses(cand.sim, terrain) <= baselineShutIn) {
+        return { cell: cand.cell, edits: cand.edits, zoneCols: cand.zoneCols };
+      }
+    }
+    return { cell: candidates[0]!.cell, edits: candidates[0]!.edits, zoneCols: candidates[0]!.zoneCols };
   }
   return findBreadChainPlan(world, terrain, shape, conn);
 }
@@ -1112,9 +1168,12 @@ function findCathedralSteeplePlan(
   terrain: Terrain,
   conn: TownConnectivity,
 ): { readonly cell: CellKey | null; readonly edits: readonly Edit[] } {
-  let bestScore = -Infinity;
-  let bestCell: CellKey | null = null;
-  let bestEdits: Edit[] = [];
+  const candidates: Array<{
+    readonly score: number;
+    readonly cell: CellKey;
+    readonly edits: Edit[];
+    readonly sim: World;
+  }> = [];
 
   const tryFootprint = (
     c0: readonly [number, number],
@@ -1170,11 +1229,7 @@ function findCathedralSteeplePlan(
     const score =
       scorePatchBase(terrain, cols, (c0[0] + c1[0] + c2[0]) / 3, (c0[1] + c1[1] + c2[1]) / 3, h, conn) +
       (isolatedFromNeighbors ? 250_000 : 0);
-    if (score > bestScore || (score === bestScore && (bestCell === null || steepleBase < bestCell))) {
-      bestScore = score;
-      bestCell = steepleBase;
-      bestEdits = edits;
-    }
+    candidates.push({ score, cell: steepleBase, edits, sim });
   };
 
   for (let z = 1; z < SIZE_Z - 1; z++) {
@@ -1190,7 +1245,15 @@ function findCathedralSteeplePlan(
     }
   }
 
-  if (bestCell !== null) return { cell: bestCell, edits: bestEdits };
+  if (candidates.length > 0) {
+    const baselineShutIn = countPlanShutInHouses(world, terrain);
+    candidates.sort((a, b) => b.score - a.score || a.cell - b.cell);
+    for (const cand of candidates) {
+      if (countPlanShutInHouses(cand.sim, terrain) <= baselineShutIn) {
+        return { cell: cand.cell, edits: cand.edits };
+      }
+    }
+  }
   return findMonumentClusterPlan(world, terrain, conn);
 }
 

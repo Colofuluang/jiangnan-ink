@@ -8,7 +8,9 @@ import { charterOf, extractTownSummary } from '@/life/economy/bridge';
 import economySystem from '@/life/economy/economy.system';
 import { createSignals } from '@/life/signals';
 import type { TownView } from '@/render/api';
+import { resolveTown } from '@/resolve/index';
 import { flatTerrain } from '@/scenario';
+import { generateTerrain, initialWorld } from '@/terrain/terrain';
 import { createCharterGuide, findGuidedPlan } from '@/ui/charter/guide';
 import { createCharterHud } from '@/ui/charter/hud';
 import type { CharterSpeed } from '@/world/ledger';
@@ -614,6 +616,37 @@ describe('createCharterGuide pin projection and HUD resource encyclopedia', () =
       economySystem.dispose?.(state, { stage, signals, seed: 9 });
     } finally {
       dom.restore();
+    }
+  });
+
+  test('pop, monument, and food_stockpile plans yield zero shutIn/indoors houses across realistic island seeds', () => {
+    const seeds = [418916, 1885122, 481937133, 1982545442, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+    for (const seed of seeds) {
+      const terrain = generateTerrain(seed, 2);
+      const world = initialWorld(seed, terrain, 2);
+      const baseTown = resolveTown(world, terrain);
+      const summary = extractTownSummary(baseTown.shape, null, false);
+
+      for (const goalId of ['pop', 'monument', 'food_stockpile'] as const) {
+        const plan = findGuidedPlan(goalId, {
+          world,
+          terrain,
+          shape: baseTown.shape,
+          crowd: null,
+          summary,
+        });
+        expect(plan.draftEdits.length, `seed=${seed} goal=${goalId}`).toBeGreaterThan(0);
+        let sim = world;
+        for (const edit of plan.draftEdits) {
+          expect(canApply(sim, terrain, edit).ok, `seed=${seed} goal=${goalId}`).toBe(true);
+          sim = applyEdit(sim, terrain, edit);
+        }
+        const after = resolveTown(sim, terrain);
+        const indoors = after.dressing.actors.filter(
+          (a) => a.type === 'resident' && a.variant === 'indoors',
+        );
+        expect(indoors, `seed=${seed} goal=${goalId} produced indoors residents`).toHaveLength(0);
+      }
     }
   });
 });

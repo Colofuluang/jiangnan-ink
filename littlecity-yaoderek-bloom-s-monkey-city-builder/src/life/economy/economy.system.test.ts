@@ -16,6 +16,7 @@ import { resolved, townOf } from '@/life/people/testing';
 import type { Raid } from '@/life/raid/raid';
 import { raidsOf } from '@/life/raid/raids';
 import { createSignals } from '@/life/signals';
+import { TerrainBuilder } from '@/scenario';
 import { ECONOMY } from '@/style/economy';
 import { RAID } from '@/style/raid';
 import { packRuin } from '@/world/damage';
@@ -1877,5 +1878,43 @@ describe('Intraday zone growth pulse scheduler and block status', () => {
 
     setCrowd(stage, null);
     economySystem.dispose?.(state, { stage, signals, seed: 515 });
+  });
+
+  test('disables canRingBell when buildings sit on an inland plateau with no reachable y=1 shore', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(613);
+    const plateau = new TerrainBuilder(613);
+    plateau.rect(12, 12, 34, 34, 2);
+    const inlandTown = townOf((b) => {
+      for (let i = 0; i < 4; i++) {
+        b.house(14 + i * 3, 18, { floors: 2 });
+      }
+      b.path(13, 20, 26, 20);
+    }, plateau.build(), 613);
+
+    const raids = raidsOf(stage);
+    raids.start = () => null;
+    raids.dressing = inlandTown.dressing;
+
+    const state = economySystem.create({ stage, signals, seed: 613 });
+    const bridge = charterOf(stage)!;
+    bridge.setMode('charter');
+    economySystem.sync?.(state, { shape: inlandTown.shape, dressing: inlandTown.dressing }, null, {
+      stage,
+      signals,
+      seed: 613,
+    });
+    expect(bridge.getDefenseStatus().canRingBell).toBe(false);
+
+    const coastalTown = makeTownWithHouses(4);
+    raids.dressing = coastalTown.dressing;
+    economySystem.sync?.(state, { shape: coastalTown.shape, dressing: coastalTown.dressing }, null, {
+      stage,
+      signals,
+      seed: 613,
+    });
+    expect(bridge.getDefenseStatus().canRingBell).toBe(true);
+
+    economySystem.dispose?.(state, { stage, signals, seed: 613 });
   });
 });

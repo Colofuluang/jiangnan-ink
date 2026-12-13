@@ -105,7 +105,7 @@ import {
   hasKeep,
   hasLighthouse,
   hasWatchtower,
-  predictRaidLanding,
+  resolveRaidPrediction,
   REPEL_RAID_COST,
   setCharterBridge,
   urlCharterChapter,
@@ -166,6 +166,7 @@ interface State {
   cachedPredDressing: DressingPlan | null;
   cachedPredWave: number;
   cachedPredPos: readonly [number, number, number] | null;
+  cachedPredReachable: boolean;
   provisionsInToday: number;
   provisionsInPrevDay: number;
   materialsInToday: number;
@@ -1144,14 +1145,6 @@ function currentDefenseStatus(s: State): CharterDefenseStatus {
   const wave = raidActive ? Math.max(1, s.ledger.raidWave || nextWave) : s.ledger.raidWave;
   const endless = (raidActive ? wave : nextWave) > ECONOMY.raidMaxStoryWaves;
   const raids = raidsOf(s.stage);
-  const canRingBell =
-    s.ledger.mode === 'charter' &&
-    !raidActive &&
-    raids.start !== null &&
-    s.shape !== null &&
-    (s.dressing !== null || raids.dressing !== null) &&
-    countRaidableBuildings(s.shape) >= 3;
-
   let predictedLanding: readonly [number, number, number] | null = null;
   if (s.ledger.mode === 'charter') {
     if (raidActive && raid) {
@@ -1165,6 +1158,15 @@ function currentDefenseStatus(s: State): CharterDefenseStatus {
       predictedLanding = getPredictedLanding(s, nextWave);
     }
   }
+
+  const canRingBell =
+    s.ledger.mode === 'charter' &&
+    !raidActive &&
+    raids.start !== null &&
+    s.shape !== null &&
+    (s.dressing !== null || raids.dressing !== null) &&
+    countRaidableBuildings(s.shape) >= 3 &&
+    s.cachedPredReachable;
 
   return {
     level,
@@ -1259,11 +1261,12 @@ function getPredictedLanding(s: State, wave: number): readonly [number, number, 
   ) {
     return s.cachedPredPos;
   }
-  const pos = predictRaidLanding(s.shape, dressing, wave);
+  const { pos, reachable } = resolveRaidPrediction(s.shape, dressing, wave);
   s.cachedPredShape = s.shape;
   s.cachedPredDressing = dressing;
   s.cachedPredWave = wave;
   s.cachedPredPos = pos;
+  s.cachedPredReachable = reachable;
   return pos;
 }
 
@@ -1542,6 +1545,7 @@ export default defineSystem<State>({
       cachedPredDressing: null,
       cachedPredWave: -1,
       cachedPredPos: null,
+      cachedPredReachable: false,
       provisionsInToday: 0,
       provisionsInPrevDay: 0,
       materialsInToday: 0,

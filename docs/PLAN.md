@@ -101,5 +101,5 @@
 - [x] **Step 25：全局 UI 去臃肿收口——极简顶栏、四合一【领主内政抽屉】与底部建造坞整合（src/ui/charter/{hud.ts,hud.css,piece-card.ts}：拆解原 20+ 项堆叠顶栏，顶部居中仅保留单行［岛屿·季节天数 + ⏸/1×/2×/4× 倍速 + 波次摇铃］；将散落的［贸易政令］［城主管家］［旧城改造］［领主圣物］4 个按钮与 4 套重叠弹窗整合为单入口多标签【领主内政】抽屉并附待办角标与海图入口；将左上孤立划区小条并入底部建造托盘上方切换栏，收敛建筑百科浮卡高度并与自动营建确认条错位避让）**
   - **目标**：围绕本轮增量迭代完成单步限域实现与实机验证。
 
-- [ ] **Step 26：九语种静态 i18n 对齐、Playwright 实机 E2E 回归与记忆库同步（补齐 src/i18n/locales/*.json 九语种静态字面量译文确保 0 missing / 0 stale / 0 bare，更新单测与 tests/e2e/charter.e2e.test.ts 覆盖“划区日内自动长建筑”、“点击右侧任务自动圈区并确认一键筑城”及“左上角独立货币面板 1280×800 零重叠”三大验收链路，跑通 dot_clean -m . && npm run check && npm run build 后同步更新 docs/{PLAN,PROGRESS}.md）**
+- [x] **Step 26：九语种静态 i18n 对齐、Playwright 实机 E2E 回归与记忆库同步（补齐 src/i18n/locales/*.json 九语种静态字面量译文确保 0 missing / 0 stale / 0 bare，更新单测与 tests/e2e/charter.e2e.test.ts 覆盖“划区日内自动长建筑”、“点击右侧任务自动圈区并确认一键筑城”及“左上角独立货币面板 1280×800 零重叠”三大验收链路，跑通 dot_clean -m . && npm run check && npm run build 后同步更新 docs/{PLAN,PROGRESS}.md）**
   - **目标**：围绕本轮增量迭代完成单步限域实现与实机验证。

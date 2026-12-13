@@ -1,0 +1,8 @@
+{
+  "stepId": "step-26",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "PASS",
+  "visualNotes": "step-26 只读构建、全量门禁与 dist/ 实机核验全部通过（本阶段严守只读，未修改任何业务代码）：1）静态检查、全量测试与生产构建全绿（Node v24.1.0）：在 littlecity-yaoderek-bloom-s-monkey-city-builder 执行 dot_clean -m . && node tools/translate.mjs --bare（1186 lines in all，zh/es/fr/pt/ja/ko/de/tr 全部 0 missing / 0 stale / 0 bare）、npm run check（tsc --noEmit、eslint . --max-warnings 0、vitest run 226/226 测试文件、2677 passed | 12 skipped (2689)，含 tools/translate/lines.test.ts 18/18、src/ui/charter/hud.test.ts 4/4、src/ui/charter/guide.test.ts 7/7、src/life/economy/economy.system.test.ts 21/21、tests/e2e/charter.e2e.test.ts 18/18、tests/e2e/interface.e2e.test.ts 16 passed | 2 skipped、tests/e2e/start.e2e.test.ts 1/1）及 npm run build（1141 modules，9.13s 产出 dist/）全部通过；Stage 0 冻结契约文件零改动，docs/PLAN.md 与 docs/PROGRESS.md 与实测结果同步一致。2）dist/ 生产包实机 Chromium（1280×800，vite preview）三大核心链路及视觉表现实机与截图核验通过，consoleErrors=[]、networkErrors=[]：① 独立货币看板 [data-ui=\"charter-left-dock\"] / [data-ui=\"charter-currency\"]（5 枚 SVG 图标、阶层/海防徽章及单入口领主内政按钮）、单行居中顶栏 [data-ui=\"charter-top\"]（height=26px）、右侧任务卷轴 [data-ui=\"charter-scroll\"]、底部划区栏 [data-ui=\"charter-zones\"] 与建造托盘 .lc-tray、以及点击展开的 [data-ui=\"charter-resource-card\"]、四合一 [data-ui=\"charter-affairs-drawer\"] 与 [data-ui=\"charter-sea-chart-modal\"] 在英文及 ?lang=zh 中文界面下均清晰可读、零重叠；② 点击右侧任务 [data-charter-goal=\"pop\"] 自动圈定 12 格居住区并预览 3D 建筑群（Net Cost: 13 timber），点击 [data-charter-confirm-build=\"true\"] 一键营建落成 3 栋民居 + 4 格小路 + 12 格居住区且 shutInCount=0；③ Day 1 开启 4× 倍速正常触发划区日内自动施工脉冲（lastGrowthHouses=1, lastGrowthAgro=2, blockReason=null, shutInCount=0），切回沙盒模式后特许经营 UI 全部干净隐藏。"
+}
