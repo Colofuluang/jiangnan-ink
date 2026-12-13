@@ -338,6 +338,17 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       } | null;
       expect(popBtn).not.toBeNull();
       expect(defBtn?.getAttribute('data-charter-defense-level')).toBe('none');
+      const wavePill = findByAttr(hud.topEl, 'data-charter-wave', 'true') as {
+        textContent: string;
+      } | null;
+      const bellBtn = findByAttr(hud.topEl, 'data-charter-ring-bell', 'true') as {
+        disabled: boolean;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(wavePill).not.toBeNull();
+      expect(wavePill?.textContent).toContain('1');
+      expect(bellBtn).not.toBeNull();
+      expect(bellBtn?.disabled).toBe(true);
       expect(findByAttr(hud.topEl, 'data-charter-rate', 'provisions')).not.toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-rate', 'materials')).not.toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-rate', 'florins')).not.toBeNull();

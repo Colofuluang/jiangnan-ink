@@ -123,6 +123,9 @@ export interface Raider {
   there: boolean;
   /** Lost a brawl with the townspeople: running back to the boat. */
   beaten: boolean;
+  /** Hit points for Charter tower/cannon defense. */
+  hp: number;
+  maxHp: number;
 }
 
 /** A building a raider sets alight or loots. */
@@ -195,7 +198,11 @@ export class Raid {
   readonly piles: { key: string; spots: Spot[] }[] = [];
   private burnTargets: Target[] = [];
   private lootTargets: Target[] = [];
-  readonly burnWant: number;
+  burnWant: number;
+  wave = 1;
+  raiderMaxHp = 2;
+  vesselMaxHp = 6;
+  private vesselHpMap = new WeakMap<Vessel, number>();
   /** Parties the band splits into ashore, and the quarters of the town they go to (a building's middle each). */
   readonly parties: number;
   quarters: { x: number; z: number; cell: CellKey }[] = [];
@@ -260,7 +267,7 @@ export class Raid {
       this.raiders.push({
         i, costume: v, look: Math.floor(rand(seed, 'raider-look', i) * 1e6), role, vessel, seat, landing,
         where: 'aboard', fig: null, person: null, t: 0, dur: 0, from: { x: 0, y: 0, z: 0 }, to: { x: 0, y: 0, z: 0 },
-        carry: null, trips: 0, fires: 0, target: null, cryIn: 1 + rand(seed, 'cry-in', i) * 4, cry: 0, routed: false, step: null, stepFor: 0, party: 0, there: false, beaten: false,
+        carry: null, trips: 0, fires: 0, target: null, cryIn: 1 + rand(seed, 'cry-in', i) * 4, cry: 0, routed: false, step: null, stepFor: 0, party: 0, there: false, beaten: false, hp: this.raiderMaxHp, maxHp: this.raiderMaxHp,
       });
     }
     this.parties = Math.max(1, Math.min(5, Math.floor((this.raiders.length - 1) / 3)));
@@ -269,6 +276,51 @@ export class Raid {
     // Piles of loot at each landing, a step up the shore.
     site.landings.forEach((l, i) => this.piles.push({ key: `raid${this.n}:pile${i}`, spots: pileSpots(l) }));
     this.burnWant = Math.round(Math.max(RAID.burnMin, Math.min(RAID.burnMax, buildings * RAID.burnShare)));
+    for (const v of this.vessels) this.vesselHpMap.set(v, this.vesselMaxHp);
+  }
+
+  /** Scale raider count and entity HP for Charter waves (leaves Sandbox raids untouched). */
+  applyWaveConfig(opts: {
+    readonly wave: number;
+    readonly raiderCount: number;
+    readonly raiderHp: number;
+    readonly vesselHp: number;
+  }): void {
+    this.wave = Math.max(1, Math.floor(opts.wave));
+    this.raiderMaxHp = Math.max(1, opts.raiderHp);
+    this.vesselMaxHp = Math.max(1, opts.vesselHp);
+    const want = Math.max(1, Math.min(32, Math.floor(opts.raiderCount)));
+    const stage = this.host.own.stage;
+
+    while (this.raiders.length > want) {
+      const removed = this.raiders.pop()!;
+      removed.fig?.release();
+    }
+    while (this.raiders.length < want) {
+      const i = this.raiders.length;
+      const chief = i === 0;
+      const v = chief ? 'chief' : (`raider-${(i - 1 + (this.seed % 8)) % 8}` as Barbarian);
+      const role: Role = chief ? 'chief' : (i - 1 + (this.seed % 8)) % 3 === 0 ? 'brand' : (i - 1 + (this.seed % 8)) % 3 === 1 ? 'axe' : 'club';
+      const vessel = this.kind === 'boats' ? 1 + (i % this.boats.length) : 0;
+      const seat = this.kind === 'boats' ? Math.floor(i / this.boats.length) : i;
+      const landing = this.kind === 'boats' ? vessel - 1 : 0;
+      this.raiders.push({
+        i, costume: v, look: Math.floor(rand(this.seed, 'raider-look', i) * 1e6), role, vessel, seat, landing,
+        where: 'aboard', fig: new Figure(stage, Math.floor(rand(this.seed, 'raider-look', i) * 1e6), v, `raid${this.n}-r${i}`), person: null,
+        t: 0, dur: 0, from: { x: 0, y: 0, z: 0 }, to: { x: 0, y: 0, z: 0 },
+        carry: null, trips: 0, fires: 0, target: null, cryIn: 1 + rand(this.seed, 'cry-in', i) * 4, cry: 0,
+        routed: false, step: null, stepFor: 0, party: 0, there: false, beaten: false,
+        hp: this.raiderMaxHp, maxHp: this.raiderMaxHp,
+      });
+    }
+
+    (this as { parties: number }).parties = Math.max(1, Math.min(5, Math.floor((this.raiders.length - 1) / 3)));
+    for (const r of this.raiders) {
+      r.party = r.role === 'chief' ? 0 : Math.min(this.parties - 1, Math.floor((r.i - 1) / 3));
+      r.hp = this.raiderMaxHp;
+      r.maxHp = this.raiderMaxHp;
+    }
+    for (const v of this.vessels) this.vesselHpMap.set(v, this.vesselMaxHp);
   }
 
   // ───────────────────────────────────────────────────────── the sea ──
@@ -896,6 +948,133 @@ export class Raid {
 
   /** Flames on a vessel now: where, and how fierce (the system draws them). */
   readonly fires: { v: Vessel; along: number; side: number }[] = [];
+
+  /** Current world-space targetable position of an active raider, or null if gone/lost/hidden. */
+  raiderPosition(r: Raider): { x: number; y: number; z: number } | null {
+    if (this.ended || r.where === 'lost' || r.where === 'home' || r.where === 'swim') return null;
+    if (r.where === 'ashore') {
+      const p = r.person;
+      if (!p || p.mode === 'gone' || !p.visible) return null;
+      return { x: p.x, y: p.y + 0.35, z: p.z };
+    }
+    if (r.where === 'wade-in' || r.where === 'jump') {
+      if (r.t < 0) {
+        const v = this.vesselOf(r);
+        if (v.edgeCut || v.hurt >= 3) return null;
+        const s = v.seatAt(r.seat);
+        return { x: s.x, y: s.y + 0.3, z: s.z };
+      }
+      const u = r.dur > 0 ? clamp01(r.t / r.dur) : 1;
+      return {
+        x: r.from.x + (r.to.x - r.from.x) * u,
+        y: r.from.y + (r.to.y - r.from.y) * u + 0.3,
+        z: r.from.z + (r.to.z - r.from.z) * u,
+      };
+    }
+    if (r.where === 'aboard') {
+      const v = this.vesselOf(r);
+      if (v.edgeCut || v.hurt >= 3) return null;
+      const s = v.seatAt(r.seat);
+      return { x: s.x, y: s.y + 0.3, z: s.z };
+    }
+    return null;
+  }
+
+  /** Apply projectile damage to an individual raider; defeats and removes them cleanly at 0 HP. */
+  damageRaider(
+    r: Raider,
+    damage: number,
+    board: Board | null,
+  ): { readonly hit: boolean; readonly killed: boolean; readonly role: Role; readonly x: number; readonly y: number; readonly z: number } {
+    if (this.ended || r.where === 'lost' || r.where === 'home' || r.where === 'swim') {
+      return { hit: false, killed: false, role: r.role, x: 0, y: 0, z: 0 };
+    }
+    const pos = this.raiderPosition(r) ?? { x: r.to.x, y: r.to.y + 0.3, z: r.to.z };
+    r.hp = Math.max(0, r.hp - Math.max(0, damage));
+    if (r.hp > 0) {
+      return { hit: true, killed: false, role: r.role, x: pos.x, y: pos.y, z: pos.z };
+    }
+    r.where = 'lost';
+    r.routed = true;
+    r.cry = 0;
+    if (this.brawl?.raider === r) {
+      const champ = this.brawl.champ;
+      this.brawl = null;
+      if (board && board.plans.get(champ)?.chain.id === 'raid') {
+        board.drop(champ);
+      }
+    }
+    if (r.person) {
+      this.boarded.add(r.person);
+      board?.unclaim(r.person);
+      board?.drop(r.person);
+      r.person.load = null;
+      r.person.mode = 'gone';
+      r.person.visible = false;
+      r.person = null;
+    }
+    r.fig?.setVisible(false);
+    if (this.raiders.every((o) => o.where === 'lost' || o.where === 'home')) {
+      if (
+        this.ship &&
+        this.shipState !== 'sunk' &&
+        this.shipState !== 'gone' &&
+        this.shipState !== 'leave' &&
+        this.shipState !== 'out' &&
+        this.shipState !== 'spin-out'
+      ) {
+        if (this.shipState === 'beached') this.shipLeaves();
+        else if (this.shipState === 'in') {
+          this.shipState = 'out';
+          this.s = 0;
+          this.setBeat('away');
+        } else {
+          this.shipState = 'spin-out';
+          this.s = 0;
+          this.setBeat('away');
+        }
+      }
+    }
+    return { hit: true, killed: true, role: r.role, x: pos.x, y: pos.y, z: pos.z };
+  }
+
+  /** Inspect remaining and max HP of a raid vessel. */
+  getVesselHp(v: Vessel): { readonly hp: number; readonly maxHp: number } {
+    return {
+      hp: this.vesselHpMap.get(v) ?? this.vesselMaxHp,
+      maxHp: this.vesselMaxHp,
+    };
+  }
+
+  /** Apply cannonball damage to a raid ship or boat; sets it ablaze and sinks it at 0 HP. */
+  damageVessel(
+    v: Vessel,
+    damage: number,
+  ): { readonly hit: boolean; readonly sunk: boolean; readonly x: number; readonly y: number; readonly z: number } {
+    if (this.ended || v.hurt >= 3 || v.edgeCut) {
+      return { hit: false, sunk: false, x: v.x, y: SEA_Y, z: v.z };
+    }
+    if (v === this.ship && (this.shipState === 'sunk' || this.shipState === 'gone')) {
+      return { hit: false, sunk: false, x: v.x, y: SEA_Y, z: v.z };
+    }
+    const boatIdx = this.boats.indexOf(v);
+    if (boatIdx >= 0 && (this.boatState[boatIdx] === 'sunk' || this.boatState[boatIdx] === 'gone')) {
+      return { hit: false, sunk: false, x: v.x, y: SEA_Y, z: v.z };
+    }
+    const cur = this.vesselHpMap.get(v) ?? this.vesselMaxHp;
+    const next = Math.max(0, cur - Math.max(0, damage));
+    this.vesselHpMap.set(v, next);
+    if (next <= 0) {
+      this.hurt(v, 3);
+      return { hit: true, sunk: true, x: v.x, y: SEA_Y, z: v.z };
+    }
+    if (next <= this.vesselMaxHp * 0.5 && v.hurt < 2) {
+      this.hurt(v, 2);
+    } else if (next < this.vesselMaxHp && v.hurt < 1) {
+      this.hurt(v, 1);
+    }
+    return { hit: true, sunk: false, x: v.x, y: SEA_Y, z: v.z };
+  }
 
   private hurt(v: Vessel, stage: 1 | 2 | 3): void {
     v.hurt = stage;

@@ -6,10 +6,12 @@ import {
   type DayPart,
   type LifeStage,
   type Signals,
+  type SignalsDriver,
   type SystemContext,
   type Town,
 } from '@/life/api';
-import type { ShapePlan, StructureId } from '@/resolve/plan';
+import { SEA_Y } from '@/core/grid';
+import type { DressingPlan, ShapePlan, StructureId } from '@/resolve/plan';
 import { ECONOMY } from '@/style/economy';
 import { RAID } from '@/style/raid';
 import type { Terrain } from '@/core/world';
@@ -20,6 +22,7 @@ import {
   checkOutcome,
   cloneUpgrades,
   computeDailyProvisionsConsumption,
+  computeNextRaidInterval,
   computeStorageCaps,
   computeTotalUpgradesUpkeep,
   createDefaultStewardConfig,
@@ -28,6 +31,7 @@ import {
   evaluateCitizenTier,
   getArtilleryDefenseBonus,
   getDistrictTaxMultiplier,
+  getRaidWaveConfig,
   getUpgradeCost,
   getUpgradeDailyUpkeep,
   getWorkshopOutputMultiplier,
@@ -51,6 +55,7 @@ import {
 } from '@/world/zones';
 import { crowdOf } from '../doors/table';
 import { mischiefOf } from '../mischief/director';
+import type { Raid } from '../raid/raid';
 import { raidsOf } from '../raid/raids';
 import { seasonOf } from '../season';
 import { harbourOf } from '../ships/visit';
@@ -58,10 +63,12 @@ import {
   computeMonuments,
   computeProjectedOutput,
   computeStewardAdvice,
+  countRaidableBuildings,
   extractTownSummary,
   hasKeep,
   hasLighthouse,
   hasWatchtower,
+  predictRaidLanding,
   REPEL_RAID_COST,
   setCharterBridge,
   urlCharterChapter,
@@ -79,13 +86,14 @@ import {
   type StewardStatus,
   type UpgradeSlotStatus,
 } from './bridge';
-import type { ErrandStepDoneEvent } from './events';
+import type { ErrandStepDoneEvent, RaidLootDroppedEvent } from './events';
 
 interface State {
   stage: LifeStage;
   signals: Signals;
   ledger: LedgerState;
   shape: ShapePlan | null;
+  dressing: DressingPlan | null;
   lastPart: DayPart;
   wellProsperityToday: number;
   cultureProsperityToday: number;
@@ -99,6 +107,14 @@ interface State {
   raidWarningActive: boolean;
   autumnSummonAttempted: boolean;
   lastRaidN: number;
+  activeWaveRaidN: number;
+  activeWaveRaidObj: Raid | null;
+  charterWaveActive: boolean;
+  lastRaidFocus: readonly [number, number, number] | null;
+  cachedPredShape: ShapePlan | null;
+  cachedPredDressing: DressingPlan | null;
+  cachedPredWave: number;
+  cachedPredPos: readonly [number, number, number] | null;
   provisionsInToday: number;
   provisionsInPrevDay: number;
   materialsInToday: number;
@@ -670,6 +686,32 @@ function currentDefenseStatus(s: State): CharterDefenseStatus {
     }
   }
 
+  const nextWave = Math.max(1, s.ledger.raidClearedWaves + 1);
+  const wave = raidActive ? Math.max(1, s.ledger.raidWave || nextWave) : s.ledger.raidWave;
+  const endless = (raidActive ? wave : nextWave) > ECONOMY.raidMaxStoryWaves;
+  const raids = raidsOf(s.stage);
+  const canRingBell =
+    s.ledger.mode === 'charter' &&
+    !raidActive &&
+    raids.start !== null &&
+    s.shape !== null &&
+    (s.dressing !== null || raids.dressing !== null) &&
+    countRaidableBuildings(s.shape) >= 3;
+
+  let predictedLanding: readonly [number, number, number] | null = null;
+  if (s.ledger.mode === 'charter') {
+    if (raidActive && raid) {
+      const lead = (raid as { lead?: { x: number; z: number } }).lead;
+      if (lead && Number.isFinite(lead.x) && Number.isFinite(lead.z)) {
+        predictedLanding = [lead.x, SEA_Y, lead.z];
+      } else {
+        predictedLanding = raidFocus;
+      }
+    } else {
+      predictedLanding = getPredictedLanding(s, nextWave);
+    }
+  }
+
   return {
     level,
     hasLighthouse: lighthouse,
@@ -684,6 +726,16 @@ function currentDefenseStatus(s: State): CharterDefenseStatus {
     raidFocus,
     artilleryLevel: s.ledger.upgrades.artillery,
     castleMultiplier,
+    wave,
+    nextWave,
+    endless,
+    clearedWaves: s.ledger.raidClearedWaves,
+    countdownSec: Math.max(0, Math.ceil(s.ledger.raidCountdownSec)),
+    earlyBonusActive: s.ledger.raidEarlyBonusActive,
+    canRingBell,
+    predictedLanding,
+    killsTotal: s.ledger.raidKillsTotal,
+    sunkTotal: s.ledger.raidSunkTotal,
   };
 }
 
@@ -743,11 +795,92 @@ function currentDecreeStatus(s: State): CharterDecreeStatus {
   };
 }
 
+function getPredictedLanding(s: State, wave: number): readonly [number, number, number] | null {
+  const dressing = s.dressing ?? raidsOf(s.stage).dressing;
+  if (
+    s.cachedPredShape === s.shape &&
+    s.cachedPredDressing === dressing &&
+    s.cachedPredWave === wave
+  ) {
+    return s.cachedPredPos;
+  }
+  const pos = predictRaidLanding(s.shape, dressing, wave);
+  s.cachedPredShape = s.shape;
+  s.cachedPredDressing = dressing;
+  s.cachedPredWave = wave;
+  s.cachedPredPos = pos;
+  return pos;
+}
+
+function launchCharterWave(s: State, earlyBonus: boolean): boolean {
+  if (s.ledger.mode !== 'charter') return false;
+  const raids = raidsOf(s.stage);
+  if (raids.current !== null && raids.current.beat !== 'done') return false;
+  const nextWave = Math.max(1, s.ledger.raidClearedWaves + 1);
+  const cfg = getRaidWaveConfig(nextWave);
+  const pred = getPredictedLanding(s, nextWave);
+  const err = raids.summon({
+    at: pred ? { x: pred[0], z: pred[2] } : null,
+    auto: true,
+  });
+  if (err !== null) return false;
+  if (raids.current) {
+    if (typeof raids.current.applyWaveConfig === 'function') {
+      raids.current.applyWaveConfig({
+        wave: nextWave,
+        raiderCount: cfg.raiderCount,
+        raiderHp: cfg.raiderHp,
+        vesselHp: cfg.vesselHp,
+      });
+    }
+    s.activeWaveRaidN = raids.current.n;
+    s.activeWaveRaidObj = raids.current;
+    s.charterWaveActive = true;
+    s.ledger.raidCountdownSec = 0;
+  } else {
+    s.charterWaveActive = false;
+    s.ledger.raidCountdownSec = computeNextRaidInterval(s.ledger.raidClearedWaves);
+  }
+  s.ledger.raidWave = nextWave;
+  s.ledger.raidEarlyBonusActive = earlyBonus;
+  s.ledger.raidedOnce = true;
+  return true;
+}
+
+function handleRaidLootDropped(s: State, ev: RaidLootDroppedEvent): void {
+  if (s.ledger.mode !== 'charter' || ev.kind === 'wave_clear') return;
+  if (ev.florins > 0) {
+    s.ledger.florins += ev.florins;
+    s.florinsInToday += ev.florins;
+  }
+  if (ev.materials > 0) {
+    s.ledger.materials += ev.materials;
+    s.materialsInToday += ev.materials;
+  }
+  if (ev.kind === 'vessel') s.ledger.raidSunkTotal += 1;
+  else s.ledger.raidKillsTotal += 1;
+  clampResources(s);
+  reconcileRebuild(s);
+}
+
 function stepRaidDefense(s: State, dt: number): void {
   const raids = raidsOf(s.stage);
   const raid = raids.current;
 
-  if (raid) {
+  if (raid && raid.beat !== 'done') {
+    s.activeWaveRaidN = raid.n;
+    s.activeWaveRaidObj = raid;
+    if (s.ledger.raidWave <= 0) {
+      s.ledger.raidWave = Math.max(1, s.ledger.raidClearedWaves + 1);
+    }
+    if (typeof (raid as { focus?: unknown }).focus === 'function') {
+      const f = raid.focus();
+      s.lastRaidFocus = [f.x, f.y, f.z];
+    } else if (raid.site?.landings?.[0]) {
+      const l = raid.site.landings[0];
+      s.lastRaidFocus = [l.x, l.y, l.z];
+    }
+
     const watch = hasLighthouse(s.shape) || hasWatchtower(s.shape);
     const artilleryBonus = s.upgradesPaidToday
       ? getArtilleryDefenseBonus(s.ledger.upgrades.artillery)
@@ -811,6 +944,53 @@ function stepRaidDefense(s: State, dt: number): void {
   if (s.raidWarningActive) s.raidWarningActive = false;
   if (s.raidLitStructures.size > 0) s.raidLitStructures.clear();
 
+  if (s.activeWaveRaidN !== -1) {
+    const finishedWave = Math.max(1, s.ledger.raidWave);
+    const wasDone = s.charterWaveActive || s.activeWaveRaidObj?.beat === 'done';
+    const wasRepelled = s.activeWaveRaidObj !== null && s.repelledRaids.has(s.activeWaveRaidObj);
+    const earlyBonus = s.ledger.raidEarlyBonusActive;
+    s.activeWaveRaidN = -1;
+    s.activeWaveRaidObj = null;
+    s.charterWaveActive = false;
+    if (wasDone) {
+      s.ledger.raidClearedWaves = Math.max(s.ledger.raidClearedWaves, finishedWave);
+      s.ledger.raidEarlyBonusActive = false;
+      s.ledger.raidCountdownSec = computeNextRaidInterval(s.ledger.raidClearedWaves);
+      if (!wasRepelled) {
+        const cfg = getRaidWaveConfig(finishedWave);
+        const bonus = Math.round(
+          cfg.clearBonusFlorins * (earlyBonus ? 1 + ECONOMY.raidEarlyBellBonusRate : 1),
+        );
+        if (bonus > 0) {
+          s.ledger.florins += bonus;
+          s.florinsInToday += bonus;
+          clampResources(s);
+          const focus = s.lastRaidFocus ?? [24, SEA_Y + 0.8, 24];
+          (s.signals as Partial<SignalsDriver>).emit?.('raidLootDropped', {
+            kind: 'wave_clear',
+            x: focus[0],
+            y: focus[1],
+            z: focus[2],
+            florins: bonus,
+            materials: 0,
+            wave: finishedWave,
+            earlyBonus,
+          });
+        }
+      }
+    }
+  }
+
+  if (raid === null && countRaidableBuildings(s.shape) >= 3) {
+    s.ledger.raidCountdownSec = Math.max(0, s.ledger.raidCountdownSec - dt);
+    if (s.ledger.raidCountdownSec <= 0) {
+      if (!launchCharterWave(s, false)) {
+        s.ledger.raidCountdownSec = 15;
+      }
+      return;
+    }
+  }
+
   // Autumn Day 8 fallback raid guarantee to prevent chapter 3 softlock
   if (
     !s.ledger.raidedOnce &&
@@ -819,7 +999,7 @@ function stepRaidDefense(s: State, dt: number): void {
     s.signals.time.isDay
   ) {
     s.autumnSummonAttempted = true;
-    raids.summon({ at: null, auto: true });
+    launchCharterWave(s, false);
   }
 }
 
@@ -844,6 +1024,7 @@ export default defineSystem<State>({
       signals: ctx.signals,
       ledger: initialLedger,
       shape: null,
+      dressing: null,
       lastPart: ctx.signals.time.part,
       wellProsperityToday: 0,
       cultureProsperityToday: 0,
@@ -857,6 +1038,14 @@ export default defineSystem<State>({
       raidWarningActive: false,
       autumnSummonAttempted: false,
       lastRaidN: -1,
+      activeWaveRaidN: -1,
+      activeWaveRaidObj: null,
+      charterWaveActive: false,
+      lastRaidFocus: null,
+      cachedPredShape: null,
+      cachedPredDressing: null,
+      cachedPredWave: -1,
+      cachedPredPos: null,
       provisionsInToday: 0,
       provisionsInPrevDay: 0,
       materialsInToday: 0,
@@ -955,7 +1144,12 @@ export default defineSystem<State>({
       setMode(mode: CharterMode) {
         if (state.ledger.mode === mode) return;
         state.ledger.mode = mode;
+        raidsOf(state.stage).auto = mode !== 'charter';
         state.lastPart = state.signals.time.part;
+        state.activeWaveRaidN = -1;
+        state.activeWaveRaidObj = null;
+        state.charterWaveActive = false;
+        state.lastRaidFocus = null;
         state.festivalDecreeUsedToday = false;
         state.royalBuildersUsedToday = false;
         state.stewardFedToday = false;
@@ -979,6 +1173,7 @@ export default defineSystem<State>({
           zones: sanitizeZones(next.zones),
           upgrades: sanitizeUpgrades(next.upgrades),
         };
+        raidsOf(state.stage).auto = state.ledger.mode !== 'charter';
         state.lastPart = state.signals.time.part;
         state.billedMending.clear();
         state.raidLitStructures.clear();
@@ -1092,6 +1287,9 @@ export default defineSystem<State>({
         clampResources(state);
         return true;
       },
+      ringRaidBell(): boolean {
+        return launchCharterWave(state, true);
+      },
       get keepUpkeepPaidToday() {
         return state.keepUpkeepPaidToday;
       },
@@ -1110,6 +1308,7 @@ export default defineSystem<State>({
     const director = mischiefOf(ctx.stage);
     state.unsubscribes.push(
       ctx.signals.on('errandStepDone', (ev) => handleErrandStepDone(state, ev)),
+      ctx.signals.on('raidLootDropped', (ev) => handleRaidLootDropped(state, ev)),
       ctx.signals.on('lampReached', () => {
         if (state.ledger.mode !== 'charter' || state.lampProsperityToday) return;
         state.lampProsperityToday = true;
@@ -1128,6 +1327,9 @@ export default defineSystem<State>({
       }),
     );
 
+    if (initialMode === 'charter') {
+      raidsOf(ctx.stage).auto = false;
+    }
     setCharterBridge(ctx.stage, bridge);
     (globalThis as { __lcCharter?: CharterBridge }).__lcCharter = bridge;
     return state;
@@ -1135,6 +1337,7 @@ export default defineSystem<State>({
 
   sync(state: State, next: Town): void {
     state.shape = next.shape;
+    if (next.dressing !== null) state.dressing = next.dressing;
     if (state.ledger.mode !== 'charter') return;
     clampResources(state);
     syncCrowdBehavior(state);

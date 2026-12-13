@@ -85,6 +85,12 @@ export interface LedgerState {
   steward: StewardConfig;
   zones: ZonesState;
   upgrades: UpgradesState;
+  raidWave: number;
+  raidClearedWaves: number;
+  raidCountdownSec: number;
+  raidEarlyBonusActive: boolean;
+  raidKillsTotal: number;
+  raidSunkTotal: number;
 }
 
 export interface StorageSummary {
@@ -153,6 +159,22 @@ export interface BlueprintCostDiff {
   readonly terrainSteps: number;
 }
 
+export interface RaidWaveConfig {
+  readonly wave: number;
+  readonly endless: boolean;
+  readonly intervalSec: number;
+  readonly raiderCount: number;
+  readonly boatCount: number;
+  readonly raiderHp: number;
+  readonly vesselHp: number;
+  readonly clearBonusFlorins: number;
+}
+
+export interface RaidLoot {
+  readonly florins: number;
+  readonly materials: number;
+}
+
 /** Create a fresh LedgerState initialized to Year 1 Early Spring Day 1 Dawn. */
 export function createInitialLedger(
   mode: CharterMode = 'charter',
@@ -176,6 +198,12 @@ export function createInitialLedger(
     steward: createDefaultStewardConfig(),
     zones: createEmptyZones(),
     upgrades: createDefaultUpgrades(),
+    raidWave: 0,
+    raidClearedWaves: 0,
+    raidCountdownSec: ECONOMY.raidWaveIntervals[0] ?? 180,
+    raidEarlyBonusActive: false,
+    raidKillsTotal: 0,
+    raidSunkTotal: 0,
   };
 }
 
@@ -476,6 +504,71 @@ export function getDistrictTaxMultiplier(level: UpgradeLevel): number {
 /** Compute active raid acceleration bonus from Heavy Artillery level (0 .. 0.75). */
 export function getArtilleryDefenseBonus(level: UpgradeLevel): number {
   return Number((clampUpgradeLevel(level) * ECONOMY.artilleryRaidSpeedBonusPerLevel).toFixed(2));
+}
+
+/** Compute deterministic Wave 1-5 and Wave 6+ endless raid scaling configuration. */
+export function getRaidWaveConfig(waveRaw: number): RaidWaveConfig {
+  const wave = Math.max(1, Math.floor(Number.isFinite(waveRaw) ? waveRaw : 1));
+  const endless = wave > ECONOMY.raidMaxStoryWaves;
+  const idx = wave - 1;
+  const intervalSec = endless
+    ? ECONOMY.raidEndlessInterval
+    : (ECONOMY.raidWaveIntervals[idx] ?? ECONOMY.raidEndlessInterval);
+  const baseWave5Raiders = ECONOMY.raidWaveRaiders[ECONOMY.raidWaveRaiders.length - 1] ?? 20;
+  const raiderCount = endless
+    ? baseWave5Raiders + (wave - ECONOMY.raidMaxStoryWaves) * ECONOMY.raidEndlessRaidersStep
+    : (ECONOMY.raidWaveRaiders[idx] ?? baseWave5Raiders);
+  const maxBoats = ECONOMY.raidWaveBoatCounts[ECONOMY.raidWaveBoatCounts.length - 1] ?? 4;
+  const boatCount = endless ? maxBoats : (ECONOMY.raidWaveBoatCounts[idx] ?? maxBoats);
+  const raiderHp = Math.max(
+    1,
+    Math.round(ECONOMY.defenseRaiderBaseHp + idx * ECONOMY.defenseRaiderHpPerWave),
+  );
+  const vesselHp = Math.max(
+    1,
+    Math.round(ECONOMY.defenseVesselBaseHp + idx * ECONOMY.defenseVesselHpPerWave),
+  );
+  const clearBonusFlorins = Math.round(ECONOMY.raidWaveClearBonusFlorins * (1 + idx * 0.25));
+  return {
+    wave,
+    endless,
+    intervalSec,
+    raiderCount,
+    boatCount,
+    raiderHp,
+    vesselHp,
+    clearBonusFlorins,
+  };
+}
+
+/** Compute countdown seconds before the next raid wave given cleared waves count. */
+export function computeNextRaidInterval(clearedWaves: number): number {
+  const nextWave = Math.max(1, Math.floor(Number.isFinite(clearedWaves) ? clearedWaves : 0) + 1);
+  return getRaidWaveConfig(nextWave).intervalSec;
+}
+
+/** Compute kill/sink loot in florins & timber with optional +50% early-bell bounty. */
+export function computeRaidLoot(
+  kind: 'raider' | 'chief' | 'vessel',
+  earlyBonusActive: boolean,
+): RaidLoot {
+  const mult = earlyBonusActive ? 1 + ECONOMY.raidEarlyBellBonusRate : 1;
+  if (kind === 'vessel') {
+    return {
+      florins: Math.round(ECONOMY.raidVesselSinkFlorins * mult),
+      materials: Math.round(ECONOMY.raidVesselSinkMaterials * mult),
+    };
+  }
+  if (kind === 'chief') {
+    return {
+      florins: Math.round(ECONOMY.raidChiefKillFlorins * mult),
+      materials: Math.round(ECONOMY.raidChiefKillMaterials * mult),
+    };
+  }
+  return {
+    florins: Math.round(ECONOMY.raidKillFlorins * mult),
+    materials: Math.round(ECONOMY.raidKillMaterials * mult),
+  };
 }
 
 /** Compute modular monument multiplier from connected block count and vertical height. */

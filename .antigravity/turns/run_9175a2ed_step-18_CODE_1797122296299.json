@@ -1,0 +1,32 @@
+{
+  "summary": "在 littlecity-yaoderek-bloom-s-monkey-city-builder 完成 Step 17（V2.0·递增海盗军团波次、3D 箭塔重炮实体弹道割草与杀敌爆金）：新增 Wave 1–5 及 Wave 6+ 无尽波次配置与向后兼容存档字段，实现来袭倒计时、海面登陆方向预测与【提前摇铃迎敌 (+50% 赏金)】调度；新建 defense.system.ts（order 27）驱动哨塔/重炮/灯塔/城堡发射 3D 抛物线箭雨与重炮弹道，配合 raid.ts 受击击溃/击沉接口实时发放银币/建材并在撤退与 dispose() 零句柄泄漏；新建 raid-fx.ts 渲染 pointer-events: none 海面预警箭头与杀敌爆金飘字并接入 HUD 与 main.ts，补齐 8 语种译文、单元测试与 Playwright E2E 验证（typecheck、eslint 0 warnings、193/193 unit 测试集、13/13 Charter E2E、translate 0 missing/0 stale/0 bare 与 vite build 全部通过；全量 E2E 仅预先存在的 tests/e2e/interface.e2e.test.ts:453 菜单列表断言因未在本步修改范围内而存在）。",
+  "touchedFiles": [
+    "src/style/economy.ts",
+    "src/world/ledger.ts",
+    "src/world/ledger.test.ts",
+    "src/world/charter-save.ts",
+    "src/world/charter-save.test.ts",
+    "src/life/raid/raid.ts",
+    "src/life/economy/events.ts",
+    "src/life/economy/bridge.ts",
+    "src/life/economy/economy.system.ts",
+    "src/life/economy/economy.system.test.ts",
+    "src/life/economy/defense.system.ts",
+    "src/life/economy/defense.system.test.ts",
+    "src/ui/charter/raid-fx.ts",
+    "src/ui/charter/raid-fx.test.ts",
+    "src/ui/charter/hud.ts",
+    "src/ui/charter/hud.css",
+    "src/ui/charter/hud.test.ts",
+    "src/app/main.ts",
+    "src/i18n/locales/de.json",
+    "src/i18n/locales/es.json",
+    "src/i18n/locales/fr.json",
+    "src/i18n/locales/ja.json",
+    "src/i18n/locales/ko.json",
+    "src/i18n/locales/pt.json",
+    "src/i18n/locales/tr.json",
+    "src/i18n/locales/zh.json",
+    "tests/e2e/charter.e2e.test.ts"
+  ]
+}

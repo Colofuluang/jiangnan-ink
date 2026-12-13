@@ -10,6 +10,8 @@ import {
   checkOutcome,
   computeDailyProvisionsConsumption,
   computeMonumentMultiplier,
+  computeNextRaidInterval,
+  computeRaidLoot,
   computeStorageCaps,
   computeTotalUpgradesUpkeep,
   createDefaultUpgrades,
@@ -18,6 +20,7 @@ import {
   evaluateChapter,
   evaluateCitizenTier,
   getDistrictTaxMultiplier,
+  getRaidWaveConfig,
   getUpgradeCost,
   getUpgradeDailyUpkeep,
   getWorkshopOutputMultiplier,
@@ -393,5 +396,32 @@ describe('consumption, chapters, and win/loss outcomes', () => {
     expect(computeMonumentMultiplier('cathedral', { blocks: 200, height: 20 })).toBe(
       ECONOMY.monumentMaxMultiplier,
     );
+  });
+
+  test('computes Wave 1-5 and Wave 6+ endless raid scaling and +50% early-bell bounty loot', () => {
+    const w1 = getRaidWaveConfig(1);
+    const w5 = getRaidWaveConfig(5);
+    const w6 = getRaidWaveConfig(6);
+    const w7 = getRaidWaveConfig(7);
+
+    expect(w1.endless).toBe(false);
+    expect(w5.endless).toBe(false);
+    expect(w6.endless).toBe(true);
+    expect(w5.raiderCount).toBeGreaterThan(w1.raiderCount);
+    expect(w6.raiderCount).toBeGreaterThan(w5.raiderCount);
+    expect(w7.raiderCount).toBeGreaterThan(w6.raiderCount);
+    expect(w5.vesselHp).toBeGreaterThan(w1.vesselHp);
+    expect(computeNextRaidInterval(0)).toBe(w1.intervalSec);
+    expect(computeNextRaidInterval(5)).toBe(w6.intervalSec);
+
+    const normalKill = computeRaidLoot('raider', false);
+    const earlyKill = computeRaidLoot('raider', true);
+    expect(earlyKill.florins).toBe(Math.round(normalKill.florins * 1.5));
+    expect(earlyKill.materials).toBeGreaterThanOrEqual(normalKill.materials);
+
+    const normalSink = computeRaidLoot('vessel', false);
+    const earlySink = computeRaidLoot('vessel', true);
+    expect(earlySink.florins).toBe(Math.round(normalSink.florins * 1.5));
+    expect(earlySink.materials).toBe(Math.round(normalSink.materials * 1.5));
   });
 });

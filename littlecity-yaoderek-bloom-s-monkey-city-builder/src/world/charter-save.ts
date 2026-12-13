@@ -84,6 +84,12 @@ export function serializeCharter(ledger: LedgerState, worldHash: number): Charte
     },
     zones: cloneZones(ledger.zones),
     upgrades: sanitizeUpgrades(ledger.upgrades),
+    raidWave: finiteNonNegInt(ledger.raidWave, 0),
+    raidClearedWaves: finiteNonNegInt(ledger.raidClearedWaves, 0),
+    raidCountdownSec: finiteNonNeg(ledger.raidCountdownSec, ECONOMY.raidWaveIntervals[0] ?? 180),
+    raidEarlyBonusActive: Boolean(ledger.raidEarlyBonusActive),
+    raidKillsTotal: finiteNonNegInt(ledger.raidKillsTotal, 0),
+    raidSunkTotal: finiteNonNegInt(ledger.raidSunkTotal, 0),
   };
 }
 
@@ -147,6 +153,15 @@ export function parseCharterPayload(raw: unknown, expectedWorldHash?: number): L
     steward: parseStewardConfig(obj.steward),
     zones: sanitizeZones(obj.zones),
     upgrades: sanitizeUpgrades(obj.upgrades),
+    raidWave: finiteNonNegInt(obj.raidWave, defaults.raidWave),
+    raidClearedWaves: finiteNonNegInt(obj.raidClearedWaves, defaults.raidClearedWaves),
+    raidCountdownSec: finiteNonNeg(obj.raidCountdownSec, defaults.raidCountdownSec),
+    raidEarlyBonusActive:
+      typeof obj.raidEarlyBonusActive === 'boolean'
+        ? obj.raidEarlyBonusActive
+        : defaults.raidEarlyBonusActive,
+    raidKillsTotal: finiteNonNegInt(obj.raidKillsTotal, defaults.raidKillsTotal),
+    raidSunkTotal: finiteNonNegInt(obj.raidSunkTotal, defaults.raidSunkTotal),
   };
 }
 

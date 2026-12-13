@@ -1,0 +1,7 @@
+{
+  "stepId": "step-18",
+  "verdict": "APPROVE",
+  "feedback": "准许进入实现阶段（APPROVE）。提案严格对齐 docs/PRD.md 第八节第 4 条与 docs/PLAN.md Step 17 范围（Wave 1–5 递增波次与通关后 Wave 6+ 无尽割草、海面登陆方向预警与提前摇铃 +50% 赏金、defense.system.ts 驱动 stage.spawnMesh 3D 箭雨重炮弹道、worldToScreen 战利品飘字与实时入账），未跨步至 Step 18–20，且严格遵守 docs/RULES.md 与 CONTRACTS.md：不修改任何 Stage 0 冻结文件、严守 8 层单向依赖（ledger.ts 禁引 @/resolve/* 与 Math.random）、通过 declare module '@/life/api' 与 defineSystem 自动发现扩展、UI 严守 el() + textContent 与静态字面量 t('...') 同步 8 语种。实施时请注意以下仓库实测约束：1) 在 Charter 模式下需于 economy.system.ts 置 raids.auto = false 防止与 raid.system.ts 原版 autoRaid 冲突；2) raid.ts 击溃岸上海盗时需同步执行 board.unclaim/drop、置 mode='gone'、清理 Target.by/brawl 占用并处理船只未靠岸前全员阵亡的撤离收尾；3) economy.system.ts 与 defense.system.ts 需对 raiders/vessels/site 做防御性判空以兼容 economy.system.test.ts 与 hud.test.ts 的轻量 mock Raid；4) hud.test.ts 断言无袭击时 hud.raidAlertEl 必须 hidden，且 charter.e2e.test.ts 校验 1280×800 下 charter-top 不与左右角标重叠及 upgrades 按钮不被裁剪，波次/摇铃控件需注意布局与显隐隔离；5) main.ts 的 open() 会重建 signals，raid-fx.ts 需经由当前 bridge 或随 open() 重绑事件并在 dispose() 彻底注销，defense.system.ts 需在命中/撤退/reset/sandbox/dispose 时释放全部 spawnMesh 句柄；6) E2E 验证请使用仓库标准的 npm run e2e 或 npx vitest run --project e2e tests/e2e/charter.e2e.test.ts（而非 npx playwright test）。",
+  "riskFlags": [],
+  "requiresStaticVisualGate": false
+}

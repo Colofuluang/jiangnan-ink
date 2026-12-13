@@ -60,6 +60,15 @@ interface CharterWindow {
       readonly hasWatchtower: boolean;
       readonly raidActive: boolean;
       readonly raidRepelled: boolean;
+      readonly wave?: number;
+      readonly nextWave?: number;
+      readonly clearedWaves?: number;
+      readonly countdownSec?: number;
+      readonly earlyBonusActive?: boolean;
+      readonly canRingBell?: boolean;
+      readonly predictedLanding?: readonly [number, number, number] | null;
+      readonly killsTotal?: number;
+      readonly sunkTotal?: number;
     };
     getStewardStatus(): {
       readonly unlocked: boolean;
@@ -1099,6 +1108,140 @@ describe('Little Harbor Charter E2E', () => {
     await page.click('[data-menu="charter-mode"]');
     await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
     await page.waitForSelector('[data-ui="charter-upgrades-card"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test('sea landing warning arrow, early war-bell (+50% bounty), 3D tower/artillery kills & floating loot popups, and sandbox silence', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    // Sea landing warning marker & wave badge visible in Charter mode with pointer-events: none
+    await page.waitForSelector('[data-charter-wave="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-ui="charter-raid-warning"]', { state: 'visible' });
+    const fxPointer = await page.evaluate(
+      () => getComputedStyle(document.querySelector('[data-ui="charter-raid-fx"]')!).pointerEvents,
+    );
+    expect(fxPointer).toBe('none');
+
+    // Top up resources & build coastal houses + watchtowers + lighthouse near shore so towers cover landing
+    const built = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const c = w.__lcCharter!;
+      c.loadLedger({ ...c.getState(), materials: 150, florins: 150 });
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      let houses = 0;
+      let towers = 0;
+      let lights = 0;
+      for (let z = 6; z < 42; z += 2) {
+        for (let x = 6; x < 42; x += 2) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h > 3) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (blocks.has(cell)) continue;
+          // Prefer coastal columns near water
+          const nearSea = [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+            [2, 0],
+            [-2, 0],
+            [0, 2],
+            [0, -2],
+          ].some(([dx, dz]) => {
+            const nx = x + dx;
+            const nz = z + dz;
+            return nx >= 0 && nx < 48 && nz >= 0 && nz < 48 && (terrain.height[nx + nz * 48] ?? 0) === 0;
+          });
+          if (!nearSea) continue;
+          if (lights < 1) {
+            if (lc.edit?.({ type: 'placeBlock', cell, kind: 'lighthouse', color: 0, from: null })) lights++;
+          } else if (towers < 6) {
+            if (lc.edit?.({ type: 'placeBlock', cell, kind: 'tower', color: 0, from: null })) towers++;
+          } else if (houses < 5) {
+            if (lc.edit?.({ type: 'placeBlock', cell, kind: 'house', color: 0, from: null })) houses++;
+          }
+        }
+      }
+      return houses >= 3 && towers >= 3 && lights >= 1;
+    });
+    expect(built).toBe(true);
+
+    // Upgrade Heavy Artillery Lv.1 so watchtowers also launch heavy cannonballs
+    await page.click('[data-charter-upgrades="true"]');
+    await page.waitForSelector('[data-ui="charter-upgrades-card"]', { state: 'visible' });
+    await page.click('[data-charter-upgrade="artillery"]');
+    await page.waitForFunction(
+      () => (window as unknown as CharterWindow).__lcCharter?.getState().upgrades.artillery === 1,
+    );
+    await page.keyboard.press('Escape');
+
+    // Wait until predicted landing & dressing make the early war-bell clickable
+    await page.waitForFunction(
+      () => (window as unknown as CharterWindow).__lcCharter?.getDefenseStatus().canRingBell === true,
+    );
+
+    // Speed up to 4x and record any floating loot popups via MutationObserver
+    await page.click('[data-charter-speed="4"]');
+    await page.evaluate(() => {
+      const fx = document.querySelector('[data-ui="charter-raid-fx"]');
+      const win = window as unknown as { __lootSeen?: string[] };
+      win.__lootSeen = [];
+      if (fx) {
+        const obs = new MutationObserver((muts) => {
+          for (const m of muts) {
+            for (const n of m.addedNodes) {
+              if (n instanceof HTMLElement && n.hasAttribute('data-raid-loot')) {
+                win.__lootSeen!.push(n.textContent ?? '');
+              }
+            }
+          }
+        });
+        obs.observe(fx, { childList: true });
+      }
+    });
+
+    const florinsBeforeBell = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState().florins,
+    );
+
+    // Click Ring Bell (+50%) -> Wave 1 starts immediately with earlyBonusActive = true
+    await page.click('[data-charter-ring-bell="true"]');
+    await page.waitForFunction(() => {
+      const d = (window as unknown as CharterWindow).__lcCharter?.getDefenseStatus();
+      return Boolean(d?.raidActive && d.earlyBonusActive && d.wave === 1);
+    });
+    await page.waitForSelector('[data-ui="charter-raid-alert"]', { state: 'visible' });
+    expect(await page.textContent('[data-ui="charter-raid-alert"]')).toContain('50%');
+
+    // Wait for coastal watchtowers & artillery to hit & defeat raiders/vessels and credit +50% loot
+    await page.waitForFunction(
+      () => {
+        const d = (window as unknown as CharterWindow).__lcCharter?.getDefenseStatus();
+        return ((d?.killsTotal ?? 0) + (d?.sunkTotal ?? 0)) >= 1;
+      },
+      null,
+      { timeout: 60_000 },
+    );
+
+    const combatSnap = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow & { __lootSeen?: string[] };
+      return {
+        florins: w.__lcCharter!.getState().florins,
+        defense: w.__lcCharter!.getDefenseStatus(),
+        lootSeen: w.__lootSeen ?? [],
+      };
+    });
+    expect(combatSnap.florins).toBeGreaterThan(florinsBeforeBell);
+    expect(combatSnap.lootSeen.length).toBeGreaterThanOrEqual(1);
+
+    // Switch back to Sandbox -> warning arrow & raid FX hide cleanly with zero errors
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-raid-fx"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-raid-warning"]', { state: 'hidden' });
     expect(errors).toEqual([]);
   });
 });

@@ -1,0 +1,8 @@
+{
+  "stepId": "step-18",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "PASS",
+  "visualNotes": "已完成 step-18（Step 17：V2.0·递增海盗军团波次、3D 箭塔重炮实体弹道割草与杀敌爆金）全流程核验：1) 构建与静态检查全绿（Node v24.1.0、tsc --noEmit、eslint --max-warnings 0、vite build 1136 模块 2.59s 成功、translate --check/--bare 1016 条目九语种 0 missing / 0 stale / 0 bare，且未修改任何 Stage 0 冻结文件）；2) 测试全绿（npm test 194/194 单元测试文件通过，2484 passed / 6 skipped；tests/e2e/charter.e2e.test.ts 13/13 E2E 通过）；3) Playwright 实机浏览器（1280×800，Metal GPU WebGL，覆盖 en/zh 与沙盒切换）零 console/page/network 错误：?mode=charter 初始显示 Wave 1 · 180s、pointer-events: none 海面方向预警箭标与【提前摇铃迎敌 (+50%)】按钮，顶部栏与左右角标无重叠且 Upgrades 未被裁剪；建造灯塔+哨塔+民居并升阶重装火炮塔 Lv.1 后摇铃开战（4× 倍速），3D 箭雨/重炮成功击溃第 1 波全部 6 名海盗（killsTotal: 6，clearedWaves: 1，nextWave: 2），触发 +15F +3T / 5× +6F +2T / +18F 爆金飘字并实时入账（银币 166→229、建材 65→78）；切回沙盒模式后 Charter HUD、预警箭标与爆金浮层完全隐藏静默。轻微观察：当目标贴近地图最东侧边缘被击中时，raid-fx.ts 中 positionPopup 未像 warningEl 那样做视口边缘夹紧，爆金飘字右缘偶有数像素贴边裁剪，不影响功能与交互。"
+}

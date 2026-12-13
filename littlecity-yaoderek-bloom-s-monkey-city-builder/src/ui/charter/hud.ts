@@ -485,6 +485,29 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     },
     on: { click: () => toggleResource('defense') },
   });
+  const wavePill = el('span', {
+    class: 'lc-charter-pill',
+    attrs: { 'data-charter-wave': 'true' },
+  });
+  const ringBellBtn = el('button', {
+    class: 'lc-charter-btn lc-charter-bell-btn',
+    text: t('Ring Bell (+50%)'),
+    title: t('Summon next pirate wave immediately for +50% kill & clear bounty!'),
+    attrs: { type: 'button', 'data-charter-ring-bell': 'true' },
+    on: {
+      click: () => {
+        const b = opts.getBridge();
+        if (!b?.ringRaidBell) return;
+        const nextWave = b.getDefenseStatus().nextWave ?? 1;
+        if (b.ringRaidBell()) {
+          opts.onToast(t('War bell rung! Wave {w} incoming (+50% bounty)!', { w: nextWave }));
+          api.update();
+        } else {
+          opts.onToast(t('Build 3+ buildings along a reachable coast to summon raiders.'));
+        }
+      },
+    },
+  });
   const resButtons: ReadonlyArray<readonly [CharterResourceKind, HTMLButtonElement]> = [
     ['population', popPill],
     ['tier', tierPill],
@@ -1251,10 +1274,19 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'defense':
-        sig = `def:${defense.level}:${defense.hasLighthouse}:${defense.hasWatchtower}:${defense.hasKeep}:${defense.keepPaid}`;
+        sig = `def:${defense.level}:${defense.hasLighthouse}:${defense.hasWatchtower}:${defense.hasKeep}:${defense.keepPaid}:${defense.clearedWaves ?? 0}:${defense.nextWave ?? 1}:${defense.countdownSec ?? 0}:${defense.killsTotal ?? 0}:${defense.sunkTotal ?? 0}`;
         if (renderedSignature === sig) return;
         title = t('Coastal Defense Guide');
         lines = [
+          t('Wave Progress: Cleared {c} · Next Wave {w} ({s}s).', {
+            c: defense.clearedWaves ?? 0,
+            w: defense.nextWave ?? 1,
+            s: defense.countdownSec ?? 0,
+          }),
+          t('Combat Record: {k} raiders defeated · {v} vessels sunk.', {
+            k: defense.killsTotal ?? 0,
+            v: defense.sunkTotal ?? 0,
+          }),
           defense.hasLighthouse
             ? t('Lighthouse: Active (early warning & -50% fire morale loss).')
             : t('Lighthouse: Not built yet.'),
@@ -1335,6 +1367,8 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       florinPill,
       moralePill,
       defensePill,
+      wavePill,
+      ringBellBtn,
       el('div', { class: 'lc-charter-speeds' }, [
         pauseBtn,
         s1Btn,
@@ -1635,6 +1669,23 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       defensePill.classList.toggle('lc-warn', defense.hasKeep && !defense.keepPaid);
       defensePill.classList.toggle('lc-alert', defense.raidActive);
 
+      const nextWave = defense.nextWave ?? 1;
+      const curWave = Math.max(1, defense.wave ?? nextWave);
+      const countdown = Math.max(0, Math.ceil(defense.countdownSec ?? 0));
+      const endless = Boolean(defense.endless);
+      if (defense.raidActive) {
+        wavePill.textContent = endless
+          ? t('Endless {w}!', { w: curWave })
+          : t('Wave {w} Active', { w: curWave });
+        wavePill.classList.toggle('lc-alert', true);
+      } else {
+        wavePill.textContent = endless
+          ? t('Endless {w} · {s}s', { w: nextWave, s: countdown })
+          : t('Wave {w} · {s}s', { w: nextWave, s: countdown });
+        wavePill.classList.toggle('lc-alert', countdown <= ECONOMY.raidWarningPreviewSeconds);
+      }
+      ringBellBtn.disabled = !defense.canRingBell;
+
       for (const [k, btn] of resButtons) {
         btn.setAttribute('aria-expanded', String(openResource === k));
       }
@@ -1684,6 +1735,11 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
           raidAlertText.textContent = t('Militia mobilized — raiders are pulling back!');
         } else if (defense.raidBeat === 'recall' || defense.raidBeat === 'away') {
           raidAlertText.textContent = t('Raiders are retreating to their vessels.');
+        } else if (defense.earlyBonusActive) {
+          raidAlertText.textContent =
+            defense.raidBeat === 'ashore'
+              ? t('Wave {w} (+50% Bounty): Raiders attacking!', { w: curWave })
+              : t('Wave {w} (+50% Bounty): Raiders approaching!', { w: curWave });
         } else if (defense.hasLighthouse || defense.hasWatchtower) {
           raidAlertText.textContent = t('Coastal alert! Raiders spotted approaching.');
         } else {

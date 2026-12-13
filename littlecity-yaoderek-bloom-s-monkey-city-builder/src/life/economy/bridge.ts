@@ -1,11 +1,27 @@
 // Shared per-stage bridge and TownSummary extraction for Little Harbor Charter.
 
-import { DIR4, NO_CELL, edgeCells, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
+import {
+  DIR4,
+  NO_CELL,
+  SEA_Y,
+  SIZE_X,
+  SIZE_Z,
+  columnIndex,
+  edgeCells,
+  key,
+  keyX,
+  keyY,
+  keyZ,
+  type CellKey,
+} from '@/core/grid';
+import { KINDS } from '@/core/kinds';
+import { hash } from '@/core/rand';
 import type { Tag } from '@/core/vocab';
 import type { Terrain } from '@/core/world';
 import type { LifeStage } from '@/life/api';
 import { plazas } from '@/resolve/facts/plazas.fact';
-import type { ShapePlan, Structure, StructureId } from '@/resolve/plan';
+import type { DressingPlan, ShapePlan, Structure, StructureId } from '@/resolve/plan';
+import { planRaid } from '../raid/site';
 import { ECONOMY } from '@/style/economy';
 import { isRuin } from '@/world/damage';
 import {
@@ -142,6 +158,16 @@ export interface CharterDefenseStatus {
   readonly raidFocus: readonly [number, number, number] | null;
   readonly artilleryLevel?: UpgradeLevel;
   readonly castleMultiplier?: number;
+  readonly wave?: number;
+  readonly nextWave?: number;
+  readonly endless?: boolean;
+  readonly clearedWaves?: number;
+  readonly countdownSec?: number;
+  readonly earlyBonusActive?: boolean;
+  readonly canRingBell?: boolean;
+  readonly predictedLanding?: readonly [number, number, number] | null;
+  readonly killsTotal?: number;
+  readonly sunkTotal?: number;
 }
 
 export interface MonumentTierDetail {
@@ -225,6 +251,7 @@ export interface CharterBridge {
   enactFestivalDecree(): boolean;
   enactRoyalBuilders(): boolean;
   repelRaid(): boolean;
+  ringRaidBell?(): boolean;
   connectWorldHooks(hooks: CharterWorldHooks | null): void;
   readonly keepUpkeepPaidToday: boolean;
   readonly raidWarningActive: boolean;
@@ -733,6 +760,79 @@ export function hasWatchtower(shape: ShapePlan | null): boolean {
 
 export function hasKeep(shape: ShapePlan | null): boolean {
   return hasRole(shape, 'keep');
+}
+
+/** Count placed building blocks at low/coastal elevation (matching raid eligibility >= 3). */
+export function countRaidableBuildings(shape: ShapePlan | null): number {
+  if (!shape) return 0;
+  let buildings = 0;
+  for (const [c, k] of shape.kinds) {
+    if (KINDS[k as keyof typeof KINDS]?.building && keyY(c) <= 3) buildings++;
+  }
+  return buildings;
+}
+
+/**
+ * Predict a coastal sea approach point `[x, SEA_Y, z]` for the next pirate wave warning marker.
+ * Uses `planRaid` when navigation is available, falling back to nearest coastal sea column.
+ */
+export function predictRaidLanding(
+  shape: ShapePlan | null,
+  dressing: DressingPlan | null,
+  wave: number,
+): readonly [number, number, number] | null {
+  if (!shape) return null;
+  const seed = hash(shape.world.seed, 'charter-wave', Math.max(1, Math.floor(wave)));
+  if (dressing?.nav && countRaidableBuildings(shape) >= 3) {
+    const site = planRaid(shape, dressing.nav, seed);
+    const l = site?.landings[0];
+    if (l) {
+      return [
+        Math.max(1.5, Math.min(SIZE_X - 1.5, l.x + l.ox * 2.5)),
+        SEA_Y,
+        Math.max(1.5, Math.min(SIZE_Z - 1.5, l.z + l.oz * 2.5)),
+      ];
+    }
+  }
+  let sumX = 0;
+  let sumZ = 0;
+  let count = 0;
+  for (const [cell, block] of shape.world.blocks) {
+    if (block.kind === 'tree') continue;
+    sumX += keyX(cell) + 0.5;
+    sumZ += keyZ(cell) + 0.5;
+    count++;
+  }
+  const hx = count > 0 ? sumX / count : SIZE_X / 2;
+  const hz = count > 0 ? sumZ / count : SIZE_Z / 2;
+  const h = shape.terrain.height;
+  let best: readonly [number, number, number] | null = null;
+  let bestD = Infinity;
+  for (let z = 1; z < SIZE_Z - 1; z++) {
+    for (let x = 1; x < SIZE_X - 1; x++) {
+      if ((h[columnIndex(x, z)] ?? 0) !== 0) continue;
+      let shoreDir: readonly [number, number] | null = null;
+      for (const [dx, dz] of DIR4) {
+        const nx = x + dx;
+        const nz = z + dz;
+        if (nx >= 0 && nx < SIZE_X && nz >= 0 && nz < SIZE_Z && (h[columnIndex(nx, nz)] ?? 0) >= 1) {
+          shoreDir = [dx, dz];
+          break;
+        }
+      }
+      if (!shoreDir) continue;
+      const d = Math.hypot(x + 0.5 - hx, z + 0.5 - hz);
+      if (d < bestD) {
+        bestD = d;
+        best = [
+          Math.max(1.5, Math.min(SIZE_X - 1.5, x + 0.5 - shoreDir[0] * 1.5)),
+          SEA_Y,
+          Math.max(1.5, Math.min(SIZE_Z - 1.5, z + 0.5 - shoreDir[1] * 1.5)),
+        ];
+      }
+    }
+  }
+  return best;
 }
 
 export function countRuinedStructures(shape: ShapePlan | null): number {

@@ -1,0 +1,91 @@
+{
+  "stepId": "step-18",
+  "summarySentences": [
+    "在 src/style/economy.ts、src/world/ledger.ts 与 src/world/charter-save.ts 新增 Wave 1–5 递增海盗波次及通关后 Wave 6+ 无尽割草数值与持久化字段，并通过 src/life/economy/bridge.ts 与 economy.system.ts 实现来袭倒计时、海面登陆方向预警以及【提前摇铃迎敌（立即开战且当波赏金 +50%）】调度（沙盒模式保持 100% 静默）。",
+    "新建 src/life/economy/defense.system.ts（defineSystem({ id: 'defense', order: 27 })），驱动全岛哨塔、重炮塔（联动 Step 16 artillery 升阶）、灯塔与城堡（联动城堡丰碑倍率）自动索敌并通过 stage.spawnMesh 发射抛物线金色箭雨与重炮弹道，配合 src/life/raid/raid.ts 的受击击溃接口实现实体击杀/沉船与战利品实时入账，并在 dispose() 与撤退时彻底释放全部临时 InstanceHandle。",
+    "在 src/ui/charter/hud.ts、hud.css 与 src/app/main.ts 接入波次进度与提前摇铃按钮，新建 src/ui/charter/raid-fx.ts 借助 view.worldToScreen 渲染 pointer-events: none 的海面方向预警箭头与击杀爆金/建材飘字（纯 el + textContent 与静态字面量 t('...')），同步补齐 8 语种译文、单元测试与 Playwright E2E 验证。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/style/economy.ts",
+      "action": "modify",
+      "reason": "定义 Wave 1–5 及 Wave 6+ 无尽波次规模、间隔、击杀爆金/建材收益、提前摇铃 +50% 赏金倍率以及箭塔/重炮射程射速与伤害参数"
+    },
+    {
+      "path": "src/world/ledger.ts",
+      "action": "modify",
+      "reason": "扩展 LedgerState 波次进度、下一波倒计时、提前摇铃赏金状态与累计击杀统计字段及相关纯函数计算（禁引 @/resolve/*）"
+    },
+    {
+      "path": "src/world/charter-save.ts",
+      "action": "modify",
+      "reason": "在 CharterSaveV1 向后兼容序列化与反序列化海盗波次及战果字段"
+    },
+    {
+      "path": "src/life/raid/raid.ts",
+      "action": "modify",
+      "reason": "补充海盗个体与长船受弹道伤害击溃/击沉接口及波次规模缩放支持，保持原版沙盒海盗逻辑不变"
+    },
+    {
+      "path": "src/life/economy/events.ts",
+      "action": "modify",
+      "reason": "通过 declare module '@/life/api' 扩展 SignalEvents.raidLootDropped 等事件用于传递击杀坐标与掉落银币/建材"
+    },
+    {
+      "path": "src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "扩展 CharterDefenseStatus（波次、来袭倒计时、预估登陆点方向与提前摇铃状态）并暴露 ringRaidBell() 方法"
+    },
+    {
+      "path": "src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "实现 Wave 1–5 及无尽波次调度、提前摇铃触发 raids.summon 与 +50% 赏金加成、接收击杀爆金实时入账并保证沙盒模式静默"
+    },
+    {
+      "path": "src/life/economy/defense.system.ts",
+      "action": "create",
+      "reason": "新建城防弹道系统，驱动哨塔/灯塔/城堡自动索敌发射 stage.spawnMesh 3D 箭雨与重炮弹道、联动炮塔升阶与丰碑倍率击溃海盗并确保 dispose() 零句柄泄漏"
+    },
+    {
+      "path": "src/life/economy/defense.system.test.ts",
+      "action": "create",
+      "reason": "无渲染器单测覆盖索敌射击、炮塔与城堡倍率加成、击杀爆金入账、dispose() 释放全部 Mesh 句柄及沙盒隔离"
+    },
+    {
+      "path": "src/ui/charter/raid-fx.ts",
+      "action": "create",
+      "reason": "使用 view.worldToScreen 渲染 pointer-events: none 的海面登陆方向预警箭头与击杀爆金/建材飘字，严守纯 el + textContent 与资源清理"
+    },
+    {
+      "path": "src/ui/charter/raid-fx.test.ts",
+      "action": "create",
+      "reason": "单测验证海面预警箭头坐标投影、爆金飘字生成回收与 dispose() 清理"
+    },
+    {
+      "path": "src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "在顶部 HUD 与海盗警戒条接入当前波次徽章、来袭倒计时与【提前摇铃迎敌】按钮，全部可见文案使用静态字面量 t('...')"
+    },
+    {
+      "path": "src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "新增波次摇铃按钮、海面登陆方向预警标及 pointer-events: none 金色爆金飘字动画样式"
+    },
+    {
+      "path": "src/app/main.ts",
+      "action": "modify",
+      "reason": "在特许经营模式生命周期内挂载并清理 RaidFx 浮层，连接 view.worldToScreen 与 signals"
+    },
+    {
+      "path": "src/i18n/locales/*.json",
+      "action": "modify",
+      "reason": "同步补齐 de/es/fr/ja/ko/pt/tr/zh 8 个语种的波次、提前摇铃与爆金飘字译文"
+    },
+    {
+      "path": "tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "补充 Wave 预警方向、提前摇铃迎敌、3D 箭雨重炮击溃海盗与爆金飘字入账的 Playwright E2E 验证"
+    }
+  ],
+  "selfCheckPlan": "在源码目录 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 执行 dot_clean -m . && npm run check（覆盖 tsc --noEmit、eslint 8 层依赖与纯函数守卫、vitest 含 defense.system.test.ts 与 raid-fx.test.ts）、npm run translate（校验九语种 0 missing / 0 stale / 0 bare）、npx playwright test tests/e2e/charter.e2e.test.ts 及 npm run build；实机访问 ?mode=charter 检查海面登陆方向预警标、点击【提前摇铃迎敌】立即开战并校验 +50% 赏金、哨塔/城堡发射 3D 箭雨炮弹击溃海盗与沉船时原地弹出银币/建材飘字入账，并通过 window.__lcCharter 核验波次递增及切回沙盒模式 100% 静默与零 Mesh 句柄泄漏。"
+}

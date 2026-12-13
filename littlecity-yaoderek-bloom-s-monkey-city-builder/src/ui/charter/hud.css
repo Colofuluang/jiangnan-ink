@@ -756,11 +756,89 @@
 .lc-flying .lc-charter-upgrades-card,
 .lc-flying .lc-charter-piece-card,
 .lc-flying .lc-charter-raid-alert,
+.lc-flying .lc-charter-raid-fx,
 .lc-flying .lc-charter-guide-banner,
 .lc-flying .lc-charter-pin,
 .lc-flying .lc-charter-zones,
 .lc-flying .lc-charter-zones-overlay {
   display: none;
+}
+
+.lc-charter-bell-btn:not(:disabled) {
+  background: rgba(255, 217, 110, 0.72);
+  border-color: var(--lc-ink);
+}
+
+.lc-charter-raid-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 13;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.lc-charter-raid-warning {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lc-refuse) 18%, var(--lc-card));
+  border: 2px solid var(--lc-refuse);
+  color: var(--lc-ink);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(58, 47, 42, 0.22);
+}
+
+.lc-charter-raid-warning.lc-imminent {
+  background: rgba(255, 217, 110, 0.92);
+  border-color: var(--lc-refuse);
+  color: var(--lc-refuse);
+}
+
+.lc-charter-raid-arrow {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--lc-refuse);
+}
+
+.lc-charter-loot-pop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  padding: 2px 7px;
+  border-radius: 9px;
+  background: rgba(255, 217, 110, 0.94);
+  border: 1.5px solid var(--lc-ink);
+  color: #5c3a00;
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(58, 47, 42, 0.2);
+}
+
+.lc-charter-loot-pop.lc-loot-vessel {
+  background: #ffd166;
+  border-color: #9e2a2b;
+  color: #6b1414;
+  font-size: 13px;
+}
+
+.lc-charter-loot-pop.lc-loot-clear {
+  background: #ffe588;
+  font-size: 13px;
+}
+
+.lc-charter-loot-pop.lc-loot-bonus {
+  box-shadow: 0 0 0 2px rgba(229, 107, 88, 0.55), 0 2px 8px rgba(58, 47, 42, 0.28);
 }
 
 .lc-charter-zones-overlay {

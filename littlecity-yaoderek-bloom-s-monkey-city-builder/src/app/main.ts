@@ -65,6 +65,7 @@ import { ECONOMY } from '@/style/economy';
 import { advanceCharterFrame, createCharterHud, type CharterHud } from '@/ui/charter/hud';
 import { createCharterGuide, findGuidedPlan, type CharterGoalId, type CharterGuide } from '@/ui/charter/guide';
 import { createCharterPieceCard, type CharterPieceCard } from '@/ui/charter/piece-card';
+import { createCharterRaidFx, type CharterRaidFx } from '@/ui/charter/raid-fx';
 import { createCharterScroll, type CharterScroll } from '@/ui/charter/scroll';
 import { createCharterZonesOverlay, type CharterZonesOverlay } from '@/ui/charter/zones-overlay';
 import { loadCharterState, saveCharterState } from '@/world/charter-save';
@@ -180,6 +181,7 @@ let charterScroll: CharterScroll | null = null;
 let charterGuide: CharterGuide | null = null;
 let charterPieceCard: CharterPieceCard | null = null;
 let charterZonesOverlay: CharterZonesOverlay | null = null;
+let charterRaidFx: CharterRaidFx | null = null;
 let charterSpeed: CharterSpeed = 1;
 let baseTerrain: Terrain = start.terrain;
 let note: SceneNote | null = null;
@@ -299,6 +301,7 @@ function setCharterMode(nextMode: CharterMode): void {
     charterScroll?.update();
     charterPieceCard?.update();
     charterZonesOverlay?.update();
+    charterRaidFx?.update();
     statsStrip?.hide(!statsOn);
     return;
   }
@@ -331,6 +334,7 @@ function setCharterMode(nextMode: CharterMode): void {
   charterScroll?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();
+  charterRaidFx?.update();
   statsStrip?.hide(true);
   persistCharter();
 }
@@ -590,6 +594,8 @@ function open(next: GameStart, importedCharter?: LedgerState | null): void {
   charterScroll?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();
+  charterRaidFx?.setSignals(signals);
+  charterRaidFx?.update();
   ui?.sync();
 }
 
@@ -897,6 +903,12 @@ charterZonesOverlay = createCharterZonesOverlay({
   getTerrain: () => game.terrain,
   isCharter: () => charterOf(view.stage)?.getState().mode === 'charter',
 });
+charterRaidFx = createCharterRaidFx({
+  root: ui.el,
+  view,
+  getBridge: () => charterOf(view.stage),
+  signals,
+});
 charterScroll = createCharterScroll({
   root: ui.el,
   getBridge: () => charterOf(view.stage),
@@ -1077,6 +1089,7 @@ function frame(now: number): void {
   charterGuide?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();
+  charterRaidFx?.update();
   // L57, L63: a note when a wedding, a beach day or another scene is on (one at a time, now and then).
   if (ui) (note ??= sceneNote(ui)).update(view.stage);
   // The strip at the top right: how many live here, how happy they are, something silly.

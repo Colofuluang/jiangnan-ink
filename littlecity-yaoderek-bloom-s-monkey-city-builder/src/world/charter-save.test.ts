@@ -57,6 +57,12 @@ describe('charter .town envelope round-trip & compatibility', () => {
       steward: { autoFeed: true, autoRepair: false, autoRepel: true },
       zones: { residential: [500, 501], agro: [600, 601] },
       upgrades: { district: 2, workshop: 1, artillery: 3 },
+      raidWave: 3,
+      raidClearedWaves: 2,
+      raidCountdownSec: 120,
+      raidEarlyBonusActive: true,
+      raidKillsTotal: 14,
+      raidSunkTotal: 2,
     };
 
     const text = charterTownFileText(world, ledger);
@@ -158,6 +164,12 @@ describe('charter .town envelope round-trip & compatibility', () => {
       steward: { autoFeed: false, autoRepair: false, autoRepel: false },
       zones: createEmptyZones(),
       upgrades: createDefaultUpgrades(),
+      raidWave: 0,
+      raidClearedWaves: 0,
+      raidCountdownSec: 180,
+      raidEarlyBonusActive: false,
+      raidKillsTotal: 0,
+      raidSunkTotal: 0,
     });
   });
 
@@ -187,6 +199,12 @@ describe('charter .town envelope round-trip & compatibility', () => {
     expect(loaded?.steward).toEqual({ autoFeed: false, autoRepair: false, autoRepel: false });
     expect(loaded?.zones).toEqual({ residential: [], agro: [] });
     expect(loaded?.upgrades).toEqual({ district: 0, workshop: 0, artillery: 0 });
+    expect(loaded?.raidWave).toBe(0);
+    expect(loaded?.raidClearedWaves).toBe(0);
+    expect(loaded?.raidCountdownSec).toBe(180);
+    expect(loaded?.raidEarlyBonusActive).toBe(false);
+    expect(loaded?.raidKillsTotal).toBe(0);
+    expect(loaded?.raidSunkTotal).toBe(0);
   });
 
   test('sanitizes corrupt upgrades payloads to Lv.0..3 bounds', () => {

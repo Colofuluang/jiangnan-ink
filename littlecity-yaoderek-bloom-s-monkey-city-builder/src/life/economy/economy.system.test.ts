@@ -1145,4 +1145,110 @@ describe('economy.system charter runtime simulation', () => {
 
     economySystem.dispose?.(state, { stage, signals, seed: 131 });
   });
+
+  test('schedules Wave 1-5 & Wave 6+ endless waves, supports ringRaidBell() +50% bounty, and isolates sandbox', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(149);
+    const town = townOf((b) => {
+      for (let i = 0; i < 4; i++) {
+        b.house(8 + i * 3, 10, { floors: 2 });
+      }
+      b.path(7, 12, 22, 12);
+    });
+    const raids = raidsOf(stage);
+    let summonCount = 0;
+    const waveConfigs: Array<{ wave: number; raiderCount: number }> = [];
+    raids.start = () => {
+      summonCount++;
+      raids.current = {
+        n: summonCount,
+        beat: 'sighted',
+        t: 0,
+        burnWant: 4,
+        burnt: 0,
+        lead: { x: 4, z: 24 },
+        focus: () => ({ x: 4, y: 0.4, z: 24 }),
+        applyWaveConfig(opts: { wave: number; raiderCount: number }) {
+          waveConfigs.push({ wave: opts.wave, raiderCount: opts.raiderCount });
+        },
+      } as unknown as Raid;
+      return null;
+    };
+
+    const state = economySystem.create({ stage, signals, seed: 149 });
+    const bridge = charterOf(stage)!;
+
+    // Sandbox rejects ringRaidBell and ignores raidLootDropped
+    expect(bridge.ringRaidBell?.()).toBe(false);
+    const sandboxFlorins = bridge.getState().florins;
+    signals.emit('raidLootDropped', {
+      kind: 'raider',
+      x: 10,
+      y: 1,
+      z: 10,
+      florins: 6,
+      materials: 2,
+      wave: 1,
+      earlyBonus: true,
+    });
+    expect(bridge.getState().florins).toBe(sandboxFlorins);
+
+    // Charter mode enables predicted landing & ringRaidBell() once 3+ buildings + dressing exist
+    bridge.setMode('charter');
+    raids.dressing = town.dressing;
+    economySystem.sync?.(state, { shape: town.shape, dressing: town.dressing }, null, {
+      stage,
+      signals,
+      seed: 149,
+    });
+    const beforeDef = bridge.getDefenseStatus();
+    expect(beforeDef.canRingBell).toBe(true);
+    expect(beforeDef.nextWave).toBe(1);
+    expect(beforeDef.predictedLanding).not.toBeNull();
+
+    // Ring war bell early -> starts Wave 1 immediately with earlyBonusActive = true
+    expect(bridge.ringRaidBell?.()).toBe(true);
+    expect(summonCount).toBe(1);
+    expect(waveConfigs[0]).toEqual({ wave: 1, raiderCount: 6 });
+    expect(bridge.getDefenseStatus().raidActive).toBe(true);
+    expect(bridge.getDefenseStatus().earlyBonusActive).toBe(true);
+    expect(bridge.getDefenseStatus().canRingBell).toBe(false);
+
+    // Real-time kill loot credits florins & materials
+    const florinsMidWave = bridge.getState().florins;
+    const matsMidWave = bridge.getState().materials;
+    signals.emit('raidLootDropped', {
+      kind: 'raider',
+      x: 12,
+      y: 1,
+      z: 10,
+      florins: 6,
+      materials: 2,
+      wave: 1,
+      earlyBonus: true,
+    });
+    expect(bridge.getState().florins).toBe(florinsMidWave + 6);
+    expect(bridge.getState().materials).toBe(matsMidWave + 2);
+    expect(bridge.getState().raidKillsTotal).toBe(1);
+
+    // Wave ends cleanly -> advances raidClearedWaves, grants +50% wave clear bonus, schedules Wave 2
+    raids.current!.beat = 'done';
+    raids.current = null;
+    economySystem.update(state, 0.1, signals, { stage, signals, seed: 149 });
+    expect(bridge.getState().raidClearedWaves).toBe(1);
+    expect(bridge.getState().raidEarlyBonusActive).toBe(false);
+    expect(bridge.getState().florins).toBe(florinsMidWave + 6 + 18); // 12 * 1.5 = 18
+    expect(bridge.getDefenseStatus().nextWave).toBe(2);
+
+    // Advance into Wave 6+ endless mode
+    bridge.loadLedger({ ...bridge.getState(), raidClearedWaves: 5, raidCountdownSec: 0.05 });
+    economySystem.update(state, 0.1, signals, { stage, signals, seed: 149 });
+    expect(summonCount).toBe(2);
+    expect(waveConfigs[1]!.wave).toBe(6);
+    expect(waveConfigs[1]!.raiderCount).toBeGreaterThan(20);
+    expect(bridge.getDefenseStatus().endless).toBe(true);
+
+    raids.current = null;
+    economySystem.dispose?.(state, { stage, signals, seed: 149 });
+  });
 });
