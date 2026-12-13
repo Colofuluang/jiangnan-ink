@@ -1,0 +1,46 @@
+{
+  "stepId": "step-22",
+  "summarySentences": [
+    "在 src/style/economy.ts 新增划区划定后首轮响应延迟（~2.5s）与日内自动施工脉冲周期（~14s）配置常量，并扩展 src/world/zones.ts 的 rankAgroCandidates 支持林木（tree）、菜圃（garden）与麦田（field）三类轮作，保持纯函数确定性且严格避让 draftBlockedColumns 草稿格。",
+    "在 src/life/economy/bridge.ts 与 economy.system.ts 将原本仅跨日黎明触发的 growZones 升级为随游戏日内仿真时间推进的脉冲调度器（首次划区 ~2.5s 触发、后续每 ~14s 触发），新增 ZoneGrowthStatus 接口与 getZoneGrowthStatus() 方法暴露下次施工倒计时及缺粮/低民心/阶层锁死/无划区等阻塞原因，并触发 zone_growth 落成通知。",
+    "在 src/app/main.ts 升级 worldHooks.growZones：居住区铺设连通 path 与 house 并经 buildNav + usableDoors 严格校验零新增 shutIn 堵门，农林区落地 tree/garden/field 轮作，配合脚手架落成演出而不污染撤销历史栈，同时在 src/world/zones.test.ts 与 src/life/economy/economy.system.test.ts 补齐脉冲计时、三类轮作、零堵门与阻塞状态单测。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/style/economy.ts",
+      "action": "modify",
+      "reason": "新增日内划区首轮延迟与定时施工脉冲周期常量"
+    },
+    {
+      "path": "src/world/zones.ts",
+      "action": "modify",
+      "reason": "将农林区候选规划扩展为 tree/garden/field 三类轮作并保持草稿格避让"
+    },
+    {
+      "path": "src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "定义 ZoneGrowthBlockReason 与 ZoneGrowthStatus，并在 CharterBridge 暴露 getZoneGrowthStatus()"
+    },
+    {
+      "path": "src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "实现划区后 ~2.5s 首轮响应与日内 ~14s 定时自动施工脉冲、倒计时与阻塞原因计算及通知派发"
+    },
+    {
+      "path": "src/app/main.ts",
+      "action": "modify",
+      "reason": "更新 worldHooks.growZones 支持居住区铺路长房、农林三类轮作落地、脚手架落成演出与 buildNav 零堵门防线"
+    },
+    {
+      "path": "src/world/zones.test.ts",
+      "action": "modify",
+      "reason": "验证农林区 tree/garden/field 三类轮作与草稿格避让"
+    },
+    {
+      "path": "src/life/economy/economy.system.test.ts",
+      "action": "modify",
+      "reason": "验证 ~2.5s 首轮脉冲、~14s 周期脉冲、倒计时与缺粮/低民心/阶层锁死阻塞状态及沙盒模式隔离"
+    }
+  ],
+  "selfCheckPlan": "在源码目录执行 `node -v` 校验 >= 22.12，运行 `dot_clean -m . && npm run check && npm run build` 验证 typecheck、eslint 分层门禁、全量单测与构建全绿；随后启动开发服务器访问 `?mode=charter`，实机涂画居住区与农林区并在控制台检查 `window.__lcCharter.getZoneGrowthStatus()` 的 ~2.5s 首轮与 ~14s 周期倒计时、脚手架落成动效、零堵门（shutIn = 0）以及缺粮/低民心阻塞原因切换。"
+}

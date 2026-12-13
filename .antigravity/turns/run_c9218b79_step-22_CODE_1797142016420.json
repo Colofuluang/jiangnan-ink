@@ -1,0 +1,12 @@
+{
+  "summary": "在 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 完成 Step 22（日内实时划区自动施工脉冲与脚手架落成引擎）：(1) 在 src/style/economy.ts 新增划区划定后首轮响应延迟 zoneGrowthInitialDelaySec (2.5s) 与日内定时施工脉冲周期 zoneGrowthIntervalSec (14s) 配置常量；在 src/world/zones.ts 新增 AgroKind ('tree' | 'garden' | 'field') 与三类轮作计数均衡逻辑，保持纯函数确定性与草稿格 draftBlockedColumns 避让；(2) 在 src/life/economy/bridge.ts 定义 ZoneGrowthBlockReason ('inactive' | 'no_zones' | 'low_provisions' | 'low_prosperity' | 'tier_locked') 与 ZoneGrowthStatus 接口并在 CharterBridge 暴露 getZoneGrowthStatus?()；在 src/life/economy/economy.system.ts 实现随仿真时间 dt 推进的划区脉冲调度器（首次划区 ~2.5s 触发、后续每 ~14s 触发、保留黎明结算联动）、阻塞原因与倒计时计算及 zone_growth 落成通知派发；(3) 在 src/app/main.ts 升级 worldHooks.growZones，支持居住区铺路建房及农林区 tree/garden/field 三类轮作落地，并针对新增农林树木相邻房屋补充 buildNav + usableDoors 零堵门防线，改以 game.amend + blockLanded 信号 + 临时木质脚手架 Mesh（spawnZoneScaffold/tickZoneScaffolds）呈现落成演出而不污染撤销历史栈；(4) 在 src/world/zones.test.ts 与 src/life/economy/economy.system.test.ts 补齐三类轮作、零堵门、~2.5s/~14s 脉冲倒计时、缺粮/低民心/阶层锁死阻塞状态及沙盒模式隔离单测。验证：node v24.1.0、dot_clean -m .、npm run typecheck、npm run lint（0 warnings）、npm run build 全部通过；定向单测 zones.test.ts (6/6) 与 economy.system.test.ts (20/20) 通过；tests/e2e/charter.e2e.test.ts (16/16) 通过；无头浏览器 ?mode=charter 实机验证 getZoneGrowthStatus()（no_zones → 2.5s 首轮触发 → 14s 周期、houses=1/paths=2/gardens=1/trees+1、shutIn=0、canUndo=false、low_provisions/low_prosperity 阻塞切换、0 pageerrors）；全量 npm run check 225/226 测试文件通过（199/199 unit 全绿，仅基线既有的 tests/e2e/interface.e2e.test.ts:453 菜单数组含 'charter-mode' 断言差异未改）。",
+  "touchedFiles": [
+    "src/style/economy.ts",
+    "src/world/zones.ts",
+    "src/life/economy/bridge.ts",
+    "src/life/economy/economy.system.ts",
+    "src/app/main.ts",
+    "src/world/zones.test.ts",
+    "src/life/economy/economy.system.test.ts"
+  ]
+}

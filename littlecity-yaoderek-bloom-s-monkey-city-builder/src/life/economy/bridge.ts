@@ -248,6 +248,30 @@ export interface ZoneGrowthResult {
   readonly agro: number;
 }
 
+export type ZoneGrowthBlockReason =
+  | 'inactive'
+  | 'no_zones'
+  | 'low_provisions'
+  | 'low_prosperity'
+  | 'tier_locked';
+
+export interface ZoneGrowthStatus {
+  readonly active: boolean;
+  readonly hasZones: boolean;
+  readonly countdownSec: number;
+  readonly intervalSec: number;
+  readonly initialDelaySec: number;
+  readonly blockReason: ZoneGrowthBlockReason | null;
+  readonly residentialLimit: number;
+  readonly agroLimit: number;
+  readonly residentialBlockedByTier: boolean;
+  readonly prosperityMin: number;
+  readonly provisionsMin: number;
+  readonly lastGrowthDay: number;
+  readonly lastGrowthHouses: number;
+  readonly lastGrowthAgro: number;
+}
+
 export interface CharterWorldHooks {
   readonly regrowTrees?: (day: number, count: number) => number;
   readonly repairAllRuins?: () => number;
@@ -437,6 +461,7 @@ export interface CharterBridge {
   setZones(zones: ZonesState): boolean;
   paintZones(cols: readonly number[], brush: ZoneBrush, terrain?: Terrain): boolean;
   clearZones(): boolean;
+  getZoneGrowthStatus?(): ZoneGrowthStatus;
   setMode(mode: CharterMode): void;
   loadLedger(next: LedgerState): void;
   applyBlueprintDiff(diff: BlueprintCostDiff): boolean;

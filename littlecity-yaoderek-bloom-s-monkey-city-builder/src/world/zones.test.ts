@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { SIZE_X, columnIndex, edgeOf, key, N } from '@/core/grid';
+import { buildNav, usableDoors } from '@/resolve/nav';
+import { resolveShape } from '@/resolve/index';
 import { flatTerrain } from '@/scenario';
 import { applyEdit, emptyWorld } from '@/world/world';
 import {
@@ -147,9 +149,9 @@ describe('Charter zoning mask, boundaries, and deterministic growth planner', ()
     expect(candsRepeat).toEqual(cands);
   });
 
-  test('rankAgroCandidates alternates tree/garden deterministically and avoids draftWorld columns', () => {
+  test('rankAgroCandidates rotates tree/garden/wheat deterministically, clusters near windmills, and avoids draftWorld columns', () => {
     const t = flatTerrain(2);
-    const world = emptyWorld(99);
+    let world = emptyWorld(99);
     const cols = [
       columnIndex(20, 20),
       columnIndex(21, 20),
@@ -166,16 +168,105 @@ describe('Charter zoning mask, boundaries, and deterministic growth planner', ()
     });
     const blocked = draftBlockedColumns(draft);
 
-    const picks = rankAgroCandidates(world, t, zones, 2, 2, blocked);
-    expect(picks).toHaveLength(2);
-    expect(picks.map((p) => p.kind).sort()).toEqual(['garden', 'tree']);
+    const picks = rankAgroCandidates(world, t, zones, 1, 3, blocked);
+    expect(picks).toHaveLength(3);
+    expect(picks.map((p) => p.kind).sort()).toEqual(['garden', 'tree', 'wheat']);
     for (const p of picks) {
       expect(blocked.has(columnIndex(p.cell & 63, (p.cell >> 6) & 63))).toBe(false);
     }
 
-    // Single-pick alternation across consecutive days
-    const day3Pick = rankAgroCandidates(world, t, zones, 3, 1, blocked);
-    const day4Pick = rankAgroCandidates(world, t, zones, 4, 1, blocked);
-    expect(day3Pick[0]?.kind).not.toBe(day4Pick[0]?.kind);
+    // Determinism check
+    expect(rankAgroCandidates(world, t, zones, 1, 3, blocked)).toEqual(picks);
+
+    // Committing tree + garden causes the next pick to balance with wheat
+    const h21 = t.height[columnIndex(21, 20)]!;
+    const h22 = t.height[columnIndex(22, 20)]!;
+    world = applyEdit(world, t, {
+      type: 'placeBlock',
+      cell: key(21, h21, 20),
+      kind: 'tree',
+      color: 0,
+      from: null,
+    });
+    world = applyEdit(world, t, {
+      type: 'placeFloor',
+      cell: key(22, h22, 20),
+      floor: 'garden',
+    });
+    const balancePick = rankAgroCandidates(world, t, zones, 1, 1, blocked);
+    expect(balancePick).toHaveLength(1);
+    expect(balancePick[0]?.kind).toBe('wheat');
+
+    // Single-pick 3-way rotation across consecutive days on an empty zone
+    const emptyAgro = emptyWorld(99);
+    const day1 = rankAgroCandidates(emptyAgro, t, zones, 1, 1, blocked)[0]?.kind;
+    const day2 = rankAgroCandidates(emptyAgro, t, zones, 2, 1, blocked)[0]?.kind;
+    const day3 = rankAgroCandidates(emptyAgro, t, zones, 3, 1, blocked)[0]?.kind;
+    expect(new Set([day1, day2, day3]).size).toBe(3);
+
+    // Placing a windmill near a 2x3 agro patch clusters garden tiles into a resolved wheat-field (never sports 'field')
+    let millWorld = applyEdit(emptyWorld(12), t, {
+      type: 'placeBlock',
+      cell: key(25, 1, 25),
+      kind: 'windmill',
+      color: 0,
+      from: null,
+    });
+    const millAgroCols: number[] = [];
+    for (let z = 24; z <= 26; z++) {
+      for (let x = 26; x <= 27; x++) {
+        millAgroCols.push(columnIndex(x, z));
+      }
+    }
+    const millZones = paintZones(createEmptyZones(), millAgroCols, 'agro', t);
+    for (let step = 1; step <= 3; step++) {
+      const batch = rankAgroCandidates(millWorld, t, millZones, step, 2);
+      for (const item of batch) {
+        millWorld = applyEdit(
+          millWorld,
+          t,
+          item.kind === 'tree'
+            ? { type: 'placeBlock', cell: item.cell, kind: 'tree', color: 0, from: null }
+            : { type: 'placeFloor', cell: item.cell, floor: 'garden' },
+        );
+      }
+    }
+    expect([...millWorld.floors.values()].every((f) => f === 'garden')).toBe(true);
+    const resolved = resolveShape(millWorld, t, {});
+    expect([...resolved.roles.values()].some((r) => r.role === 'wheat-field')).toBe(true);
+  });
+
+  test('residential candidates connect path and keep buildNav usableDoors non-shutIn', () => {
+    const t = flatTerrain(1);
+    let world = emptyWorld(55);
+    world = applyEdit(world, t, {
+      type: 'placeFloor',
+      cell: key(10, 1, 12),
+      floor: 'path',
+    });
+    const zones = paintZones(
+      createEmptyZones(),
+      [columnIndex(11, 12), columnIndex(12, 12), columnIndex(11, 13)],
+      'residential',
+      t,
+    );
+    const cands = rankResidentialCandidates(world, t, zones, 1);
+    expect(cands.length).toBeGreaterThan(0);
+
+    const cand = cands[0]!;
+    for (const pc of cand.pathCells) {
+      world = applyEdit(world, t, { type: 'placeFloor', cell: pc, floor: 'path' });
+    }
+    world = applyEdit(world, t, {
+      type: 'placeBlock',
+      cell: cand.houseCell,
+      kind: 'house',
+      color: 'auto',
+      from: null,
+    });
+    const shape = resolveShape(world, t, {});
+    const nav = buildNav(shape, { props: [], actors: [], sockets: [], nav: null });
+    const sid = shape.structureAt.get(cand.houseCell)!;
+    expect(usableDoors(nav, sid).length).toBeGreaterThan(0);
   });
 });

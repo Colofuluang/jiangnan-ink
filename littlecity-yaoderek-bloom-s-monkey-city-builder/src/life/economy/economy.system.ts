@@ -133,6 +133,8 @@ import {
   type StewardStatus,
   type SwitchIslandResult,
   type UpgradeSlotStatus,
+  type ZoneGrowthBlockReason,
+  type ZoneGrowthStatus,
 } from './bridge';
 import type { ErrandStepDoneEvent, RaidLootDroppedEvent } from './events';
 
@@ -179,6 +181,10 @@ interface State {
   upgradesPaidToday: boolean;
   lastTier: CitizenTier;
   tierBlockedNotifiedFor: CitizenTier | 0;
+  zoneGrowthCountdownSec: number;
+  lastZoneGrowthDay: number;
+  lastZoneGrowthHouses: number;
+  lastZoneGrowthAgro: number;
   stewardLog: StewardLogEntry[];
   worldHooks: CharterWorldHooks | null;
   repelledRaids: WeakSet<object>;
@@ -625,6 +631,132 @@ function handleErrandStepDone(s: State, ev: ErrandStepDoneEvent): void {
   reconcileRebuild(s);
 }
 
+function hasAnyZones(zones: ZonesState): boolean {
+  return zones.residential.length > 0 || zones.agro.length > 0;
+}
+
+function computeZoneGrowthPlan(s: State) {
+  const zones = s.ledger.zones;
+  const hasZones = hasAnyZones(zones);
+  const tier = currentTier(s);
+  const effects = currentBlessings(s);
+  const residentialLimit = tier.blockResidentialGrowth
+    ? 0
+    : ECONOMY.zoneGrowthMaxResidential +
+      (s.upgradesPaidToday && s.ledger.upgrades.district >= 2 ? 1 : 0) +
+      effects.zoneResidentialBonus;
+  const agroLimit = ECONOMY.zoneGrowthMaxAgro + effects.zoneAgroBonus;
+  const prosperityMin = Math.max(
+    0,
+    ECONOMY.zoneGrowthProsperityMin - effects.zoneProsperityDiscount,
+  );
+  const provisionsMin = ECONOMY.zoneGrowthProvisionsMin;
+  const residentialBlockedByTier = zones.residential.length > 0 && tier.blockResidentialGrowth;
+
+  let blockReason: ZoneGrowthBlockReason | null = null;
+  if (s.ledger.mode !== 'charter') {
+    blockReason = 'inactive';
+  } else if (!hasZones) {
+    blockReason = 'no_zones';
+  } else if (s.ledger.provisions < provisionsMin) {
+    blockReason = 'low_provisions';
+  } else if (s.ledger.prosperity < prosperityMin) {
+    blockReason = 'low_prosperity';
+  } else if (residentialBlockedByTier && zones.agro.length === 0) {
+    blockReason = 'tier_locked';
+  }
+
+  return {
+    hasZones,
+    blockReason,
+    residentialLimit,
+    agroLimit,
+    residentialBlockedByTier,
+    prosperityMin,
+    provisionsMin,
+  };
+}
+
+function currentZoneGrowthStatus(s: State): ZoneGrowthStatus {
+  const plan = computeZoneGrowthPlan(s);
+  const countdownSec =
+    plan.blockReason === 'inactive' || plan.blockReason === 'no_zones'
+      ? 0
+      : Math.max(0, Math.round(s.zoneGrowthCountdownSec * 1000) / 1000);
+  return {
+    active: s.ledger.mode === 'charter',
+    hasZones: plan.hasZones,
+    countdownSec,
+    intervalSec: ECONOMY.zoneGrowthIntervalSec,
+    initialDelaySec: ECONOMY.zoneGrowthInitialDelaySec,
+    blockReason: plan.blockReason,
+    residentialLimit: plan.residentialLimit,
+    agroLimit: plan.agroLimit,
+    residentialBlockedByTier: plan.residentialBlockedByTier,
+    prosperityMin: plan.prosperityMin,
+    provisionsMin: plan.provisionsMin,
+    lastGrowthDay: s.lastZoneGrowthDay,
+    lastGrowthHouses: s.lastZoneGrowthHouses,
+    lastGrowthAgro: s.lastZoneGrowthAgro,
+  };
+}
+
+function runZoneGrowthPulse(s: State, cold: number, famineToday = false): boolean {
+  if (s.ledger.mode !== 'charter' || famineToday) return false;
+  const plan = computeZoneGrowthPlan(s);
+  if (plan.blockReason !== null) return false;
+
+  const grown = s.worldHooks?.growZones?.(s.ledger.day, cloneZones(s.ledger.zones), {
+    residential: plan.residentialLimit,
+    agro: plan.agroLimit,
+    cold,
+  });
+  s.zoneGrowthCountdownSec = ECONOMY.zoneGrowthIntervalSec;
+  if (grown && (grown.houses > 0 || grown.agro > 0)) {
+    s.lastZoneGrowthDay = s.ledger.day;
+    s.lastZoneGrowthHouses = grown.houses;
+    s.lastZoneGrowthAgro = grown.agro;
+    emitNotice(s, {
+      kind: 'zone_growth',
+      day: s.ledger.day,
+      detail: `${grown.houses},${grown.agro}`,
+    });
+    return true;
+  }
+  return false;
+}
+
+function stepZoneGrowth(s: State, dt: number, cold: number): void {
+  if (s.ledger.mode !== 'charter' || dt <= 0) return;
+  const plan = computeZoneGrowthPlan(s);
+  if (plan.blockReason !== null) return;
+  if (s.zoneGrowthCountdownSec <= 0) {
+    s.zoneGrowthCountdownSec = ECONOMY.zoneGrowthInitialDelaySec;
+  }
+  s.zoneGrowthCountdownSec = Math.max(0, s.zoneGrowthCountdownSec - dt);
+  if (s.zoneGrowthCountdownSec <= 0) {
+    runZoneGrowthPulse(s, cold);
+  }
+}
+
+function syncZoneTimerAfterPaint(s: State, hadBefore: boolean, prioritizeInitial: boolean): void {
+  const hasNow = hasAnyZones(s.ledger.zones);
+  if (!hasNow) {
+    s.zoneGrowthCountdownSec = 0;
+    return;
+  }
+  if (!hadBefore) {
+    s.zoneGrowthCountdownSec = ECONOMY.zoneGrowthInitialDelaySec;
+    return;
+  }
+  if (prioritizeInitial) {
+    s.zoneGrowthCountdownSec =
+      s.zoneGrowthCountdownSec > 0
+        ? Math.min(s.zoneGrowthCountdownSec, ECONOMY.zoneGrowthInitialDelaySec)
+        : ECONOMY.zoneGrowthInitialDelaySec;
+  }
+}
+
 function resetDailyFlows(s: State): void {
   s.provisionsInToday = 0;
   s.provisionsInPrevDay = 0;
@@ -855,36 +987,7 @@ function settleDawn(s: State): void {
   reconcileRebuild(s);
 
   // Organic zone growth at dawn when provisions, morale, and citizen tier allow
-  const zones = s.ledger.zones;
-  const residentialLimit = tier.blockResidentialGrowth
-    ? 0
-    : ECONOMY.zoneGrowthMaxResidential +
-      (s.upgradesPaidToday && s.ledger.upgrades.district >= 2 ? 1 : 0) +
-      effects.zoneResidentialBonus;
-  const agroLimit = ECONOMY.zoneGrowthMaxAgro + effects.zoneAgroBonus;
-  const zoneProsperityMin = Math.max(
-    0,
-    ECONOMY.zoneGrowthProsperityMin - effects.zoneProsperityDiscount,
-  );
-  if (
-    !famineToday &&
-    s.ledger.provisions >= ECONOMY.zoneGrowthProvisionsMin &&
-    s.ledger.prosperity >= zoneProsperityMin &&
-    (zones.residential.length > 0 || zones.agro.length > 0)
-  ) {
-    const grown = s.worldHooks?.growZones?.(s.ledger.day, cloneZones(zones), {
-      residential: residentialLimit,
-      agro: agroLimit,
-      cold,
-    });
-    if (grown && (grown.houses > 0 || grown.agro > 0)) {
-      emitNotice(s, {
-        kind: 'zone_growth',
-        day: s.ledger.day,
-        detail: `${grown.houses},${grown.agro}`,
-      });
-    }
-  }
+  runZoneGrowthPulse(s, cold, famineToday);
 
   // Steward auto-repair: buy harbor timber once at dawn when ruins wait for stalled rebuilds
   if (
@@ -1454,6 +1557,10 @@ export default defineSystem<State>({
       upgradesPaidToday: true,
       lastTier: 1,
       tierBlockedNotifiedFor: 0,
+      zoneGrowthCountdownSec: 0,
+      lastZoneGrowthDay: 0,
+      lastZoneGrowthHouses: 0,
+      lastZoneGrowthAgro: 0,
       stewardLog: [],
       worldHooks: null,
       repelledRaids: new WeakSet(),
@@ -1528,14 +1635,18 @@ export default defineSystem<State>({
       getZones: () => cloneZones(state.ledger.zones),
       setZones(zones: ZonesState): boolean {
         if (state.ledger.mode !== 'charter') return false;
+        const hadBefore = hasAnyZones(state.ledger.zones);
         state.ledger.zones = sanitizeZones(zones);
+        syncZoneTimerAfterPaint(state, hadBefore, true);
         return true;
       },
       paintZones(cols: readonly number[], brush: ZoneBrush, terrain?: Terrain): boolean {
         if (state.ledger.mode !== 'charter') return false;
+        const hadBefore = hasAnyZones(state.ledger.zones);
         const next = applyZoneBrush(state.ledger.zones, cols, brush, terrain);
         if (next === state.ledger.zones) return false;
         state.ledger.zones = next;
+        syncZoneTimerAfterPaint(state, hadBefore, brush !== 'erase');
         return true;
       },
       clearZones(): boolean {
@@ -1547,8 +1658,10 @@ export default defineSystem<State>({
           return false;
         }
         state.ledger.zones = createEmptyZones();
+        state.zoneGrowthCountdownSec = 0;
         return true;
       },
+      getZoneGrowthStatus: () => currentZoneGrowthStatus(state),
       setMode(mode: CharterMode) {
         if (state.ledger.mode === mode) return;
         state.ledger.mode = mode;
@@ -1567,6 +1680,13 @@ export default defineSystem<State>({
         state.lastTier = mode === 'charter' ? currentTier(state).tier : 1;
         state.stewardLog = [];
         state.convertedPeople.clear();
+        state.lastZoneGrowthDay = 0;
+        state.lastZoneGrowthHouses = 0;
+        state.lastZoneGrowthAgro = 0;
+        state.zoneGrowthCountdownSec =
+          mode === 'charter' && hasAnyZones(state.ledger.zones)
+            ? ECONOMY.zoneGrowthInitialDelaySec
+            : 0;
         resetDailyFlows(state);
         if (mode === 'charter') {
           syncCrowdBehavior(state);
@@ -1576,6 +1696,7 @@ export default defineSystem<State>({
       loadLedger(next: LedgerState) {
         const modeChanged = next.mode !== state.ledger.mode;
         const dayOrModeChanged = next.day !== state.ledger.day || modeChanged;
+        const hadZonesBefore = hasAnyZones(state.ledger.zones);
         const blessings = sanitizeBlessingIds(next.blessings);
         state.ledger = {
           ...next,
@@ -1601,6 +1722,14 @@ export default defineSystem<State>({
         }
         if (modeChanged) {
           state.stewardLog = [];
+          state.lastZoneGrowthDay = 0;
+          state.lastZoneGrowthHouses = 0;
+          state.lastZoneGrowthAgro = 0;
+        }
+        if (state.ledger.mode !== 'charter' || !hasAnyZones(state.ledger.zones)) {
+          state.zoneGrowthCountdownSec = 0;
+        } else if (dayOrModeChanged || !hadZonesBefore) {
+          state.zoneGrowthCountdownSec = ECONOMY.zoneGrowthInitialDelaySec;
         }
         state.lastTier = state.ledger.mode === 'charter' ? currentTier(state).tier : 1;
         if (state.ledger.mode === 'charter') {
@@ -1982,6 +2111,12 @@ export default defineSystem<State>({
           islands: nextIslands,
         };
         state.ledger.zones = cloneZones(targetZones);
+        state.lastZoneGrowthDay = 0;
+        state.lastZoneGrowthHouses = 0;
+        state.lastZoneGrowthAgro = 0;
+        state.zoneGrowthCountdownSec = hasAnyZones(targetZones)
+          ? ECONOMY.zoneGrowthInitialDelaySec
+          : 0;
         emitNotice(state, {
           kind: 'island_switched',
           day: state.ledger.day,
@@ -2164,6 +2299,7 @@ export default defineSystem<State>({
     }
 
     reconcileRebuild(state);
+    stepZoneGrowth(state, dt, season.cold);
     stepHarbourExports(state);
     stepRaidDefense(state, dt);
   },

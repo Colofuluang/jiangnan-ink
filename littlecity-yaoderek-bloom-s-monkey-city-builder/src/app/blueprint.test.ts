@@ -308,4 +308,50 @@ describe('diffSpatialRecipes 6-recipe predictor', () => {
 
     cleanup();
   });
+
+  test('rebases open draft cleanly when game.amend modifies other cells mid-draft', () => {
+    const { game, bridge, session, cleanup } = makeCharterSetup(59, 40, 20);
+
+    // Stage a 3-material fountain draft
+    expect(
+      session.stage({
+        type: 'placeBlock',
+        cell: key(10, 1, 10),
+        kind: 'fountain',
+        color: 0,
+        from: null,
+      }).ok,
+    ).toBe(true);
+    expect(session.snapshot().cost.netMaterials).toBe(3);
+    expect(session.snapshot().cost.refundMaterials).toBe(0);
+
+    // External intraday zone growth amends a house, path, and two gardens elsewhere on the island
+    const amended = game.amend([
+      { type: 'placeFloor', cell: key(20, 1, 20), floor: 'path' },
+      { type: 'placeBlock', cell: key(21, 1, 20), kind: 'house', color: 'auto', from: null },
+      { type: 'placeFloor', cell: key(24, 1, 24), floor: 'garden' },
+      { type: 'placeFloor', cell: key(25, 1, 24), floor: 'garden' },
+    ]);
+    expect(amended).toBe(4);
+
+    // Snapshot must rebase onto the amended world without phantom refunds or negative foodNet delta
+    const snap = session.snapshot();
+    expect(snap.dirty).toBe(true);
+    expect(snap.cost.grossMaterials).toBe(3);
+    expect(snap.cost.refundMaterials).toBe(0);
+    expect(snap.cost.netMaterials).toBe(3);
+    expect(snap.projectedDelta.foodNet).toBe(0);
+
+    // Undo and commit still act strictly on the staged fountain
+    expect(session.undo()).toBe(true);
+    expect(session.dirty).toBe(false);
+    expect(session.redo()).toBe(true);
+    const commitRes = session.commit();
+    expect(commitRes.ok).toBe(true);
+    expect(bridge.getState().materials).toBe(37);
+    expect(game.world.blocks.get(key(10, 1, 10))?.kind).toBe('fountain');
+    expect(game.world.blocks.get(key(21, 1, 20))?.kind).toBe('house');
+
+    cleanup();
+  });
 });

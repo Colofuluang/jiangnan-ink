@@ -12,6 +12,7 @@ import {
   inColumnBounds,
   key,
   keyX,
+  keyY,
   keyZ,
   type CellKey,
 } from '@/core/grid';
@@ -42,9 +43,11 @@ export interface ResidentialCandidate {
   readonly score: number;
 }
 
+export type AgroKind = 'tree' | 'garden' | 'wheat';
+
 export interface AgroCandidate {
   readonly cell: CellKey;
-  readonly kind: 'tree' | 'garden';
+  readonly kind: AgroKind;
   readonly score: number;
 }
 
@@ -396,9 +399,152 @@ export function rankResidentialCandidates(
   return candidates;
 }
 
+const AGRO_ROTATION: readonly AgroKind[] = ['tree', 'garden', 'wheat'];
+
+interface OpenAgroSpot {
+  readonly cell: CellKey;
+  readonly x: number;
+  readonly z: number;
+  readonly h: number;
+  readonly baseScore: number;
+}
+
+function collectWindmills(world: World): Array<readonly [number, number]> {
+  const mills: Array<readonly [number, number]> = [];
+  for (const [cell, block] of world.blocks) {
+    if (block.kind === 'windmill') {
+      mills.push([keyX(cell), keyZ(cell)]);
+    }
+  }
+  return mills;
+}
+
+function minWindmillDist(x: number, z: number, mills: readonly (readonly [number, number])[]): number {
+  let best = Infinity;
+  for (const [mx, mz] of mills) {
+    const d = Math.abs(mx - x) + Math.abs(mz - z);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function countGardenAndWheatInAgro(
+  world: World,
+  agroSet: ReadonlySet<number>,
+  mills: readonly (readonly [number, number])[],
+): { readonly garden: number; readonly wheat: number; readonly gardenCells: Set<CellKey> } {
+  const gardenCells = new Set<CellKey>();
+  for (const [cell, fl] of world.floors) {
+    if (fl === 'garden') gardenCells.add(cell);
+  }
+
+  let garden = 0;
+  let wheat = 0;
+  const visited = new Set<CellKey>();
+
+  for (const start of gardenCells) {
+    if (visited.has(start)) continue;
+    const comp: CellKey[] = [start];
+    visited.add(start);
+    let agroCount = agroSet.has(columnIndex(keyX(start), keyZ(start))) ? 1 : 0;
+    let touchesWindmill = minWindmillDist(keyX(start), keyZ(start), mills) <= 2;
+
+    for (let head = 0; head < comp.length; head++) {
+      const cur = comp[head]!;
+      const cx = keyX(cur);
+      const cy = keyY(cur);
+      const cz = keyZ(cur);
+      for (const [dx, dz] of DIR4) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        if (!inColumnBounds(nx, nz)) continue;
+        const ncell = key(nx, cy, nz);
+        if (!gardenCells.has(ncell) || visited.has(ncell)) continue;
+        visited.add(ncell);
+        comp.push(ncell);
+        if (agroSet.has(columnIndex(nx, nz))) agroCount++;
+        if (!touchesWindmill && minWindmillDist(nx, nz, mills) <= 2) {
+          touchesWindmill = true;
+        }
+      }
+    }
+
+    if (agroCount === 0) continue;
+    if (comp.length >= 4 && touchesWindmill) {
+      wheat += agroCount;
+    } else if (agroCount >= 2) {
+      const w = Math.floor(agroCount / 2);
+      wheat += w;
+      garden += agroCount - w;
+    } else {
+      garden += agroCount;
+    }
+  }
+
+  return { garden, wheat, gardenCells };
+}
+
+function agroKindBonus(
+  world: World,
+  terrain: Terrain,
+  spot: OpenAgroSpot,
+  kind: AgroKind,
+  simGardens: ReadonlySet<CellKey>,
+  mills: readonly (readonly [number, number])[],
+): number {
+  if (kind === 'wheat') {
+    const millDist = minWindmillDist(spot.x, spot.z, mills);
+    let adjacentGarden = false;
+    for (const [dx, dz] of DIR4) {
+      const nx = spot.x + dx;
+      const nz = spot.z + dz;
+      if (!inColumnBounds(nx, nz)) continue;
+      const nh = terrain.height[columnIndex(nx, nz)] ?? 0;
+      if (nh >= 1 && simGardens.has(key(nx, nh, nz))) {
+        adjacentGarden = true;
+        break;
+      }
+    }
+    return (millDist <= 2 ? 600 : millDist <= 4 ? 150 : 0) + (adjacentGarden ? 350 : 0);
+  }
+
+  let nearHouse = false;
+  for (const [dx, dz] of DIR4) {
+    const nx = spot.x + dx;
+    const nz = spot.z + dz;
+    if (!inColumnBounds(nx, nz)) continue;
+    const nh = terrain.height[columnIndex(nx, nz)] ?? 0;
+    if (nh >= 1 && world.blocks.get(key(nx, nh, nz))?.kind === 'house') {
+      nearHouse = true;
+      break;
+    }
+  }
+
+  if (kind === 'garden') {
+    return nearHouse ? 300 : 0;
+  }
+
+  let nearTree = false;
+  for (let dz = -1; dz <= 1 && !nearTree; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dz === 0) continue;
+      const nx = spot.x + dx;
+      const nz = spot.z + dz;
+      if (!inColumnBounds(nx, nz)) continue;
+      const nh = terrain.height[columnIndex(nx, nz)] ?? 0;
+      if (nh >= 1 && world.blocks.get(key(nx, nh, nz))?.kind === 'tree') {
+        nearTree = true;
+        break;
+      }
+    }
+  }
+  return (nearTree ? 250 : 0) - (nearHouse ? 300 : 0);
+}
+
 /**
- * Rank deterministic candidate spots in the agro zone, alternating between tree and garden growth
- * while preferring flat ground and avoiding uncommitted draft columns.
+ * Rank deterministic candidate spots in the agro zone, rotating across tree, garden, and wheat
+ * (clustered garden plots for wheat-field resolution) while preferring flat ground and avoiding
+ * uncommitted draft columns.
  */
 export function rankAgroCandidates(
   world: World,
@@ -410,9 +556,15 @@ export function rankAgroCandidates(
 ): AgroCandidate[] {
   if (count <= 0 || zones.agro.length === 0) return [];
 
-  let agroTrees = 0;
-  let agroGardens = 0;
-  const openSpots: Array<{ cell: CellKey; score: number }> = [];
+  const agroSet = new Set(zones.agro);
+  const mills = collectWindmills(world);
+  const { garden: gardenCount, wheat: wheatCount, gardenCells } = countGardenAndWheatInAgro(
+    world,
+    agroSet,
+    mills,
+  );
+  const counts: Record<AgroKind, number> = { tree: 0, garden: gardenCount, wheat: wheatCount };
+  const openSpots: OpenAgroSpot[] = [];
 
   for (const col of zones.agro) {
     const x = col % SIZE_X;
@@ -422,8 +574,7 @@ export function rankAgroCandidates(
     if (h < 1 || h >= 10) continue;
     const cell = key(x, h, z);
 
-    if (world.blocks.get(cell)?.kind === 'tree') agroTrees++;
-    if (world.floors.get(cell) === 'garden') agroGardens++;
+    if (world.blocks.get(cell)?.kind === 'tree') counts.tree++;
 
     if (blockedCols?.has(col)) continue;
     if (world.blocks.has(cell) || world.floors.has(cell)) continue;
@@ -433,39 +584,60 @@ export function rankAgroCandidates(
     const noise = rand(world.seed, 'zone-agro', day, x, z) * 25;
     openSpots.push({
       cell,
-      score: same4 * 400 + grassBonus - h * 10 + noise,
+      x,
+      z,
+      h,
+      baseScore: same4 * 400 + grassBonus - h * 10 + noise,
     });
   }
 
-  openSpots.sort((a, b) => b.score - a.score || a.cell - b.cell);
+  const editFor = (cell: CellKey, kind: AgroKind): Edit =>
+    kind === 'tree'
+      ? { type: 'placeBlock', cell, kind: 'tree', color: 0, from: null }
+      : { type: 'placeFloor', cell, floor: 'garden' };
 
+  const takenCells = new Set<CellKey>();
+  const simGardens = new Set<CellKey>(gardenCells);
   const chosen: AgroCandidate[] = [];
-  for (let i = 0; i < openSpots.length && chosen.length < count; i++) {
-    const spot = openSpots[i]!;
-    const preferTree =
-      agroTrees < agroGardens
-        ? true
-        : agroGardens < agroTrees
-          ? false
-          : (day + i) % 2 === 0;
-    const primary: 'tree' | 'garden' = preferTree ? 'tree' : 'garden';
-    const fallback: 'tree' | 'garden' = preferTree ? 'garden' : 'tree';
 
-    const editFor = (kind: 'tree' | 'garden'): Edit =>
-      kind === 'tree'
-        ? { type: 'placeBlock', cell: spot.cell, kind: 'tree', color: 0, from: null }
-        : { type: 'placeFloor', cell: spot.cell, floor: 'garden' };
+  for (let i = 0; i < count && takenCells.size < openSpots.length; i++) {
+    const start = (((day - 1 + i) % AGRO_ROTATION.length) + AGRO_ROTATION.length) % AGRO_ROTATION.length;
+    const rotated = [
+      AGRO_ROTATION[start]!,
+      AGRO_ROTATION[(start + 1) % 3]!,
+      AGRO_ROTATION[(start + 2) % 3]!,
+    ];
+    rotated.sort((a, b) => counts[a] - counts[b]);
 
-    const picked = canApply(world, terrain, editFor(primary)).ok
-      ? primary
-      : canApply(world, terrain, editFor(fallback)).ok
-        ? fallback
-        : null;
-    if (!picked) continue;
+    let pickedKind: AgroKind | null = null;
+    let pickedSpot: OpenAgroSpot | null = null;
+    let pickedScore = -Infinity;
 
-    if (picked === 'tree') agroTrees++;
-    else agroGardens++;
-    chosen.push({ cell: spot.cell, kind: picked, score: spot.score });
+    for (const kind of rotated) {
+      for (const spot of openSpots) {
+        if (takenCells.has(spot.cell)) continue;
+        if (!canApply(world, terrain, editFor(spot.cell, kind)).ok) continue;
+        const score = spot.baseScore + agroKindBonus(world, terrain, spot, kind, simGardens, mills);
+        if (
+          pickedKind !== kind
+            ? pickedSpot === null
+            : score > pickedScore || (score === pickedScore && spot.cell < pickedSpot!.cell)
+        ) {
+          pickedKind = kind;
+          pickedSpot = spot;
+          pickedScore = score;
+        }
+      }
+      if (pickedSpot !== null) break;
+    }
+
+    if (!pickedKind || !pickedSpot) break;
+    takenCells.add(pickedSpot.cell);
+    counts[pickedKind]++;
+    if (pickedKind === 'garden' || pickedKind === 'wheat') {
+      simGardens.add(pickedSpot.cell);
+    }
+    chosen.push({ cell: pickedSpot.cell, kind: pickedKind, score: pickedScore });
   }
 
   return chosen;

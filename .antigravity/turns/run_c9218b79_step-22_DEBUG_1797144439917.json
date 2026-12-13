@@ -1,0 +1,10 @@
+{
+  "summary": "修复 Step 22 实机验收暴露的两项阻断缺陷：(1) 修正农林区三类轮作语义错配——在 src/world/zones.ts 将 AgroKind 修正为 'tree' | 'garden' | 'wheat'（AGRO_ROTATION = ['tree', 'garden', 'wheat']），识别风车邻近/聚簇的麦田并引导 'wheat' 候选优先向既有菜圃或风车 2 格内聚簇，同时在 src/app/main.ts 的 worldHooks.growZones 中将 'garden' 与 'wheat' 统一落地为 floor: 'garden'，彻底消除误落休闲运动场 'field'（kickabout-green）及零粮草收益的问题；(2) 修复日内脉冲期间活跃蓝图草稿造价与收益污染——在 src/app/blueprint.ts 为 BlueprintSession 增加基于 baseWorld 的自动重基准（ensureRebased），当 growZones 等外部 game.amend 变更 game.world 时，将未提交的草稿条目与撤销/重做栈无损重放到最新世界快照，确保 snapshot() 始终输出准确的净耗材与 projectedDelta；(3) 在 src/world/zones.test.ts 与 src/app/blueprint.test.ts 补充风车聚簇成麦田（wheat-field）与草稿期间 game.amend 自动重基准单测。验证：node v24.1.0，npm run typecheck、npm run lint（0 warnings）、npm run translate -- --bare（8 语种 1167 行 0 missing / 0 stale / 0 bare）、npm run build（1141 modules）、npm test（199/199 单测文件 2509 passed | 6 skipped）、npx vitest run --project e2e tests/e2e/charter.e2e.test.ts（16/16 passed）全部通过；vite preview dist/ 无头浏览器实机复验确认 4× 倍速日内脉冲后农林区仅生成 tree/garden（0 kickabout-green，shutIn=0），且喷泉草稿在脉冲前后保持 netMaterials=3、refundMaterials=0、projectedDelta.foodNet=0，consoleErrors/pageErrors/networkErrors 均为空。",
+  "touchedFiles": [
+    "src/world/zones.ts",
+    "src/app/main.ts",
+    "src/app/blueprint.ts",
+    "src/world/zones.test.ts",
+    "src/app/blueprint.test.ts"
+  ]
+}

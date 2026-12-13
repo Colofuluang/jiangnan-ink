@@ -28,9 +28,10 @@ import { sceneNote, type SceneNote } from './scene-note';
 import { createStatsStrip } from '@/ui/stats/strip';
 import { createStatsWatch } from '@/ui/stats/watch';
 import { hash, rand } from '@/core/rand';
-import { NO_CELL, SIZE_X, SIZE_Z, columnIndex, edgeCells, key, keyX, keyY, keyZ } from '@/core/grid';
+import { CELL_H, DIR4, NO_CELL, SIZE_X, SIZE_Z, columnIndex, edgeCells, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
+import { compose, scaling, translation, type Mat4Like } from '@/core/mat4';
 import { MAT, type Edit, type Terrain, type World } from '@/core/world';
-import type { LifeRuntime } from '@/life/api';
+import type { InstanceHandle, LifeRuntime } from '@/life/api';
 import { crowdOf } from '@/life/doors/table';
 import { createLife } from '@/life/runtime';
 import { mischiefOf } from '@/life/mischief/director';
@@ -50,6 +51,8 @@ import { dressDue, onlyStartingTrees } from '@/ui/growth';
 import { isPhone } from '@/ui/dom';
 import { createInterface, type Interface } from '@/ui/interface';
 import { isRuin } from '@/world/damage';
+import { MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
+import { DAMAGE_COLORS } from '@/style/damage';
 import { decodeTown, encodeTown, loadTown } from '@/world/save';
 import { applyEdit, canApply } from '@/world/world';
 import { frameDrawn, slowDevice, startAnalytics, track, townShown } from './analytics';
@@ -84,6 +87,7 @@ import {
   draftBlockedColumns,
   rankAgroCandidates,
   rankResidentialCandidates,
+  type AgroKind,
 } from '@/world/zones';
 import { createBlueprintSession } from './blueprint';
 
@@ -311,6 +315,7 @@ function setCharterMode(nextMode: CharterMode): void {
   const bridge = charterOf(view.stage);
   if (!bridge) return;
   if (nextMode === 'sandbox') {
+    clearZoneScaffolds();
     if (blueprint.dirty) blueprint.clear();
     view.setGhost(null);
     bridge.setMode('sandbox');
@@ -386,6 +391,89 @@ function setCharterMode(nextMode: CharterMode): void {
 restoreCharter(start.world);
 restoreEmpire(start.world);
 
+const ZONE_SCAFFOLD_DURATION_SEC = 1.9;
+let cachedZoneScaffoldMesh: MeshData | null = null;
+const activeZoneScaffolds: Array<{
+  readonly handle: InstanceHandle;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  age: number;
+  readonly duration: number;
+}> = [];
+
+function getZoneScaffoldMesh(): MeshData {
+  if (cachedZoneScaffoldMesh) return cachedZoneScaffoldMesh;
+  const b = new MeshBuilder({ ink: 'zone-scaffold' });
+  b.setColor(DAMAGE_COLORS.scaffold).setPattern(PATTERN.planks);
+  const out = 0.64;
+  const poleH = CELL_H + 0.34;
+  const poleW = 0.045;
+  b.setInk('zone-scaffold-poles');
+  for (const sx of [-out, out]) {
+    for (const sz of [-out, out]) {
+      b.boxAt([sx, 0, sz], [poleW, poleH, poleW]);
+    }
+  }
+  const plankY = CELL_H * 0.72;
+  const span = out * 2 + poleW;
+  b.setInk('zone-scaffold-planks');
+  b.boxAt([0, plankY, -out], [span, 0.04, 0.08]);
+  b.boxAt([0, plankY, out], [span, 0.04, 0.08]);
+  b.boxAt([-out, plankY, 0], [0.08, 0.04, span]);
+  b.boxAt([out, plankY, 0], [0.08, 0.04, span]);
+  cachedZoneScaffoldMesh = b.build();
+  return cachedZoneScaffoldMesh;
+}
+
+function scaffoldMatrix(x: number, y: number, z: number, scaleY: number): Mat4Like {
+  return compose(translation(x, y, z), scaling(1, scaleY, 1));
+}
+
+function spawnZoneScaffold(cell: CellKey): void {
+  const x = keyX(cell) + 0.5;
+  const y = keyY(cell) * CELL_H;
+  const z = keyZ(cell) + 0.5;
+  const handle = view.stage.spawnMesh(getZoneScaffoldMesh(), scaffoldMatrix(x, y, z, 0.12));
+  activeZoneScaffolds.push({
+    handle,
+    x,
+    y,
+    z,
+    age: 0,
+    duration: ZONE_SCAFFOLD_DURATION_SEC,
+  });
+}
+
+function tickZoneScaffolds(dt: number): void {
+  if (dt <= 0 || activeZoneScaffolds.length === 0) return;
+  for (let i = activeZoneScaffolds.length - 1; i >= 0; i--) {
+    const item = activeZoneScaffolds[i]!;
+    item.age += dt;
+    const t = Math.min(1, item.age / item.duration);
+    if (t >= 1) {
+      item.handle.release();
+      activeZoneScaffolds.splice(i, 1);
+      continue;
+    }
+    let scaleY = 1;
+    if (t < 0.16) {
+      const u = t / 0.16;
+      scaleY = 0.12 + 0.88 * (1 - (1 - u) * (1 - u));
+    } else if (t > 0.82) {
+      const u = (1 - t) / 0.18;
+      scaleY = Math.max(0.05, u * u);
+    }
+    item.handle.setMatrix(scaffoldMatrix(item.x, item.y, item.z, scaleY));
+  }
+}
+
+function clearZoneScaffolds(): void {
+  while (activeZoneScaffolds.length > 0) {
+    activeZoneScaffolds.pop()!.handle.release();
+  }
+}
+
 function countShapeShutInHouses(shape: ShapePlan): number {
   const nav = buildNav(shape, { props: [], actors: [], sockets: [], nav: null });
   let shutIn = 0;
@@ -394,6 +482,20 @@ function countShapeShutInHouses(shape: ShapePlan): number {
     if (usableDoors(nav, s.id).length === 0) shutIn++;
   }
   return shutIn;
+}
+
+function hasAdjacentHouse(world: World, terrain: Terrain, cell: CellKey): boolean {
+  const x = keyX(cell);
+  const z = keyZ(cell);
+  for (const [dx, dz] of DIR4) {
+    const nx = x + dx;
+    const nz = z + dz;
+    if (nx < 0 || nx >= SIZE_X || nz < 0 || nz >= SIZE_Z) continue;
+    const nh = terrain.height[columnIndex(nx, nz)] ?? 0;
+    if (nh < 1) continue;
+    if (world.blocks.get(key(nx, nh, nz))?.kind === 'house') return true;
+  }
+  return false;
 }
 
 function connectCharterWorldHooks(): void {
@@ -482,9 +584,9 @@ function connectCharterWorldHooks(): void {
       const allEdits: Edit[] = [];
       let houses = 0;
       let agro = 0;
+      const baselineShutIn = countShapeShutInHouses(game.shape);
 
       if (limits.residential > 0 && zones.residential.length > 0) {
-        const baselineShutIn = countShapeShutInHouses(game.shape);
         const candidates = rankResidentialCandidates(simWorld, t, zones, day, blockedCols);
         for (const cand of candidates) {
           if (houses >= limits.residential) break;
@@ -557,26 +659,48 @@ function connectCharterWorldHooks(): void {
         for (const pick of agroPicks) {
           const pcol = columnIndex(keyX(pick.cell), keyZ(pick.cell));
           if (blockedCols.has(pcol)) continue;
-          const edit: Edit =
-            pick.kind === 'tree'
+
+          const makeAgroEdit = (kind: AgroKind): Edit =>
+            kind === 'tree'
               ? { type: 'placeBlock', cell: pick.cell, kind: 'tree', color: 0, from: null }
               : { type: 'placeFloor', cell: pick.cell, floor: 'garden' };
-          if (!canApply(simWorld, t, edit).ok) continue;
-          if (draftWorld && draftTerrain && !canApply(draftWorld, draftTerrain, edit).ok) continue;
-          simWorld = applyEdit(simWorld, t, edit);
-          allEdits.push(edit);
+
+          let chosenEdit: Edit | null = null;
+          const tryKinds: readonly AgroKind[] =
+            pick.kind === 'tree' ? ['tree', 'garden'] : [pick.kind];
+          for (const kind of tryKinds) {
+            const edit = makeAgroEdit(kind);
+            if (!canApply(simWorld, t, edit).ok) continue;
+            if (draftWorld && draftTerrain && !canApply(draftWorld, draftTerrain, edit).ok) continue;
+            if (kind === 'tree' && hasAdjacentHouse(simWorld, t, pick.cell)) {
+              const testWorld = applyEdit(simWorld, t, edit);
+              if (countShapeShutInHouses(game.preview(testWorld)) > baselineShutIn) continue;
+            }
+            chosenEdit = edit;
+            break;
+          }
+          if (!chosenEdit) continue;
+          simWorld = applyEdit(simWorld, t, chosenEdit);
+          allEdits.push(chosenEdit);
           agro++;
         }
       }
 
       if (allEdits.length > 0) {
         game.amend(allEdits);
+        for (const e of allEdits) {
+          if (e.type === 'placeBlock') {
+            signals.emit('blockLanded', e.cell);
+            if (e.kind === 'house') spawnZoneScaffold(e.cell);
+          }
+        }
       }
       return { houses, agro };
     },
     exportCurrentIsland: () => ({ townCode: encodeTown(game.world) }),
     createColonyTownCode: (seed: number) => encodeTown(freshIsland(seed).world),
     loadIslandWorld: (payload) => {
+      clearZoneScaffolds();
       if (blueprint.dirty) blueprint.clear();
       view.setGhost(null);
       charterGuide?.clear();
@@ -678,6 +802,7 @@ mischief.connect({
 
 /** A different town: life and the signals start over with its seed; the held time of day carries across. */
 function open(next: GameStart, importedCharter?: LedgerState | null): void {
+  clearZoneScaffolds();
   const targetMode: CharterMode = importedCharter
     ? importedCharter.mode
     : (charterOf(view.stage)?.getState().mode ?? urlCharterMode());
@@ -1256,13 +1381,16 @@ function frame(now: number): void {
   mischief.holdEdits = ready !== null;
   if (inCharter) {
     const blessingPaused = charterBlessings?.hasOpenModal() ?? false;
-    advanceCharterFrame(rawDt, blessingPaused ? 0 : charterSpeed, (stepRaw) => {
+    const effectiveSpeed = blessingPaused ? 0 : charterSpeed;
+    advanceCharterFrame(rawDt, effectiveSpeed, (stepRaw) => {
       const stepDt = signals.advance(stepRaw);
       life.update(stepDt);
     });
+    tickZoneScaffolds(Math.min(rawDt, 0.1) * effectiveSpeed);
   } else {
     const dt = signals.advance(rawDt);
     life.update(dt);
+    tickZoneScaffolds(dt);
   }
   mischief.flush();
   mischief.holdEdits = false;

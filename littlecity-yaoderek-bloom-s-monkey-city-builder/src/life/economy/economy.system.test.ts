@@ -16,6 +16,7 @@ import { resolved, townOf } from '@/life/people/testing';
 import type { Raid } from '@/life/raid/raid';
 import { raidsOf } from '@/life/raid/raids';
 import { createSignals } from '@/life/signals';
+import { ECONOMY } from '@/style/economy';
 import { RAID } from '@/style/raid';
 import { packRuin } from '@/world/damage';
 import { MOTHER_ISLAND_NODE_ID } from '@/world/empire';
@@ -1735,5 +1736,146 @@ describe('Sea Chart runtime exploration & sandbox isolation', () => {
     expect(notices.some((n) => n.kind === 'city_state_conquered')).toBe(true);
 
     economySystem.dispose?.(state, { stage, signals, seed: 409 });
+  });
+});
+
+describe('Intraday zone growth pulse scheduler and block status', () => {
+  test('triggers ~2.5s initial pulse and ~14s periodic pulses while exposing countdown and block reasons', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(515);
+    const town = makeTownWithHouses(1);
+    const state = economySystem.create({ stage, signals, seed: 515 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    let growCalls = 0;
+    bridge.connectWorldHooks({
+      growZones: () => {
+        growCalls++;
+        return { houses: 1, agro: 2 };
+      },
+    });
+
+    // 1. Sandbox mode stays inactive
+    expect(bridge.getZoneGrowthStatus!()).toMatchObject({
+      active: false,
+      hasZones: false,
+      countdownSec: 0,
+      blockReason: 'inactive',
+    });
+    economySystem.update(state, 5, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(0);
+
+    // 2. Charter mode with no zones reports 'no_zones'
+    bridge.setMode('charter');
+    economySystem.sync?.(state, { shape: town.shape, dressing: town.dressing }, null, {
+      stage,
+      signals,
+      seed: 515,
+    });
+    expect(bridge.getZoneGrowthStatus!()).toMatchObject({
+      active: true,
+      hasZones: false,
+      countdownSec: 0,
+      blockReason: 'no_zones',
+    });
+
+    // 3. Painting a residential zone arms the ~2.5s initial response timer
+    const resCol = columnIndex(15, 15);
+    const agroCol = columnIndex(18, 18);
+    expect(bridge.paintZones([resCol], 'residential')).toBe(true);
+    const armed = bridge.getZoneGrowthStatus!();
+    expect(armed.hasZones).toBe(true);
+    expect(armed.blockReason).toBeNull();
+    expect(armed.countdownSec).toBeCloseTo(ECONOMY.zoneGrowthInitialDelaySec, 3);
+
+    // Advance 1.0s during day -> countdown drops to ~1.5s without firing yet; dragging another tile keeps <= 1.5s
+    signals.hold('day');
+    economySystem.update(state, 1.0, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(0);
+    expect(bridge.getZoneGrowthStatus!().countdownSec).toBeCloseTo(
+      ECONOMY.zoneGrowthInitialDelaySec - 1.0,
+      3,
+    );
+    expect(bridge.paintZones([agroCol], 'agro')).toBe(true);
+    expect(bridge.getZoneGrowthStatus!().countdownSec).toBeCloseTo(
+      ECONOMY.zoneGrowthInitialDelaySec - 1.0,
+      3,
+    );
+
+    // Advance remaining 1.5s -> initial pulse fires, emits notice, resets countdown to ~14s
+    economySystem.update(state, 1.5, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(1);
+    expect(notices.filter((n) => n.kind === 'zone_growth')).toHaveLength(1);
+    const afterInitial = bridge.getZoneGrowthStatus!();
+    expect(afterInitial.countdownSec).toBeCloseTo(ECONOMY.zoneGrowthIntervalSec, 3);
+    expect(afterInitial.lastGrowthHouses).toBe(1);
+    expect(afterInitial.lastGrowthAgro).toBe(2);
+
+    // 4. Advance 13.5s -> still waiting; 0.5s more (14s total) -> second periodic pulse fires
+    economySystem.update(state, 13.5, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(1);
+    expect(bridge.getZoneGrowthStatus!().countdownSec).toBeCloseTo(0.5, 3);
+    economySystem.update(state, 0.5, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(2);
+    expect(notices.filter((n) => n.kind === 'zone_growth')).toHaveLength(2);
+    expect(bridge.getZoneGrowthStatus!().countdownSec).toBeCloseTo(ECONOMY.zoneGrowthIntervalSec, 3);
+
+    // 5. Blocking reasons pause countdown: low_provisions & low_prosperity
+    bridge.loadLedger({ ...bridge.getState(), provisions: 2, prosperity: 65 });
+    const pausedFood = bridge.getZoneGrowthStatus!();
+    expect(pausedFood.blockReason).toBe('low_provisions');
+    economySystem.update(state, 15, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(2);
+    expect(bridge.getZoneGrowthStatus!().countdownSec).toBeCloseTo(pausedFood.countdownSec, 3);
+
+    bridge.loadLedger({ ...bridge.getState(), provisions: 20, prosperity: 40 });
+    expect(bridge.getZoneGrowthStatus!().blockReason).toBe('low_prosperity');
+    economySystem.update(state, 15, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(2);
+
+    // 6. Tier 3 unmet blocks residential-only zones with 'tier_locked'
+    const bigTown = townOf((b) => {
+      for (let i = 0; i < 10; i++) {
+        b.house(6 + i * 3, 10, { floors: 4 });
+        b.house(6 + i * 3, 14, { floors: 4 });
+      }
+      b.path(5, 12, 36, 12);
+      b.put('windmill', 4, 11);
+      b.put('stall', 4, 13);
+    });
+    const crowd = createCrowd({ cap: 60 });
+    crowd.sync(bigTown.shape, bigTown.dressing, signals.time);
+    crowd.setEffectiveCap(60);
+    setCrowd(stage, crowd);
+    economySystem.sync?.(state, { shape: bigTown.shape, dressing: bigTown.dressing }, null, {
+      stage,
+      signals,
+      seed: 515,
+    });
+    bridge.loadLedger({
+      ...bridge.getState(),
+      provisions: 60,
+      prosperity: 70,
+      zones: { residential: [resCol], agro: [] },
+    });
+    const tierLocked = bridge.getZoneGrowthStatus!();
+    expect(tierLocked.blockReason).toBe('tier_locked');
+    expect(tierLocked.residentialBlockedByTier).toBe(true);
+    expect(tierLocked.residentialLimit).toBe(0);
+    economySystem.update(state, 15, signals, { stage, signals, seed: 515 });
+    expect(growCalls).toBe(2);
+
+    // Clearing zones returns status to 'no_zones'
+    expect(bridge.clearZones()).toBe(true);
+    expect(bridge.getZoneGrowthStatus!()).toMatchObject({
+      hasZones: false,
+      countdownSec: 0,
+      blockReason: 'no_zones',
+    });
+
+    setCrowd(stage, null);
+    economySystem.dispose?.(state, { stage, signals, seed: 515 });
   });
 });

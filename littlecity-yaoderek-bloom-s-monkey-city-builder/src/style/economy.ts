@@ -57,11 +57,13 @@ export const ECONOMY = defineStyle('economy', {
   gardenMoraleDailyCap: 3,
   tidalGiftAmount: 0,
 
-  // Organic zone growth thresholds and per-dawn limits
+  // Organic zone growth thresholds, intraday pulse schedule, and per-pulse limits
   zoneGrowthProsperityMin: 50,
   zoneGrowthProvisionsMin: 4,
   zoneGrowthMaxResidential: 1,
   zoneGrowthMaxAgro: 2,
+  zoneGrowthInitialDelaySec: 2.5,
+  zoneGrowthIntervalSec: 14,
 
   // Prosperity deltas and behavior thresholds
   wellDrawProsperity: 1,

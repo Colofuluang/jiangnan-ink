@@ -207,18 +207,48 @@ export function createBlueprintSession(
   const getBridge =
     typeof bridgeOrGetter === 'function' ? bridgeOrGetter : () => bridgeOrGetter;
   let terrain = baseTerrain;
+  let baseWorld = game.world;
   let entries: DraftEntry[] = [{ world: game.world, edits: [] }];
   let cursor = 0;
 
-  const currentEntry = (): DraftEntry => {
-    const cur = entries[cursor]!;
-    if (cur.edits.length === 0 && cur.world !== game.world) {
-      const fresh: DraftEntry = { world: game.world, edits: [] };
-      entries = [fresh];
+  const ensureRebased = (): void => {
+    if (baseWorld === game.world) return;
+    const nextBase = game.world;
+    if (entries.length === 1 && entries[0]!.edits.length === 0) {
+      baseWorld = nextBase;
+      entries = [{ world: nextBase, edits: [] }];
       cursor = 0;
-      return fresh;
+      return;
     }
-    return cur;
+    const nextEntries: DraftEntry[] = [{ world: nextBase, edits: [] }];
+    let sim = nextBase;
+    const cumulative: Edit[] = [];
+    let nextCursor = 0;
+    for (let i = 1; i < entries.length; i++) {
+      const prevLen = entries[i - 1]!.edits.length;
+      const stepEdits = entries[i]!.edits.slice(prevLen);
+      const accepted: Edit[] = [];
+      for (const e of stepEdits) {
+        if (!canApply(sim, terrain, e).ok) continue;
+        sim = applyEdit(sim, terrain, e);
+        accepted.push(e);
+      }
+      if (accepted.length > 0) {
+        cumulative.push(...accepted);
+        nextEntries.push({ world: sim, edits: [...cumulative] });
+      }
+      if (i <= cursor) {
+        nextCursor = nextEntries.length - 1;
+      }
+    }
+    baseWorld = nextBase;
+    entries = nextEntries;
+    cursor = nextCursor;
+  };
+
+  const currentEntry = (): DraftEntry => {
+    ensureRebased();
+    return entries[cursor]!;
   };
 
   const activeSmithyCount = (): number => countRoleStructures(game.shape, 'smithy').length;
@@ -235,9 +265,11 @@ export function createBlueprintSession(
       return currentEntry().edits.length > 0;
     },
     get canUndo() {
+      ensureRebased();
       return cursor > 0;
     },
     get canRedo() {
+      ensureRebased();
       return cursor < entries.length - 1;
     },
 
@@ -270,24 +302,28 @@ export function createBlueprintSession(
     },
 
     undo() {
+      ensureRebased();
       if (cursor <= 0) return false;
       cursor--;
       return true;
     },
 
     redo() {
+      ensureRebased();
       if (cursor >= entries.length - 1) return false;
       cursor++;
       return true;
     },
 
     clear() {
+      baseWorld = game.world;
       entries = [{ world: game.world, edits: [] }];
       cursor = 0;
     },
 
     reset(nextBaseTerrain) {
       if (nextBaseTerrain) terrain = nextBaseTerrain;
+      baseWorld = game.world;
       entries = [{ world: game.world, edits: [] }];
       cursor = 0;
     },
@@ -401,6 +437,7 @@ export function createBlueprintSession(
       }
 
       const applied = game.editRun(applicable);
+      baseWorld = game.world;
       entries = [{ world: game.world, edits: [] }];
       cursor = 0;
       return { ok: true, applied, cost, recipes };

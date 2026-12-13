@@ -1,0 +1,24 @@
+{
+  "projectName": "little-city",
+  "oneLinePositioning": "基于 littlecity 手绘水墨海岛底座，融合《Foundation》刷区实时有机自生长（民居/农林/市集工坊自动动工）与高可读分层内政 HUD 的微缩景观模拟经营游戏（V2.1 体验重构版）",
+  "mvpCoreAction": "在底部一体化建造坞用 1×1/3×3 划区画笔刷出居住/农林/工坊市集区 → 日内每 18 秒自动触发脚手架落成连通建筑（缺料或卡阶层时实时显示精确阻塞原因） → 通过极简分层顶栏与四合一【领主内政抽屉】统筹经营与海防",
+  "nonGoals": [
+    "坚决不修改 Stage 0 冻结契约文件（src/core/**、src/resolve/plan.ts、eslint.config.js 等）及不新建违规顶层目录",
+    "坚决不破坏自由画卷（Sandbox）模式零侵入隔离，也不废除地标奇观/海防要塞的蓝图手动精修拼搭乐趣",
+    "坚决不引入 React/Tailwind 等外部 UI 框架、innerHTML 动态拼接或任何后端接口，保持纯原生 TS + 九语种静态 i18n 与旧存档 100% 向后兼容"
+  ],
+  "steps": [
+    "Step 21：V2.1·日内实时划区施工脉冲与【工坊市集区】自动筑城引擎（src/style/economy.ts + src/world/zones.ts + src/life/economy/economy.system.ts：将仅黎明 480s 触发一次改为日内每 18s 定时施工脉冲且刷区后快速首栋动工，补齐农林区麦田 field 轮作、民居连片扩建及新增【工坊市集区 commercial】自动长出水井/摊位/磨坊面包链，全程严守 buildNav 零堵门与 CharterSaveV1 兼容）",
+    "Step 22：V2.1·划区自生长阻塞诊断器与画笔落点/待建脉冲可视化（src/life/economy/bridge.ts + src/ui/charter/zones-overlay.ts：新增 getZoneGrowthStatus 输出下次自动动工倒计时、待建空位数及精确停工原因［缺建材/缺粮/低民心/满人口/阶层锁死/地形不平］，画布叠加鼠标悬停格子高亮与下一处待施工虚线脉冲框）",
+    "Step 23：V2.1·顶部 HUD 极简减负重构与字号可读性回归（src/ui/charter/hud.ts + hud.css：拆解原 20 项 9px 拥挤折行顶栏，升级为 12–13px 清晰双区顶栏——主状态条仅保留［分岛日历+倍速］、［人口/阶层］、［粮/材/币/民心+日净速率］，海防波次与提前摇铃独立为右上战备胶囊，彻底消除与海盗警戒条及引导横幅的垂直重叠）",
+    "Step 24：V2.1·四合一【领主内政抽屉（Council Drawer）】收口整合（src/ui/charter/hud.ts + hud.css：将散落在顶栏的［贸易政令］［城主管家］［旧城改造与丰碑］［领主圣物］4 个零散按钮与 4 套弹窗整合为单入口多标签手绘内政抽屉，支持待办角标提醒、快捷键开关与 Esc 优先级收起）",
+    "Step 25：V2.1·底部【划区规划 × 手动精修】一体化建造坞与百科浮卡避让（src/ui/charter/{hud.ts,piece-card.ts} + src/ui/interface.ts：移除左上角孤立划区栏，在底部托盘上方整合［居住/农林/工坊市集/擦除］画笔、1×1 与 3×3 笔刷切换及实时施工进度/阻塞条，实现选划区与选手动方块自动互斥切换，并将 440px 建筑百科卡改为仅悬停或点按 ? 时轻巧浮出以释放海岛中央视野）",
+    "Step 26：V2.1·九语种 i18n 静态对齐、Playwright 实机 E2E 回归与 PROGRESS 档案同步（补齐 src/i18n/locales/*.json 九语种译文确保 0 missing/0 stale/0 bare，新增日内划区自动长房/工坊与新版 HUD 交互 E2E 测试，跑通 dot_clean -m . && npm run check && npm run build 并同步更新 docs/PROGRESS.md 至 Step 26）"
+  ],
+  "riskNotes": [
+    "日内高频自动施工防卡顿与防白嫖边界：自动施工脉冲通过 game.amend 落块时单次限 1 栋（附连通 path）并校验与未提交 blueprint.draftWorld 零冲突、usableDoors 零堵门（shutIn = 0），同时合理折算自动施工建材消耗避免绕过蓝图计价无限白嫖，沙盒模式 100% 静默",
+    "8 层单向依赖与纯函数铁律：src/world/zones.ts 与 ledger.ts 属第 3 层，严禁 import @/resolve/*（ShapePlan 角色统计与 buildNav 门禁校验必须放在第 7 层 economy/bridge 或第 8 层 app/main.ts 的 worldHooks 中），随机选址一律走 @/core/rand",
+    "UI 重构安全与自动化测试兼容：全程严守 el() + textContent（零 innerHTML 防 XSS），所有新增文案必须为静态英文字符串字面量 t('...')；重构 HUD DOM 时尽量保留或平滑迁移既有 data-ui / data-charter-* 测试选择器，防止既有 hud.test.ts 与 charter.e2e.test.ts 断言大面积断裂",
+    "外置移动硬盘 AppleDouble 污染防呆：/Volumes/LaCie 目录下已出现 ._* 隐藏文件（且 .git/objects/pack 下已有 ._pack-*.idx 警告），每次执行 vitest / build 前必须先跑 dot_clean -m .，防止 import.meta.glob 误扫二进制隐藏文件导致 discovery.test.ts 崩溃"
+  ]
+}
