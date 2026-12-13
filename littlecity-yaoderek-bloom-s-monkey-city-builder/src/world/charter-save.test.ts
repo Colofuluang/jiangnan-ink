@@ -63,6 +63,9 @@ describe('charter .town envelope round-trip & compatibility', () => {
       raidEarlyBonusActive: true,
       raidKillsTotal: 14,
       raidSunkTotal: 2,
+      blessings: ['twin_volley', 'bazaar_mint'],
+      pendingBlessings: [['eagle_watch', 'trade_leverage', 'bell_conversion']],
+      triggeredBlessingTiers: [2],
     };
 
     const text = charterTownFileText(world, ledger);
@@ -170,6 +173,9 @@ describe('charter .town envelope round-trip & compatibility', () => {
       raidEarlyBonusActive: false,
       raidKillsTotal: 0,
       raidSunkTotal: 0,
+      blessings: [],
+      pendingBlessings: [],
+      triggeredBlessingTiers: [],
     });
   });
 
@@ -205,6 +211,35 @@ describe('charter .town envelope round-trip & compatibility', () => {
     expect(loaded?.raidEarlyBonusActive).toBe(false);
     expect(loaded?.raidKillsTotal).toBe(0);
     expect(loaded?.raidSunkTotal).toBe(0);
+    expect(loaded?.blessings).toEqual([]);
+    expect(loaded?.pendingBlessings).toEqual([]);
+    expect(loaded?.triggeredBlessingTiers).toEqual([]);
+  });
+
+  test('sanitizes corrupt blessing lists, pending offers, and triggered tiers cleanly', () => {
+    const world = makeSampleWorld(35);
+    const hash = computeWorldHash(world);
+    const loaded = parseCharterPayload(
+      {
+        v: 1,
+        worldHash: hash,
+        mode: 'charter',
+        blessings: ['twin_volley', 'not_real', 'twin_volley', 'blood_bounty'],
+        pendingBlessings: [
+          ['twin_volley', 'eagle_watch', 'bazaar_mint'],
+          ['bad_id'],
+          ['bazaar_mint', 'bell_conversion'],
+        ],
+        triggeredBlessingTiers: [1, 2, 2, 5, 3, 'x'],
+      },
+      hash,
+    );
+    expect(loaded?.blessings).toEqual(['twin_volley', 'blood_bounty']);
+    expect(loaded?.pendingBlessings).toEqual([
+      ['eagle_watch', 'bazaar_mint'],
+      ['bell_conversion'],
+    ]);
+    expect(loaded?.triggeredBlessingTiers).toEqual([2, 3]);
   });
 
   test('sanitizes corrupt upgrades payloads to Lv.0..3 bounds', () => {

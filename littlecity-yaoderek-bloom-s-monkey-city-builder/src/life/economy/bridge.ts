@@ -23,6 +23,7 @@ import { plazas } from '@/resolve/facts/plazas.fact';
 import type { DressingPlan, ShapePlan, Structure, StructureId } from '@/resolve/plan';
 import { planRaid } from '../raid/site';
 import { ECONOMY } from '@/style/economy';
+import type { BlessingEffects, BlessingId } from '@/world/blessings';
 import { isRuin } from '@/world/damage';
 import {
   citizenTierForPopulation,
@@ -38,6 +39,7 @@ import {
   type BlueprintCostDiff,
   type CharterMode,
   type CharterOutcome,
+  type CitizenTier,
   type CitizenTierEvaluation,
   type LedgerState,
   type StewardConfig,
@@ -69,7 +71,10 @@ export type CharterNoticeKind =
   | 'upgrade_done'
   | 'upgrades_unpaid'
   | 'tier_up'
-  | 'tier_blocked';
+  | 'tier_blocked'
+  | 'blessing_offered'
+  | 'blessing_chosen'
+  | 'blessing_convert';
 
 export type StewardActionKind = 'feed' | 'repair' | 'repel';
 
@@ -209,6 +214,14 @@ export interface CharterDecreeStatus {
   readonly canEnactRoyalBuilders: boolean;
 }
 
+export interface CharterBlessingsStatus {
+  readonly owned: readonly BlessingId[];
+  readonly pendingOffer: readonly BlessingId[] | null;
+  readonly pendingCount: number;
+  readonly triggeredTiers: readonly CitizenTier[];
+  readonly effects: BlessingEffects;
+}
+
 export interface ZoneGrowthResult {
   readonly houses: number;
   readonly agro: number;
@@ -252,6 +265,8 @@ export interface CharterBridge {
   enactRoyalBuilders(): boolean;
   repelRaid(): boolean;
   ringRaidBell?(): boolean;
+  getBlessingsStatus?(): CharterBlessingsStatus;
+  chooseBlessing?(id: BlessingId): boolean;
   connectWorldHooks(hooks: CharterWorldHooks | null): void;
   readonly keepUpkeepPaidToday: boolean;
   readonly raidWarningActive: boolean;
@@ -473,7 +488,10 @@ function hasActiveMarketSquare(shape: ShapePlan | null): boolean {
  * Extract Castle Fortress, Grand Cathedral, and Grand Market Bazaar modular monument
  * mass (connected block count and vertical height) and real-time multipliers from ShapePlan.
  */
-export function computeMonuments(shape: ShapePlan | null): CharterMonuments {
+export function computeMonuments(
+  shape: ShapePlan | null,
+  blessings?: BlessingEffects,
+): CharterMonuments {
   const empty: MonumentTierDetail = { active: false, blocks: 0, height: 0, multiplier: 1 };
   if (!shape) {
     return { castle: empty, cathedral: empty, market: empty };
@@ -497,7 +515,7 @@ export function computeMonuments(shape: ShapePlan | null): CharterMonuments {
         active: true,
         blocks: mass.blocks,
         height: mass.height,
-        multiplier: computeMonumentMultiplier('castle', mass),
+        multiplier: computeMonumentMultiplier('castle', mass, blessings),
       };
     }
   }
@@ -540,7 +558,7 @@ export function computeMonuments(shape: ShapePlan | null): CharterMonuments {
         active: true,
         blocks: mass.blocks,
         height: mass.height,
-        multiplier: computeMonumentMultiplier('cathedral', mass),
+        multiplier: computeMonumentMultiplier('cathedral', mass, blessings),
       };
     }
   }
@@ -589,7 +607,7 @@ export function computeMonuments(shape: ShapePlan | null): CharterMonuments {
       active: true,
       blocks,
       height,
-      multiplier: computeMonumentMultiplier('market', { blocks, height }),
+      multiplier: computeMonumentMultiplier('market', { blocks, height }, blessings),
     };
   }
 
@@ -602,6 +620,7 @@ export interface ProjectedOutputOpts {
   readonly upgradesPaid?: boolean;
   readonly tier?: CitizenTierEvaluation;
   readonly monuments?: CharterMonuments;
+  readonly blessings?: BlessingEffects;
 }
 
 /**
@@ -658,10 +677,14 @@ export function computeProjectedOutput(
   const upgradesActive = opts?.upgradesPaid !== false;
   const workshopMult = upgradesActive ? getWorkshopOutputMultiplier(upgrades.workshop) : 1;
   const districtTaxMult = upgradesActive ? getDistrictTaxMultiplier(upgrades.district) : 1;
-  const monuments = opts?.monuments ?? computeMonuments(shape);
+  const blessings = opts?.blessings;
+  const monuments = opts?.monuments ?? computeMonuments(shape, blessings);
   const tierFoodMult =
     opts?.tier?.foodMultiplier ?? citizenTierForPopulation(laborAvailable).foodMultiplier;
   const tierTaxMult = opts?.tier?.taxMultiplier ?? 1;
+  const tradeMult = blessings?.tradeOutputMult ?? 1;
+  const marketMult = blessings?.marketFlorinsMult ?? 1;
+  const upkeepMult = blessings?.upkeepMult ?? 1;
 
   const passiveGardenFood = Math.min(
     ECONOMY.gardenFoodDailyCap,
@@ -684,7 +707,7 @@ export function computeProjectedOutput(
     Math.floor(treeCount / ECONOMY.forestTimberPerTrees),
   );
   const passiveSupply = Math.floor(ECONOMY.seasonSupplyMaterials / 3);
-  const staffedTimber = harbourChains * ECONOMY.tradeUnloadPerItem * 3;
+  const staffedTimber = harbourChains * ECONOMY.tradeUnloadPerItem * 3 * tradeMult;
   const timberIn = Math.round(passiveForest + passiveSupply + staffedTimber * laborRatio * workshopMult);
   const timberOut = 0;
   const timberNet = timberIn;
@@ -693,9 +716,11 @@ export function computeProjectedOutput(
     retailSpots * ECONOMY.retailSaleFlorins * 2 +
     (hasMarketSquare ? ECONOMY.marketDayTaxFlorins : 0);
   const florinsIn = Math.round(
-    staffedFlorins * laborRatio * monuments.market.multiplier * districtTaxMult * tierTaxMult,
+    staffedFlorins * laborRatio * monuments.market.multiplier * districtTaxMult * tierTaxMult * marketMult,
   );
-  const florinsOut = keepCount * ECONOMY.keepUpkeepFlorins + computeTotalUpgradesUpkeep(upgrades);
+  const florinsOut =
+    Math.round(keepCount * ECONOMY.keepUpkeepFlorins * upkeepMult) +
+    computeTotalUpgradesUpkeep(upgrades, upkeepMult);
   const florinsNet = florinsIn - florinsOut;
 
   const caps = computeStorageCaps({ barns, warehouses });

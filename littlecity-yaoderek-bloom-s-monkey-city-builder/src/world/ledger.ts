@@ -3,6 +3,12 @@
 
 import type { Terrain, World } from '@/core/world';
 import { ECONOMY, blockCost, edgeCost, floorCost, type PieceCost } from '@/style/economy';
+import {
+  sanitizeBlessingIds,
+  sanitizePendingBlessings,
+  type BlessingEffects,
+  type BlessingId,
+} from './blessings';
 import { createEmptyZones, type ZonesState } from './zones';
 
 export type CharterMode = 'charter' | 'sandbox';
@@ -91,7 +97,26 @@ export interface LedgerState {
   raidEarlyBonusActive: boolean;
   raidKillsTotal: number;
   raidSunkTotal: number;
+  blessings: BlessingId[];
+  pendingBlessings: BlessingId[][];
+  triggeredBlessingTiers: CitizenTier[];
 }
+
+/** Validate and deduplicate triggered citizen tier records (2..4). */
+export function sanitizeTriggeredTiers(raw: unknown): CitizenTier[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<CitizenTier>();
+  const out: CitizenTier[] = [];
+  for (const item of raw) {
+    if (item !== 2 && item !== 3 && item !== 4) continue;
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+export { sanitizeBlessingIds, sanitizePendingBlessings };
 
 export interface StorageSummary {
   readonly barns: number;
@@ -204,6 +229,9 @@ export function createInitialLedger(
     raidEarlyBonusActive: false,
     raidKillsTotal: 0,
     raidSunkTotal: 0,
+    blessings: [],
+    pendingBlessings: [],
+    triggeredBlessingTiers: [],
   };
 }
 
@@ -475,12 +503,13 @@ export function getUpgradeDailyUpkeep(kind: UpgradeKind, level: UpgradeLevel): n
 }
 
 /** Compute combined daily florin upkeep across all three Old-Town Upgrades. */
-export function computeTotalUpgradesUpkeep(upgrades: Readonly<UpgradesState>): number {
-  return (
+export function computeTotalUpgradesUpkeep(upgrades: Readonly<UpgradesState>, upkeepMult = 1): number {
+  const base =
     getUpgradeDailyUpkeep('district', upgrades.district) +
     getUpgradeDailyUpkeep('workshop', upgrades.workshop) +
-    getUpgradeDailyUpkeep('artillery', upgrades.artillery)
-  );
+    getUpgradeDailyUpkeep('artillery', upgrades.artillery);
+  const mult = Number.isFinite(upkeepMult) ? Math.max(0, upkeepMult) : 1;
+  return mult === 1 ? base : Math.round(base * mult);
 }
 
 /** Check whether ledger balances cover an Old-Town Upgrade step. */
@@ -547,34 +576,37 @@ export function computeNextRaidInterval(clearedWaves: number): number {
   return getRaidWaveConfig(nextWave).intervalSec;
 }
 
-/** Compute kill/sink loot in florins & timber with optional +50% early-bell bounty. */
+/** Compute kill/sink loot in florins & timber with optional +50% early-bell bounty and blessing multiplier. */
 export function computeRaidLoot(
   kind: 'raider' | 'chief' | 'vessel',
   earlyBonusActive: boolean,
+  florinsMult = 1,
 ): RaidLoot {
   const mult = earlyBonusActive ? 1 + ECONOMY.raidEarlyBellBonusRate : 1;
+  const fMult = Number.isFinite(florinsMult) ? Math.max(0, florinsMult) : 1;
+  let baseFlorins = ECONOMY.raidKillFlorins;
+  let baseMaterials = ECONOMY.raidKillMaterials;
   if (kind === 'vessel') {
-    return {
-      florins: Math.round(ECONOMY.raidVesselSinkFlorins * mult),
-      materials: Math.round(ECONOMY.raidVesselSinkMaterials * mult),
-    };
-  }
-  if (kind === 'chief') {
-    return {
-      florins: Math.round(ECONOMY.raidChiefKillFlorins * mult),
-      materials: Math.round(ECONOMY.raidChiefKillMaterials * mult),
-    };
+    baseFlorins = ECONOMY.raidVesselSinkFlorins;
+    baseMaterials = ECONOMY.raidVesselSinkMaterials;
+  } else if (kind === 'chief') {
+    baseFlorins = ECONOMY.raidChiefKillFlorins;
+    baseMaterials = ECONOMY.raidChiefKillMaterials;
   }
   return {
-    florins: Math.round(ECONOMY.raidKillFlorins * mult),
-    materials: Math.round(ECONOMY.raidKillMaterials * mult),
+    florins: Math.round(baseFlorins * mult * fMult),
+    materials: Math.round(baseMaterials * mult),
   };
 }
 
-/** Compute modular monument multiplier from connected block count and vertical height. */
+/** Compute modular monument multiplier from connected block count, height, and optional blessing resonance. */
 export function computeMonumentMultiplier(
   kind: 'castle' | 'cathedral' | 'market',
   mass: MonumentMassInput,
+  effects?: Pick<
+    BlessingEffects,
+    'monumentScaleBonus' | 'monumentMinActiveBonus' | 'monumentMaxMult'
+  >,
 ): number {
   const blocks = Math.max(0, Math.floor(mass.blocks));
   const height = Math.max(0, Math.floor(mass.height));
@@ -588,8 +620,12 @@ export function computeMonumentMultiplier(
     perBlock = ECONOMY.monumentMarketPerBlock;
     perHeight = ECONOMY.monumentMarketPerHeight;
   }
-  const raw = 1 + blocks * perBlock + height * perHeight;
-  return Number(Math.min(ECONOMY.monumentMaxMultiplier, raw).toFixed(2));
+  const delta = blocks * perBlock + height * perHeight;
+  const scale = effects?.monumentScaleBonus ?? 1;
+  const minActive = effects?.monumentMinActiveBonus ?? 0;
+  const maxMult = effects?.monumentMaxMult ?? ECONOMY.monumentMaxMultiplier;
+  const raw = 1 + Math.max(minActive, delta * scale);
+  return Number(Math.min(maxMult, raw).toFixed(2));
 }
 
 /** Compute dawn provisions consumption for `population` at winter coldness `cold` and citizen tier multiplier. */

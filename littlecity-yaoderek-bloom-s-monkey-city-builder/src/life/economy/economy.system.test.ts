@@ -1251,4 +1251,146 @@ describe('economy.system charter runtime simulation', () => {
     raids.current = null;
     economySystem.dispose?.(state, { stage, signals, seed: 149 });
   });
+
+  test('triggers 3-choice Lord Blessings on wave clear and first citizen tier promotion, applies economic/growth/conversion blessings, and stays silent in sandbox', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(193);
+    const town = townOf((b) => {
+      for (let i = 0; i < 8; i++) {
+        b.house(8 + i * 3, 10, { floors: 3 });
+      }
+      b.path(7, 12, 32, 12);
+    });
+    const crowd = createCrowd({ cap: 60 });
+    setCrowd(stage, crowd);
+
+    const raids = raidsOf(stage);
+    raids.dressing = town.dressing;
+    raids.start = () => {
+      raids.current = {
+        n: 1,
+        beat: 'sighted',
+        t: 0,
+        burnWant: 4,
+        burnt: 0,
+        lead: { x: 4, z: 24 },
+        focus: () => ({ x: 4, y: 0.4, z: 24 }),
+        applyWaveConfig() {},
+      } as unknown as Raid;
+      return null;
+    };
+
+    const state = economySystem.create({ stage, signals, seed: 193 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    // Sandbox stays silent: no pending offer even on wave or chooseBlessing attempt
+    expect(bridge.chooseBlessing?.('twin_volley')).toBe(false);
+    expect(bridge.getBlessingsStatus?.().pendingOffer).toBeNull();
+
+    // Enter Charter mode first, then populate town to 16 residents -> Tier 2 promotion triggers 1 offer
+    bridge.setMode('charter');
+    crowd.sync(town.shape, town.dressing, signals.time);
+    economySystem.sync?.(state, { shape: town.shape, dressing: town.dressing }, null, {
+      stage,
+      signals,
+      seed: 193,
+    });
+    economySystem.update(state, 0.1, signals, { stage, signals, seed: 193 });
+
+    const afterTierUp = bridge.getBlessingsStatus!();
+    expect(afterTierUp.triggeredTiers).toEqual([2]);
+    expect(afterTierUp.pendingCount).toBe(1);
+    expect(afterTierUp.pendingOffer).toHaveLength(3);
+    expect(notices.some((n) => n.kind === 'blessing_offered' && n.detail === 'tier:2')).toBe(true);
+
+    // Rejects choosing a blessing not in the current offer
+    const unoffered = (['twin_volley', 'bazaar_mint', 'bell_conversion', 'rapid_districts'] as const).find(
+      (id) => !afterTierUp.pendingOffer!.includes(id),
+    )!;
+    expect(bridge.chooseBlessing?.(unoffered)).toBe(false);
+
+    // Choose first offered blessing -> moves to owned, clears pendingOffer
+    const pick1 = afterTierUp.pendingOffer![0]!;
+    expect(bridge.chooseBlessing?.(pick1)).toBe(true);
+    expect(bridge.getBlessingsStatus?.().owned).toEqual([pick1]);
+    expect(bridge.getBlessingsStatus?.().pendingOffer).toBeNull();
+
+    // Clearing Wave 1 queues another 3-choice offer excluding already owned pick1
+    expect(bridge.ringRaidBell?.()).toBe(true);
+    raids.current!.beat = 'done';
+    raids.current = null;
+    economySystem.update(state, 0.1, signals, { stage, signals, seed: 193 });
+
+    const afterWave = bridge.getBlessingsStatus!();
+    expect(afterWave.pendingCount).toBe(1);
+    expect(afterWave.pendingOffer).toHaveLength(3);
+    expect(afterWave.pendingOffer).not.toContain(pick1);
+    expect(notices.some((n) => n.kind === 'blessing_offered' && n.detail === 'wave:1')).toBe(true);
+
+    // Re-syncing Tier 2 after dropping to Tier 1 and returning must NOT re-trigger Tier 2
+    crowd.setEffectiveCap(5);
+    economySystem.update(state, 0.1, signals, { stage, signals, seed: 193 });
+    crowd.setEffectiveCap(60);
+    economySystem.update(state, 0.1, signals, { stage, signals, seed: 193 });
+    expect(bridge.getBlessingsStatus?.().pendingCount).toBe(1);
+
+    // Activate economy, growth, and conversion blessings via loadLedger
+    bridge.loadLedger({
+      ...bridge.getState(),
+      florins: 40,
+      materials: 40,
+      provisions: 40,
+      prosperity: 40,
+      upgrades: { district: 0, workshop: 0, artillery: 2 },
+      blessings: ['bazaar_mint', 'trade_leverage', 'rapid_districts', 'sacred_sanctuary', 'bell_conversion'],
+      pendingBlessings: [],
+    });
+
+    // Bazaar Mint doubles retail sales (2 -> 4F) and Trade Leverage boosts trade unload (+60%)
+    const flBefore = bridge.getState().florins;
+    const matBefore = bridge.getState().materials;
+    signals.emit('errandStepDone', makeErrandEvent({ tag: 'bread:buy' }));
+    signals.emit('errandStepDone', makeErrandEvent({ tag: 'trade:unload', unloadedCount: 5 }));
+    expect(bridge.getState().florins).toBe(flBefore + 4);
+    expect(bridge.getState().materials).toBe(matBefore + Math.round(5 * 2 * 1.6));
+
+    // Rapid Districts expands zone growth limits (+2 res, +2 agro) & lowers morale requirement to 35
+    let capturedLimits: { residential: number; agro: number } | null = null;
+    bridge.connectWorldHooks({
+      growZones(_day, _zones, limits) {
+        capturedLimits = { residential: limits.residential, agro: limits.agro };
+        return { houses: 3, agro: 4 };
+      },
+    });
+    bridge.setZones({ residential: [columnIndex(15, 15)], agro: [columnIndex(16, 16)] });
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 193 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 193 });
+    expect(capturedLimits).toEqual({ residential: 3, agro: 4 });
+    // Sacred Sanctuary halves artillery Lv.2 upkeep (7F -> 4F) and adds +5 dawn morale
+    expect(bridge.getUpgradesStatus().totalDailyUpkeep).toBe(4);
+
+    // Sacred Bell Conversion converts pirate kills/bell into walking citizens
+    const popBeforeConvert = bridge.getSummary().population;
+    signals.emit('raidLootDropped', {
+      kind: 'chief',
+      x: 10,
+      y: 1,
+      z: 12,
+      florins: 10,
+      materials: 2,
+      wave: 2,
+      earlyBonus: false,
+    });
+    expect(bridge.getSummary().population).toBe(popBeforeConvert + 1);
+    expect(notices.some((n) => n.kind === 'blessing_convert')).toBe(true);
+
+    raids.current = null;
+    economySystem.dispose?.(state, { stage, signals, seed: 193 });
+  });
 });

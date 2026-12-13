@@ -319,6 +319,108 @@ describe('defense.system 3D ballistics, loot, and handle lifecycle', () => {
     economySystem.dispose?.(ecoState, { stage: tracker.stage, signals, seed: 29 });
   });
 
+  test('applies twin_volley, tempered_hullbreaker, heavy_blast_cannon, and blood_bounty blessings to 3D ballistics and loot', () => {
+    const tracker = makeTrackingStage();
+    const signals = createSignals(41);
+    const town = makeTowerTown();
+    const lootEvents: RaidLootDroppedEvent[] = [];
+    signals.on('raidLootDropped', (ev) => lootEvents.push(ev));
+
+    const ecoState = economySystem.create({ stage: tracker.stage, signals, seed: 41 });
+    const defState = defenseSystem.create({ stage: tracker.stage, signals, seed: 41 });
+    const bridge = charterOf(tracker.stage)!;
+
+    // Watchtower only (no keep/artillery): Twin Volley + Tempered Hullbreaker + Double Bounty
+    const towerOnlyShape = {
+      ...town.shape,
+      roles: new Map(
+        [...town.shape.roles.entries()].filter(([, v]) => v.role === 'watchtower'),
+      ),
+    };
+    bridge.loadLedger({
+      ...createInitialLedger('charter'),
+      florins: 10,
+      materials: 10,
+      blessings: ['twin_volley', 'tempered_hullbreaker', 'blood_bounty'],
+    });
+    economySystem.sync?.(ecoState, { shape: towerOnlyShape, dressing: town.dressing }, null, {
+      stage: tracker.stage,
+      signals,
+      seed: 41,
+    });
+    defenseSystem.sync?.(defState, { shape: towerOnlyShape, dressing: town.dressing }, null, {
+      stage: tracker.stage,
+      signals,
+      seed: 41,
+    });
+
+    // Place vessel within watchtower arrow range (no raiders ashore -> watchtower shoots hullbreaker arrows at vessel)
+    const fake = makeFakeRaid({ vesselHp: 5, vesselPos: { x: 15, z: 10 }, raiderHp: 99 });
+    (fake.raider as { where: string }).where = 'lost';
+    raidsOf(tracker.stage).current = fake.raid;
+
+    // 1 salvo fires 2 arrows from watchtower -> both impact at ~0.52s, dealing 2 * (1 * 1.35 * 2.0) = 5.4 dmg -> sinks 5 HP vessel!
+    for (let i = 0; i < 7; i++) {
+      signals.advance(0.1);
+      economySystem.update(ecoState, 0.1, signals, { stage: tracker.stage, signals, seed: 41 });
+      defenseSystem.update(defState, 0.1, signals, { stage: tracker.stage, signals, seed: 41 });
+    }
+
+    expect(fake.vessel.hurt).toBe(3);
+    const vesselLoot = lootEvents.find((e) => e.kind === 'vessel');
+    expect(vesselLoot).toBeDefined();
+    // Base vessel sink florins = 15, doubled to 30 by blood_bounty
+    expect(vesselLoot!.florins).toBe(30);
+
+    // Now test Heavy Blast Cannon (2x splash radius = 4.0) with Artillery Lv.1 watchtower hitting a distant raider 3.4 tiles from primary target
+    const fakeSplash = makeFakeRaid({ raiderPos: { x: 14, y: 0.8, z: 10 }, raiderHp: 3 });
+    let farHp = 3;
+    const farRaider = {
+      i: 1,
+      role: 'brand',
+      where: 'ashore',
+      hp: farHp,
+      maxHp: 3,
+    } as unknown as Raider;
+    const farPos = { x: 17.4, y: 0.8, z: 10 }; // 3.4 tiles from primary target (> 2.0 base, <= 4.0 boosted splash!)
+    (fakeSplash.raid.raiders as Raider[]).push(farRaider);
+    const origPos = fakeSplash.raid.raiderPosition.bind(fakeSplash.raid);
+    fakeSplash.raid.raiderPosition = (r: Raider) =>
+      r === farRaider ? (r.where === 'lost' ? null : farPos) : origPos(r);
+    const origDmg = fakeSplash.raid.damageRaider.bind(fakeSplash.raid);
+    fakeSplash.raid.damageRaider = (r: Raider, dmg: number, board: never) => {
+      if (r === farRaider) {
+        if (r.where === 'lost') return { hit: false, killed: false, role: r.role, ...farPos };
+        farHp = Math.max(0, farHp - dmg);
+        r.hp = farHp;
+        if (farHp <= 0) {
+          r.where = 'lost';
+          return { hit: true, killed: true, role: r.role, ...farPos };
+        }
+        return { hit: true, killed: false, role: r.role, ...farPos };
+      }
+      return origDmg(r, dmg, board);
+    };
+    (fakeSplash.raid.vessels[0] as { hurt: number }).hurt = 3; // force cannon to target raiders
+
+    bridge.loadLedger({
+      ...createInitialLedger('charter'),
+      upgrades: { district: 0, workshop: 0, artillery: 1 },
+      blessings: ['heavy_blast_cannon'],
+    });
+    raidsOf(tracker.stage).current = fakeSplash.raid;
+    for (let i = 0; i < 10; i++) {
+      signals.advance(0.1);
+      economySystem.update(ecoState, 0.1, signals, { stage: tracker.stage, signals, seed: 41 });
+      defenseSystem.update(defState, 0.1, signals, { stage: tracker.stage, signals, seed: 41 });
+    }
+    expect(farRaider.where).toBe('lost');
+
+    raidsOf(tracker.stage).current = null;
+    defenseSystem.dispose?.(defState, { stage: tracker.stage, signals, seed: 41 });
+    economySystem.dispose?.(ecoState, { stage: tracker.stage, signals, seed: 41 });
+  });
+
   test('real Raid instance supports applyWaveConfig, damageRaider, and damageVessel cleanly', () => {
     const built = buildScenario(findScenario('grown-harbour')!);
     const t = createTurmoil({ world: built.world, terrain: built.terrain });

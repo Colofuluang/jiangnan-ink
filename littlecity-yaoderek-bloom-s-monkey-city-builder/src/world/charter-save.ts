@@ -7,6 +7,9 @@ import { ECONOMY } from '@/style/economy';
 import {
   createDefaultStewardConfig,
   createInitialLedger,
+  sanitizeBlessingIds,
+  sanitizePendingBlessings,
+  sanitizeTriggeredTiers,
   sanitizeUpgrades,
   type CharterChapter,
   type CharterMode,
@@ -60,6 +63,7 @@ function clampInt(raw: unknown, min: number, max: number, fallback: number): num
 
 /** Convert a LedgerState + worldHash into the versioned CharterSaveV1 payload. */
 export function serializeCharter(ledger: LedgerState, worldHash: number): CharterSaveV1 {
+  const blessings = sanitizeBlessingIds(ledger.blessings);
   return {
     v: CHARTER_SAVE_VERSION,
     mode: ledger.mode,
@@ -90,6 +94,9 @@ export function serializeCharter(ledger: LedgerState, worldHash: number): Charte
     raidEarlyBonusActive: Boolean(ledger.raidEarlyBonusActive),
     raidKillsTotal: finiteNonNegInt(ledger.raidKillsTotal, 0),
     raidSunkTotal: finiteNonNegInt(ledger.raidSunkTotal, 0),
+    blessings,
+    pendingBlessings: sanitizePendingBlessings(ledger.pendingBlessings, blessings),
+    triggeredBlessingTiers: sanitizeTriggeredTiers(ledger.triggeredBlessingTiers),
   };
 }
 
@@ -135,6 +142,8 @@ export function parseCharterPayload(raw: unknown, expectedWorldHash?: number): L
       ? obj.chapter
       : defaults.chapter;
 
+  const blessings = sanitizeBlessingIds(obj.blessings);
+
   return {
     mode,
     day,
@@ -162,6 +171,9 @@ export function parseCharterPayload(raw: unknown, expectedWorldHash?: number): L
         : defaults.raidEarlyBonusActive,
     raidKillsTotal: finiteNonNegInt(obj.raidKillsTotal, defaults.raidKillsTotal),
     raidSunkTotal: finiteNonNegInt(obj.raidSunkTotal, defaults.raidSunkTotal),
+    blessings,
+    pendingBlessings: sanitizePendingBlessings(obj.pendingBlessings, blessings),
+    triggeredBlessingTiers: sanitizeTriggeredTiers(obj.triggeredBlessingTiers),
   };
 }
 

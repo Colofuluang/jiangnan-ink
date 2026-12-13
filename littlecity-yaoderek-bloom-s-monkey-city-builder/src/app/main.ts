@@ -63,6 +63,10 @@ import { currentLang, LANG_KEY, loadLanguage, pickLang, t, type Lang } from '@/i
 import { charterOf, urlCharterChapter, urlCharterMode } from '@/life/economy/bridge';
 import { ECONOMY } from '@/style/economy';
 import { advanceCharterFrame, createCharterHud, type CharterHud } from '@/ui/charter/hud';
+import {
+  createCharterBlessingsModal,
+  type CharterBlessingsModal,
+} from '@/ui/charter/blessings';
 import { createCharterGuide, findGuidedPlan, type CharterGoalId, type CharterGuide } from '@/ui/charter/guide';
 import { createCharterPieceCard, type CharterPieceCard } from '@/ui/charter/piece-card';
 import { createCharterRaidFx, type CharterRaidFx } from '@/ui/charter/raid-fx';
@@ -177,6 +181,7 @@ if (urlCharterMode() === 'charter' && !params.has('season') && !scn?.season) {
 let life: LifeRuntime = createLife(view.stage, signals);
 let ui: Interface | null = null;
 let charterHud: CharterHud | null = null;
+let charterBlessings: CharterBlessingsModal | null = null;
 let charterScroll: CharterScroll | null = null;
 let charterGuide: CharterGuide | null = null;
 let charterPieceCard: CharterPieceCard | null = null;
@@ -291,6 +296,7 @@ function setCharterMode(nextMode: CharterMode): void {
     charterGuide?.clear();
     charterHud?.closePopover();
     charterHud?.clearZoneBrush();
+    charterBlessings?.reset();
     charterScroll?.resetDismissed();
     const url = new URL(location.href);
     url.searchParams.delete('mode');
@@ -298,6 +304,7 @@ function setCharterMode(nextMode: CharterMode): void {
     history.replaceState(null, '', url.pathname + url.search + url.hash);
     ui?.sync();
     charterHud?.update();
+    charterBlessings?.update();
     charterScroll?.update();
     charterPieceCard?.update();
     charterZonesOverlay?.update();
@@ -324,6 +331,7 @@ function setCharterMode(nextMode: CharterMode): void {
   bridge.setMode('charter');
   blueprint.reset(baseTerrain);
   restoreCharter(game.world, existingCharter, true);
+  charterBlessings?.reset();
   charterScroll?.resetDismissed();
   const url = new URL(location.href);
   url.searchParams.set('mode', 'charter');
@@ -331,6 +339,7 @@ function setCharterMode(nextMode: CharterMode): void {
   history.replaceState(null, '', url.pathname + url.search + url.hash);
   ui?.sync();
   charterHud?.update();
+  charterBlessings?.update();
   charterScroll?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();
@@ -589,8 +598,10 @@ function open(next: GameStart, importedCharter?: LedgerState | null): void {
   charterGuide?.clear();
   charterHud?.closePopover();
   charterHud?.clearZoneBrush();
+  charterBlessings?.reset();
   charterScroll?.resetDismissed();
   charterHud?.update();
+  charterBlessings?.update();
   charterScroll?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();
@@ -779,6 +790,11 @@ ui = createInterface({
       charterPieceCard?.update();
     },
     onEscape: () => {
+      if (charterScroll?.hasOpenModal() && charterScroll.closeOnEscape()) return true;
+      if (charterBlessings?.closeOnEscape()) {
+        charterHud?.update();
+        return true;
+      }
       if (charterHud?.closePopover()) return true;
       if (charterHud?.clearZoneBrush()) return true;
       if (charterGuide?.isActive()) {
@@ -844,6 +860,7 @@ charterHud = createCharterHud({
   blueprint,
   hasOpenModal: () =>
     (ui?.hasOpenPopup() ?? false) ||
+    (charterBlessings?.hasOpenModal() ?? false) ||
     (charterScroll?.hasOpenModal() ?? false) ||
     (charterHud?.hasOpenPopover() ?? false),
   getSpeed: () => charterSpeed,
@@ -882,6 +899,9 @@ charterHud = createCharterHud({
   },
   onZoneBrushChange: () => {
     ui?.sync();
+  },
+  onOpenPendingBlessing: () => {
+    charterBlessings?.openPending();
   },
   onDraftMutated: () => {
     ui?.sync();
@@ -922,6 +942,19 @@ charterScroll = createCharterScroll({
     persistCharter();
   },
   onSelectGoal: (goalId) => activateCharterGuide(goalId),
+});
+charterBlessings = createCharterBlessingsModal({
+  root: ui.el,
+  getBridge: () => charterOf(view.stage),
+  onChosen: () => {
+    if (autosave.enabled && charterOf(view.stage)?.getState().mode === 'charter') {
+      keeper.save(game.world);
+      persistCharter();
+    }
+    charterHud?.update();
+    charterScroll?.update();
+  },
+  onToast: (msg) => ui?.feedback.toast(msg),
 });
 if (keeper.savedUnreadable) ui.feedback.toast(t('Your last town could not be opened by this version of Little City. It is kept safe in My towns.'));
 
@@ -1063,7 +1096,8 @@ function frame(now: number): void {
   // A frame that dressed the town makes no mischief edit (the two heavy jobs do not share a frame).
   mischief.holdEdits = ready !== null;
   if (inCharter) {
-    advanceCharterFrame(rawDt, charterSpeed, (stepRaw) => {
+    const blessingPaused = charterBlessings?.hasOpenModal() ?? false;
+    advanceCharterFrame(rawDt, blessingPaused ? 0 : charterSpeed, (stepRaw) => {
       const stepDt = signals.advance(stepRaw);
       life.update(stepDt);
     });
@@ -1084,6 +1118,11 @@ function frame(now: number): void {
     dismissLoader();
   }
   ui?.frame();
+  const wasBlessingsOpen = charterBlessings?.hasOpenModal() ?? false;
+  charterBlessings?.update();
+  if (!wasBlessingsOpen && charterBlessings?.hasOpenModal()) {
+    persistCharter();
+  }
   charterHud?.update();
   charterScroll?.update();
   charterGuide?.update();

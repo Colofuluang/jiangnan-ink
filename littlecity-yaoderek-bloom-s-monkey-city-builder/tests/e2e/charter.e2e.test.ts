@@ -53,8 +53,19 @@ interface CharterWindow {
         readonly workshop: number;
         readonly artillery: number;
       };
+      readonly raidClearedWaves?: number;
+      readonly blessings?: readonly string[];
+      readonly pendingBlessings?: ReadonlyArray<readonly string[]>;
+      readonly triggeredBlessingTiers?: readonly number[];
     };
     loadLedger(next: Record<string, unknown>): void;
+    getBlessingsStatus?(): {
+      readonly owned: readonly string[];
+      readonly pendingOffer: readonly string[] | null;
+      readonly pendingCount: number;
+      readonly triggeredTiers: readonly number[];
+    };
+    chooseBlessing?(id: string): boolean;
     getDefenseStatus(): {
       readonly level: string;
       readonly hasWatchtower: boolean;
@@ -1021,6 +1032,10 @@ describe('Little Harbor Charter E2E', () => {
       const t = (window as unknown as CharterWindow).__lcCharter?.getTierStatus();
       return (t?.tier ?? 1) >= 3;
     });
+    // First-time Tier 2/3 promotion opens the pause-state Lord's Blessing modal; defer via Esc so dawn simulation runs
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
     await page.evaluate(() => {
       const c = (window as unknown as CharterWindow).__lcCharter!;
       c.loadLedger({ ...c.getState(), materials: 120, florins: 100, provisions: 100, prosperity: 95 });
@@ -1098,6 +1113,10 @@ describe('Little Harbor Charter E2E', () => {
       const w = window as unknown as CharterWindow;
       return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
     });
+    // Unclaimed Tier 2/3 blessing offer persists across reload and reopens modal; Esc defers it before menu switch
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
     const afterReload = await page.evaluate(
       () => (window as unknown as CharterWindow).__lcCharter!.getState(),
     );
@@ -1242,6 +1261,183 @@ describe('Little Harbor Charter E2E', () => {
     await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
     await page.waitForSelector('[data-ui="charter-raid-fx"]', { state: 'hidden' });
     await page.waitForSelector('[data-ui="charter-raid-warning"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test("Lord's Blessings pause-state 3-choice modal on tier promotion & wave clear, Esc priority, top relic bar, reload persistence, and sandbox silence", async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    // Grant timber & build coastal 3-storey houses (13+ residents -> Tier 2 promotion + >=3 coastal buildings for Wave 1)
+    const builtHouses = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const c = w.__lcCharter!;
+      c.loadLedger({ ...c.getState(), materials: 200, florins: 150 });
+      const terrain = lc.terrain();
+      const blocks = lc.world().blocks;
+      let placed = 0;
+      for (const maxH of [3, 8]) {
+        for (let z = 8; z < 40 && placed < 9; z += 2) {
+          for (let x = 8; x < 40 && placed < 9; x += 2) {
+            const h = terrain.height[x + z * 48] ?? 0;
+            if (h < 1 || h > maxH) continue;
+            const base = x | (z << 6) | (h << 12);
+            if (blocks.has(base)) continue;
+            const hasNeighbor = [
+              [1, 0],
+              [-1, 0],
+              [0, 1],
+              [0, -1],
+            ].some(([dx, dz]) => {
+              const nx = x + dx;
+              const nz = z + dz;
+              if (nx < 1 || nx >= 47 || nz < 1 || nz >= 47) return false;
+              const nh = terrain.height[nx + nz * 48] ?? 0;
+              return nh === h && !blocks.has(nx | (nz << 6) | (nh << 12));
+            });
+            if (!hasNeighbor) continue;
+            if (lc.edit?.({ type: 'placeBlock', cell: base, kind: 'house', color: 0, from: null })) {
+              lc.edit?.({
+                type: 'placeBlock',
+                cell: x | (z << 6) | ((h + 1) << 12),
+                kind: 'house',
+                color: 0,
+                from: null,
+              });
+              lc.edit?.({
+                type: 'placeBlock',
+                cell: x | (z << 6) | ((h + 2) << 12),
+                kind: 'house',
+                color: 0,
+                from: null,
+              });
+              placed++;
+            }
+          }
+        }
+      }
+      return placed >= 7;
+    });
+    expect(builtHouses).toBe(true);
+
+    // Tier 2 promotion triggers pause-state 3-choice Lord's Blessing modal
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'visible' });
+    const cardIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-charter-blessing-pick]')).map((el) =>
+        el.getAttribute('data-charter-blessing-pick'),
+      ),
+    );
+    expect(cardIds).toHaveLength(3);
+    expect(new Set(cardIds).size).toBe(3);
+
+    // Simulation clock stays paused while blessing modal is open
+    const t0 = await page.evaluate(
+      () => (window as unknown as { __lc?: { signals?: { time: { seconds: number } } } }).__lc!.signals!.time.seconds,
+    );
+    await page.waitForTimeout(160);
+    const t1 = await page.evaluate(
+      () => (window as unknown as { __lc?: { signals?: { time: { seconds: number } } } }).__lc!.signals!.time.seconds,
+    );
+    expect(t1).toBe(t0);
+
+    // Esc closes the blessing modal first and reveals the pending blessing pill in top HUD
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
+    await page.waitForSelector('[data-charter-blessing-pending="true"]', { state: 'visible' });
+
+    // Clicking the pending blessing pill reopens the modal
+    await page.click('[data-charter-blessing-pending="true"]');
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'visible' });
+
+    // Pick first blessing card -> modal hides, relic badge appears in top HUD
+    const firstPick = cardIds[0]!;
+    await page.click(`[data-charter-blessing-pick="${firstPick}"]`);
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
+    await page.waitForSelector(`[data-charter-relic="${firstPick}"]`, { state: 'visible' });
+
+    // Click relic badge -> opens Active Relics popover; Esc closes it cleanly
+    await page.click(`[data-charter-relic="${firstPick}"]`);
+    await page.waitForSelector('[data-ui="charter-blessings-card"]', { state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-blessings-card"]', { state: 'hidden' });
+
+    // Reload page and confirm owned relic & triggered Tier 2 record persist
+    await page.reload();
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+    await page.waitForSelector(`[data-charter-relic="${firstPick}"]`, { state: 'visible' });
+    const afterReload = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getBlessingsStatus!(),
+    );
+    expect(afterReload.owned).toEqual([firstPick]);
+    expect(afterReload.triggeredTiers).toContain(2);
+
+    // Summon Wave 1 via Ring Bell and finish Wave 1 -> triggers 2nd 3-choice blessing offer (excluding firstPick)
+    await page.waitForFunction(
+      () => (window as unknown as CharterWindow).__lcCharter?.getDefenseStatus().canRingBell === true,
+    );
+    await page.click('[data-charter-ring-bell="true"]');
+    await page.waitForFunction(
+      () => (window as unknown as CharterWindow).__lcCharter?.getDefenseStatus().raidActive === true,
+    );
+    await page.evaluate(() => {
+      const w = window as unknown as CharterWindow & {
+        __lc?: { raids?: { current: { beat: string } | null } };
+      };
+      if (w.__lc?.raids?.current) {
+        w.__lc.raids.current.beat = 'done';
+        w.__lc.raids.current = null;
+      }
+    });
+
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'visible' });
+    const waveCardIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-charter-blessing-pick]')).map((el) =>
+        el.getAttribute('data-charter-blessing-pick'),
+      ),
+    );
+    expect(waveCardIds).toHaveLength(3);
+    expect(waveCardIds).not.toContain(firstPick);
+
+    const secondPick = waveCardIds[0]!;
+    await page.click(`[data-charter-blessing-pick="${secondPick}"]`);
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
+    await page.waitForSelector(`[data-charter-relic="${secondPick}"]`, { state: 'visible' });
+
+    const loopState = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        blessings: c.getBlessingsStatus!(),
+        defense: c.getDefenseStatus(),
+      };
+    });
+    expect(loopState.blessings.owned).toEqual([firstPick, secondPick]);
+    expect(loopState.defense.clearedWaves).toBe(1);
+    expect(loopState.defense.nextWave).toBe(2);
+
+    // Verify 1280x800 top bar with relic badges does not overlap corner buttons or right scroll
+    const hudOverlap = await page.evaluate(() => {
+      const top = document.querySelector('[data-ui="charter-top"]')?.getBoundingClientRect();
+      const left = document.querySelector('.lc-corner-left')?.getBoundingClientRect();
+      const right = document.querySelector('.lc-corner-right')?.getBoundingClientRect();
+      const scroll = document.querySelector('[data-ui="charter-scroll"]')?.getBoundingClientRect();
+      if (!top || !left || !right) return true;
+      const hitScroll =
+        scroll &&
+        scroll.width > 0 &&
+        top.right > scroll.left &&
+        top.bottom > scroll.top;
+      return top.left < left.right || top.right > right.left || Boolean(hitScroll);
+    });
+    expect(hudOverlap).toBe(false);
+
+    // Switch to Sandbox -> top relic bar and blessings UI hide cleanly
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
     expect(errors).toEqual([]);
   });
 });

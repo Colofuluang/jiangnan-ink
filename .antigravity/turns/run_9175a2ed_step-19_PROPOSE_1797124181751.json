@@ -1,0 +1,141 @@
+{
+  "stepId": "step-19",
+  "summarySentences": [
+    "在纯逻辑层新建 src/world/blessings.ts 定义箭雨军阀流、黄金重炮流与神圣巨构流共 12 张高乘区圣物卡及基于 @/core/rand 的确定性三选一抽卡/效果汇总器，并在 ledger.ts 与 charter-save.ts 向后兼容地持久化已选圣物、待选队列与已触发阶层记录。",
+    "在 src/life/economy/bridge.ts、economy.system.ts 与 defense.system.ts 接入“击溃海盗波次或首次晋升新市民阶层”触发三选一领主赐福的接口，将连发箭雨、淬火破船、杀敌双倍爆金、重金爆破范围炮、集市生金、贸易杠杆、丰碑共鸣、圣钟感化海盗为居民及居住区疾速生长等质变效果实时作用于经济与 3D 弹道防御系统（沙盒模式 100% 静默）。",
+    "在 src/ui/charter/blessings.ts、hud.ts/hud.css 与 src/app/main.ts 以纯 el() + textContent 构建暂停态三选一领主赐福弹窗与顶部圣物徽章栏（严格纳入 Esc 优先关闭与防 XSS 规范），补齐 8 语种静态 t('...') 译文并完成单测、Playwright E2E 与 npm run build 终局闭环验收。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/world/blessings.ts",
+      "action": "create",
+      "reason": "定义 3 大流派 12 张领主赐福圣物、确定性三选一抽卡与乘区效果计算纯函数"
+    },
+    {
+      "path": "src/world/blessings.test.ts",
+      "action": "create",
+      "reason": "验证 12 张圣物卡抽卡确定性、去重池与流派乘区数值叠加"
+    },
+    {
+      "path": "src/world/ledger.ts",
+      "action": "modify",
+      "reason": "在 LedgerState 扩展已选圣物与待选赐福字段，并将赐福乘区接入丰碑与产消计算"
+    },
+    {
+      "path": "src/world/charter-save.ts",
+      "action": "modify",
+      "reason": "在 CharterSaveV1 序列化与反序列化中向后兼容持久化已选圣物与待选队列"
+    },
+    {
+      "path": "src/world/ledger.test.ts",
+      "action": "modify",
+      "reason": "补充赐福乘区在账本与丰碑计算中的单元测试"
+    },
+    {
+      "path": "src/world/charter-save.test.ts",
+      "action": "modify",
+      "reason": "补充旧存档缺省赐福字段兜底与新字段往返序列化测试"
+    },
+    {
+      "path": "src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "扩展 CharterBridge 暴露赐福状态、抽卡列表与 chooseBlessing 接口及通知类型"
+    },
+    {
+      "path": "src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "在波次胜利与首次升阶时触发三选一抽卡，并落地集市生金、贸易杠杆、感化与疾速生长等赐福效果"
+    },
+    {
+      "path": "src/life/economy/defense.system.ts",
+      "action": "modify",
+      "reason": "将连发箭雨、淬火破船、范围火炮与杀敌双倍爆金等赐福乘区接入 3D 弹道与战利品结算"
+    },
+    {
+      "path": "src/life/economy/economy.system.test.ts",
+      "action": "modify",
+      "reason": "覆盖波次/升阶触发赐福抽卡、选卡生效及沙盒隔离单元测试"
+    },
+    {
+      "path": "src/life/economy/defense.system.test.ts",
+      "action": "modify",
+      "reason": "覆盖连发箭雨、破船、范围炮与双倍爆金赐福的弹道结算单元测试"
+    },
+    {
+      "path": "src/ui/charter/blessings.ts",
+      "action": "create",
+      "reason": "以纯 el() + textContent 实现暂停态三选一领主赐福弹窗及 Esc 优先关闭控制"
+    },
+    {
+      "path": "src/ui/charter/blessings.test.ts",
+      "action": "create",
+      "reason": "验证赐福弹窗纯 DOM 安全渲染、选卡回调与 Esc 层级拦截"
+    },
+    {
+      "path": "src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "在顶部 HUD 增加已选圣物徽章栏及悬浮详情提示，联动赐福暂停状态"
+    },
+    {
+      "path": "src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "为三选一赐福弹窗、流派标签与顶部圣物徽章栏补充手绘风样式"
+    },
+    {
+      "path": "src/ui/charter/scroll.ts",
+      "action": "modify",
+      "reason": "补充领主赐福获取与圣物激活的卷轴经营提示文案格式化"
+    },
+    {
+      "path": "src/app/main.ts",
+      "action": "modify",
+      "reason": "挂载 CharterBlessingsModal、联动主循环暂停/持久化与 Esc 分级拦截"
+    },
+    {
+      "path": "src/i18n/locales/de.json",
+      "action": "modify",
+      "reason": "补齐德语领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "src/i18n/locales/es.json",
+      "action": "modify",
+      "reason": "补齐西班牙语领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "src/i18n/locales/fr.json",
+      "action": "modify",
+      "reason": "补齐法语领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "src/i18n/locales/ja.json",
+      "action": "modify",
+      "reason": "补齐日语领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "src/i18n/locales/ko.json",
+      "action": "modify",
+      "reason": "补齐韩语领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "src/i18n/locales/pt.json",
+      "action": "modify",
+      "reason": "补齐葡萄牙语领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "src/i18n/locales/tr.json",
+      "action": "modify",
+      "reason": "补齐土耳其语领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "src/i18n/locales/zh.json",
+      "action": "modify",
+      "reason": "补齐简体中文领主赐福 12 张圣物与 UI 静态词条"
+    },
+    {
+      "path": "tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "新增波次胜利/升阶弹出三选一赐福、选卡展示顶部圣物徽章、刷新持久化与无尽波次闭环 E2E 用例"
+    }
+  ],
+  "selfCheckPlan": "在源码目录执行 dot_clean -m . && npm run check（覆盖 tsc --noEmit、eslint 8 层依赖与纯函数门禁、九语种 i18n AST 静态扫描 0 missing/0 stale/0 bare 及 Vitest 全量单测），随后运行 npx playwright test tests/e2e/charter.e2e.test.ts 与 npm run build；实机可通过 ?mode=charter 访问并通过 window.__lcCharter 与页面 HUD 验证击溃海盗波次或首次晋升阶层时弹出暂停态三选一赐福弹窗，选卡后顶部圣物栏即时显示且刷新页面后持久化保留，下一波防卫箭雨/火炮范围/爆金/感化与自生长速率实时生效。"
+}

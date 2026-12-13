@@ -1,0 +1,31 @@
+{
+  "summary": "完成 Step 18（V2.0·肉鸽【三选一领主赐福】流派构筑与终局闭环）：在 src/world/blessings.ts 定义箭雨军阀流、黄金重炮流与神圣巨构流共 12 张高乘区圣物卡及基于 @/core/rand 的确定性三选一抽卡与乘区汇总；在 ledger.ts 与 charter-save.ts 向后兼容持久化已选圣物、待选队列与已触发市民阶层；在 bridge.ts、economy.system.ts 与 defense.system.ts 接入击溃海盗波次与首次晋升阶层触发三选一抽卡，落地连发箭雨、淬火破船、双倍爆金、范围重炮、集市生金、贸易杠杆、丰碑共鸣、圣钟感化海盗为居民及居住区疾速生长（沙盒模式静默）；在 src/ui/charter/blessings.ts、hud.ts/hud.css、scroll.ts 与 src/app/main.ts 以纯 el() + textContent 实现暂停态三选一弹窗与紧凑型顶部圣物徽章栏（胜负弹窗 z-index/Esc 优先级居前、多圣物自动紧凑防重叠、8 语种静态 t('...') 译文），并通过 dot_clean -m .、tsc --noEmit、eslint --max-warnings 0、全量 unit 测试（196 文件 2493 用例含九语种 AST 校验）、tests/e2e/charter.e2e.test.ts（14/14）及 npm run build 验收。",
+  "touchedFiles": [
+    "src/world/blessings.ts",
+    "src/world/blessings.test.ts",
+    "src/world/ledger.ts",
+    "src/world/charter-save.ts",
+    "src/world/ledger.test.ts",
+    "src/world/charter-save.test.ts",
+    "src/life/economy/bridge.ts",
+    "src/life/economy/economy.system.ts",
+    "src/life/economy/defense.system.ts",
+    "src/life/economy/economy.system.test.ts",
+    "src/life/economy/defense.system.test.ts",
+    "src/ui/charter/blessings.ts",
+    "src/ui/charter/blessings.test.ts",
+    "src/ui/charter/hud.ts",
+    "src/ui/charter/hud.css",
+    "src/ui/charter/scroll.ts",
+    "src/app/main.ts",
+    "src/i18n/locales/de.json",
+    "src/i18n/locales/es.json",
+    "src/i18n/locales/fr.json",
+    "src/i18n/locales/ja.json",
+    "src/i18n/locales/ko.json",
+    "src/i18n/locales/pt.json",
+    "src/i18n/locales/tr.json",
+    "src/i18n/locales/zh.json",
+    "tests/e2e/charter.e2e.test.ts"
+  ]
+}

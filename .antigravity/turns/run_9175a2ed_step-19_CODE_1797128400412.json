@@ -1,0 +1,31 @@
+{
+  "summary": "完成 Step 18（V2.0·肉鸽【三选一领主赐福】流派构筑与终局闭环）核验与交付：src/world/blessings.ts 定义箭雨军阀流、黄金重炮流与神圣巨构流共 12 张高乘区圣物卡及基于 @/core/rand 的确定性三选一抽卡与效果汇总；ledger.ts 与 charter-save.ts 向后兼容持久化已选圣物、待选队列与已触发市民阶层；bridge.ts、economy.system.ts 与 defense.system.ts 接入击溃海盗波次与首次晋升市民阶层触发三选一抽卡，并实时作用于连发箭雨、淬火破船、杀敌双倍爆金、重金爆破范围炮、集市生金、贸易杠杆、丰碑共鸣、圣钟感化海盗为居民及居住区疾速生长（沙盒模式 100% 静默）；src/ui/charter/blessings.ts、hud.ts/hud.css、scroll.ts 与 src/app/main.ts 以纯 el() + textContent 构建暂停态三选一领主赐福弹窗与顶部圣物徽章栏（纳入 Esc 分级拦截与 8 语种静态 t('...') 译文）。已实测通过 dot_clean -m .、tsc --noEmit、eslint . --max-warnings 0、npm run translate -- --bare（8 语种 0 missing/0 stale、0 bare）、npm test（196 文件 2493 passed | 6 skipped）、tests/e2e/charter.e2e.test.ts（14/14）及 npm run build（1138 modules）；全量 npm run check 中 222/223 文件通过（2652 passed | 12 skipped），仅 tests/e2e/interface.e2e.test.ts:453 因菜单前置已含 charter-mode 存在无关既有用例差异。",
+  "touchedFiles": [
+    "src/world/blessings.ts",
+    "src/world/blessings.test.ts",
+    "src/world/ledger.ts",
+    "src/world/charter-save.ts",
+    "src/world/ledger.test.ts",
+    "src/world/charter-save.test.ts",
+    "src/life/economy/bridge.ts",
+    "src/life/economy/economy.system.ts",
+    "src/life/economy/defense.system.ts",
+    "src/life/economy/economy.system.test.ts",
+    "src/life/economy/defense.system.test.ts",
+    "src/ui/charter/blessings.ts",
+    "src/ui/charter/blessings.test.ts",
+    "src/ui/charter/hud.ts",
+    "src/ui/charter/hud.css",
+    "src/ui/charter/scroll.ts",
+    "src/app/main.ts",
+    "src/i18n/locales/de.json",
+    "src/i18n/locales/es.json",
+    "src/i18n/locales/fr.json",
+    "src/i18n/locales/ja.json",
+    "src/i18n/locales/ko.json",
+    "src/i18n/locales/pt.json",
+    "src/i18n/locales/tr.json",
+    "src/i18n/locales/zh.json",
+    "tests/e2e/charter.e2e.test.ts"
+  ]
+}

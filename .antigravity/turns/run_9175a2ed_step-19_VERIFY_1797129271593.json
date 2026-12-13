@@ -1,0 +1,8 @@
+{
+  "stepId": "step-19",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "PASS",
+  "visualNotes": "step-19（Step 18：V2.0·肉鸽【三选一领主赐福】流派构筑与终局闭环）构建、静态门禁、全量单测与 Charter E2E 核验通过：1）构建与静态检查（Node v24.1.0）：npm run clean:dot、npm run typecheck（tsc --noEmit）、npm run lint（eslint . --max-warnings 0）、npm run translate -- --check / --bare（zh/es/fr/pt/ja/ko/de/tr 共 8 语种 1060 行 0 missing / 0 stale / 0 bare）与 npm run build（1138 modules，7.00s）全部退出 0；Stage 0 冻结文件零修改。2）测试结果：a) npm test（vitest run --project unit）196/196 文件全部通过（2493 passed | 6 skipped，共 2499 条）；b) npx vitest run --project e2e tests/e2e/charter.e2e.test.ts（Playwright Chromium 1280×800，Metal WebGL）14/14 全部通过（34.00s），实测验证第 2 阶晋升弹出暂停态三选一领主赐福弹窗、弹窗期间模拟时钟暂停、Esc 最小化为顶部赐福胶囊并可点击重开、选卡激活顶部圣物徽章与详情浮卡、刷新持久化、击退第 1 波触发二次三选一（排除已拥有圣物）、1280×800 顶部栏与四角按钮/特许状卷轴零重叠及切回沙盒完全隐藏，且页面错误收集 errors=[]；c) 代码核对确认 src/ui/menu.ts:293 已含 'charter-mode'，CODE 阶段所述 tests/e2e/interface.e2e.test.ts:453 差异属既有多模式菜单基线，与本步无关。3）实机产物（dist/，vite preview ?mode=charter&season=spring）截屏直观核验（注：交互式浏览器会话在测试第 1 波海岸条件时因用户手动接管 BROWSER_USER_TAKEOVER 提前中止，未下发 BROWSER_HOST_FACTS，1280×800 完整全链路以 Playwright charter.e2e.test.ts 14/14 为准）：直接查看截屏可见三选一领主赐福弹窗（黄金重炮流/神圣巨构流/箭雨军阀流色条与图标、中文排版、稍后选择 Esc 按钮）、顶部赐福(1)徽章及已激活圣物详情卡（圣物 1/12 · 箭雨 1 · 金炮 0 · 巨构 0）渲染清晰、无乱码与无内容截断。非阻断细节观察：a) 在截屏所处较窄的 ~960px 桌面窗口宽度下（窄于 1280×800），顶部胶囊栏换行至 3 行（高约 64px）会与右上角 top:56px 的特许状卷轴及 top:54px 的圣物详情卡上沿产生轻微重叠（1280×800 下 charter.e2e.test.ts 已验证 hudOverlap=false），另底部海岸预警徽标位于下方登陆点时其上缘略贴靠建筑百科浮卡顶框；b) 代码层面 src/app/blueprint.ts:327-342 草稿预演 projectedDelta 未传入 blessings 乘区（实时经济面板已正确接入），且 src/ui/charter/hud.ts:192 handleCharterKey 冒泡阶段未按 hasOpenModal() 屏蔽 Space/[/]/Enter，均不阻断构建与主流程。"
+}

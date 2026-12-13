@@ -10,11 +10,19 @@ import {
   type SystemContext,
   type Town,
 } from '@/life/api';
-import { SEA_Y } from '@/core/grid';
+import { CELL_H, SEA_Y, keyX, keyY, keyZ } from '@/core/grid';
+import { hash, rand } from '@/core/rand';
 import type { DressingPlan, ShapePlan, StructureId } from '@/resolve/plan';
 import { ECONOMY } from '@/style/economy';
 import { RAID } from '@/style/raid';
 import type { Terrain } from '@/core/world';
+import {
+  computeBlessingEffects,
+  drawBlessingChoices,
+  isBlessingId,
+  type BlessingEffects,
+  type BlessingId,
+} from '@/world/blessings';
 import { isRuin, ruinMending } from '@/world/damage';
 import {
   canAffordBlueprint,
@@ -36,6 +44,9 @@ import {
   getUpgradeDailyUpkeep,
   getWorkshopOutputMultiplier,
   isStewardUnlocked,
+  sanitizeBlessingIds,
+  sanitizePendingBlessings,
+  sanitizeTriggeredTiers,
   sanitizeUpgrades,
   type BlueprintCostDiff,
   type CharterMode,
@@ -54,6 +65,7 @@ import {
   type ZonesState,
 } from '@/world/zones';
 import { crowdOf } from '../doors/table';
+import type { Person } from '../people/crowd';
 import { mischiefOf } from '../mischief/director';
 import type { Raid } from '../raid/raid';
 import { raidsOf } from '../raid/raids';
@@ -73,6 +85,7 @@ import {
   setCharterBridge,
   urlCharterChapter,
   urlCharterMode,
+  type CharterBlessingsStatus,
   type CharterBridge,
   type CharterDecreeStatus,
   type CharterDefenseLevel,
@@ -136,6 +149,7 @@ interface State {
   raidLitStructures: Set<StructureId>;
   billedMending: Set<StructureId>;
   exportedVoyages: Set<string>;
+  convertedPeople: Set<Person>;
   noticeListeners: Set<(n: CharterNotice) => void>;
   unsubscribes: Array<() => void>;
   bridge: CharterBridge;
@@ -181,8 +195,99 @@ function currentTier(s: State) {
   return evaluateCitizenTier(currentSummary(s));
 }
 
+function currentBlessings(s: State): BlessingEffects {
+  return computeBlessingEffects(s.ledger.blessings);
+}
+
 function currentMonuments(s: State) {
-  return computeMonuments(s.shape);
+  return computeMonuments(s.shape, currentBlessings(s));
+}
+
+function currentBlessingsStatus(s: State): CharterBlessingsStatus {
+  const owned = sanitizeBlessingIds(s.ledger.blessings);
+  const pending = sanitizePendingBlessings(s.ledger.pendingBlessings, owned);
+  return {
+    owned,
+    pendingOffer: pending[0] ? [...pending[0]] : null,
+    pendingCount: pending.length,
+    triggeredTiers: sanitizeTriggeredTiers(s.ledger.triggeredBlessingTiers),
+    effects: computeBlessingEffects(owned),
+  };
+}
+
+function enqueueBlessingOffer(s: State, reason: 'wave' | 'tier', detailNum: number): void {
+  if (s.ledger.mode !== 'charter') return;
+  const exclude: BlessingId[] = [
+    ...s.ledger.blessings,
+    ...s.ledger.pendingBlessings.flat(),
+  ];
+  const seed = hash(
+    s.shape?.world.seed ?? 1,
+    'charter-blessing',
+    reason,
+    detailNum,
+    s.ledger.day,
+    s.ledger.blessings.length,
+    s.ledger.pendingBlessings.length,
+  );
+  const choices = drawBlessingChoices(exclude, seed, 3);
+  if (choices.length === 0) return;
+  s.ledger.pendingBlessings.push(choices);
+  emitNotice(s, {
+    kind: 'blessing_offered',
+    day: s.ledger.day,
+    detail: `${reason}:${detailNum}`,
+  });
+}
+
+function convertPirateToResident(s: State, nearX: number, nearZ: number): boolean {
+  if (s.ledger.mode !== 'charter') return false;
+  const crowd = crowdOf(s.stage);
+  if (!crowd) return false;
+
+  let sx = nearX;
+  let sy = SEA_Y;
+  let sz = nearZ;
+  if (crowd.nav && crowd.nav.nodes.length > 0) {
+    let bestDist = Infinity;
+    for (const node of crowd.nav.nodes) {
+      const nx = keyX(node.cell) + 0.5;
+      const nz = keyZ(node.cell) + 0.5;
+      const d = Math.hypot(nx - nearX, nz - nearZ);
+      if (d < bestDist) {
+        bestDist = d;
+        sx = nx;
+        sy = keyY(node.cell) * CELL_H;
+        sz = nz;
+      }
+    }
+  }
+
+  const look = hash(s.ledger.day, Math.round(nearX), Math.round(nearZ), s.convertedPeople.size);
+  const person = crowd.ashore(sx, sy, sz, 0, look);
+  if (!person) return false;
+  person.leaving = false;
+  person.raider = false;
+  person.costume = null;
+  if (s.shape) {
+    for (const [sid, st] of s.shape.structures) {
+      if (st.kind === 'house') {
+        person.home = sid;
+        break;
+      }
+    }
+  }
+  s.convertedPeople.add(person);
+  const maxCap = ECONOMY.basePopCap + currentBlessings(s).popCapBonus;
+  const pop = currentSummary(s).population;
+  s.ledger.effectiveCap = Math.min(maxCap, Math.max(s.ledger.effectiveCap + 1, pop));
+  syncCrowdBehavior(s);
+  emitNotice(s, {
+    kind: 'blessing_convert',
+    day: s.ledger.day,
+    detail: String(s.convertedPeople.size),
+  });
+  return true;
 }
 
 function currentCaps(s: State) {
@@ -204,10 +309,9 @@ function clampResources(s: State): void {
 
 function addProsperity(s: State, delta: number, applyCathedral = false): void {
   const tier = currentTier(s);
-  const scaled =
-    delta > 0 && applyCathedral
-      ? Math.round(delta * currentMonuments(s).cathedral.multiplier)
-      : delta;
+  const effects = currentBlessings(s);
+  const mult = (applyCathedral ? currentMonuments(s).cathedral.multiplier : 1) * effects.moraleGainMult;
+  const scaled = delta > 0 ? Math.round(delta * mult) : delta;
   s.ledger.prosperity = clamp(
     s.ledger.prosperity + scaled,
     ECONOMY.prosperityMin,
@@ -219,6 +323,14 @@ function syncCrowdBehavior(s: State): void {
   if (s.ledger.mode !== 'charter') return;
   const crowd = crowdOf(s.stage);
   if (!crowd) return;
+  for (const p of s.convertedPeople) {
+    if (p.mode === 'gone') {
+      s.convertedPeople.delete(p);
+    } else {
+      p.leaving = false;
+      p.raider = false;
+    }
+  }
   crowd.setTownBrisk(s.ledger.prosperity >= ECONOMY.briskProsperityThreshold);
   crowd.setEffectiveCap(s.ledger.effectiveCap);
 }
@@ -278,6 +390,7 @@ function handleErrandStepDone(s: State, ev: ErrandStepDoneEvent): void {
   if (s.ledger.mode !== 'charter') return;
   const { tag } = ev;
   const tier = currentTier(s);
+  const effects = currentBlessings(s);
   const monuments = currentMonuments(s);
   const workshopMult = s.upgradesPaidToday
     ? getWorkshopOutputMultiplier(s.ledger.upgrades.workshop)
@@ -285,7 +398,11 @@ function handleErrandStepDone(s: State, ev: ErrandStepDoneEvent): void {
   const districtTaxMult = s.upgradesPaidToday
     ? getDistrictTaxMultiplier(s.ledger.upgrades.district)
     : 1;
-  const taxMult = monuments.market.multiplier * districtTaxMult * tier.taxMultiplier;
+  const taxMult =
+    monuments.market.multiplier *
+    districtTaxMult *
+    tier.taxMultiplier *
+    effects.marketFlorinsMult;
   const cathedralMult = monuments.cathedral.multiplier;
 
   if (tag === 'bread:deliver') {
@@ -302,7 +419,9 @@ function handleErrandStepDone(s: State, ev: ErrandStepDoneEvent): void {
     s.ledger.provisions += gain;
     s.provisionsInToday += gain;
   } else if (tag === 'trade:unload') {
-    const gain = Math.round(ev.unloadedCount * ECONOMY.tradeUnloadPerItem * workshopMult);
+    const gain = Math.round(
+      ev.unloadedCount * ECONOMY.tradeUnloadPerItem * workshopMult * effects.tradeOutputMult,
+    );
     s.ledger.materials += gain;
     s.materialsInToday += gain;
   } else if (tag === 'bread:buy' || tag === 'fish:buy' || tag === 'vend:browse') {
@@ -317,15 +436,17 @@ function handleErrandStepDone(s: State, ev: ErrandStepDoneEvent): void {
   } else if (tag === 'market:set-up') {
     s.marketDayToday = true;
   } else if (tag.startsWith('water:') && tag !== 'water:home') {
-    const cap = Math.round(ECONOMY.wellDrawDailyCap * cathedralMult);
+    const moraleMult = cathedralMult * effects.moraleGainMult;
+    const cap = Math.round(ECONOMY.wellDrawDailyCap * moraleMult);
     const room = Math.max(0, cap - s.wellProsperityToday);
-    const gain = Math.min(room, Math.round(ECONOMY.wellDrawProsperity * cathedralMult));
+    const gain = Math.min(room, Math.round(ECONOMY.wellDrawProsperity * moraleMult));
     s.wellProsperityToday += gain;
     addProsperity(s, gain);
   } else if (tag === 'school:lesson' || tag === 'show:watch') {
-    const cap = Math.round(ECONOMY.schoolShowDailyCap * cathedralMult);
+    const moraleMult = cathedralMult * effects.moraleGainMult;
+    const cap = Math.round(ECONOMY.schoolShowDailyCap * moraleMult);
     const room = Math.max(0, cap - s.cultureProsperityToday);
-    const gain = Math.min(room, Math.round(ECONOMY.schoolShowProsperity * cathedralMult));
+    const gain = Math.min(room, Math.round(ECONOMY.schoolShowProsperity * moraleMult));
     s.cultureProsperityToday += gain;
     addProsperity(s, gain);
   } else if (tag === 'wedding:vows' || tag === 'wedding:ring') {
@@ -382,6 +503,7 @@ function settleDawn(s: State): void {
 
   const summary = currentSummary(s);
   const tier = evaluateCitizenTier(summary);
+  const effects = currentBlessings(s);
   const monuments = currentMonuments(s);
   if (summary.population > s.ledger.peakedPopulation) {
     s.ledger.peakedPopulation = summary.population;
@@ -389,7 +511,7 @@ function settleDawn(s: State): void {
   const stewardUnlocked = isStewardUnlocked(s.ledger, summary.population);
 
   // Old-Town Upgrades daily florins upkeep (unpaid treasury suspends upgrade bonuses for the day)
-  const upgradesUpkeep = computeTotalUpgradesUpkeep(s.ledger.upgrades);
+  const upgradesUpkeep = computeTotalUpgradesUpkeep(s.ledger.upgrades, effects.upkeepMult);
   if (upgradesUpkeep > 0) {
     if (s.ledger.florins >= upgradesUpkeep) {
       s.ledger.florins -= upgradesUpkeep;
@@ -411,6 +533,9 @@ function settleDawn(s: State): void {
 
   if (s.upgradesPaidToday && s.ledger.upgrades.district > 0) {
     addProsperity(s, s.ledger.upgrades.district * ECONOMY.districtMoraleBonusPerLevel);
+  }
+  if (effects.dawnMoraleBonus > 0) {
+    addProsperity(s, effects.dawnMoraleBonus);
   }
 
   // Royal supply ship at the start of every 3-day season (Day 4, 7, 10, ...)
@@ -478,10 +603,11 @@ function settleDawn(s: State): void {
   }
 
   // Keep garrison upkeep
+  const keepUpkeep = Math.round(ECONOMY.keepUpkeepFlorins * effects.upkeepMult);
   if (hasKeep(s.shape)) {
-    if (s.ledger.florins >= ECONOMY.keepUpkeepFlorins) {
-      s.ledger.florins -= ECONOMY.keepUpkeepFlorins;
-      s.florinsOutToday += ECONOMY.keepUpkeepFlorins;
+    if (s.ledger.florins >= keepUpkeep) {
+      s.ledger.florins -= keepUpkeep;
+      s.florinsOutToday += keepUpkeep;
       s.keepUpkeepPaidToday = true;
     } else {
       s.keepUpkeepPaidToday = false;
@@ -501,15 +627,16 @@ function settleDawn(s: State): void {
 
   // Emigration / cap recovery based on prosperity thresholds
   const crowd = crowdOf(s.stage);
+  const maxPopCap = ECONOMY.basePopCap + effects.popCapBonus;
   if (s.ledger.prosperity < ECONOMY.emigrationProsperityThreshold) {
     const drop = s.ledger.prosperity < 20 ? 2 : 1;
     const baseCurrent = crowd ? Math.min(crowd.effectiveCap, summary.population) : s.ledger.effectiveCap;
     s.ledger.effectiveCap = Math.max(0, Math.min(s.ledger.effectiveCap, baseCurrent) - drop);
   } else if (
     s.ledger.prosperity >= ECONOMY.recoveryProsperityThreshold &&
-    s.ledger.effectiveCap < ECONOMY.basePopCap
+    s.ledger.effectiveCap < maxPopCap
   ) {
-    s.ledger.effectiveCap = Math.min(ECONOMY.basePopCap, s.ledger.effectiveCap + 1);
+    s.ledger.effectiveCap = Math.min(maxPopCap, s.ledger.effectiveCap + 1);
   }
 
   clampResources(s);
@@ -521,16 +648,22 @@ function settleDawn(s: State): void {
   const residentialLimit = tier.blockResidentialGrowth
     ? 0
     : ECONOMY.zoneGrowthMaxResidential +
-      (s.upgradesPaidToday && s.ledger.upgrades.district >= 2 ? 1 : 0);
+      (s.upgradesPaidToday && s.ledger.upgrades.district >= 2 ? 1 : 0) +
+      effects.zoneResidentialBonus;
+  const agroLimit = ECONOMY.zoneGrowthMaxAgro + effects.zoneAgroBonus;
+  const zoneProsperityMin = Math.max(
+    0,
+    ECONOMY.zoneGrowthProsperityMin - effects.zoneProsperityDiscount,
+  );
   if (
     !famineToday &&
     s.ledger.provisions >= ECONOMY.zoneGrowthProvisionsMin &&
-    s.ledger.prosperity >= ECONOMY.zoneGrowthProsperityMin &&
+    s.ledger.prosperity >= zoneProsperityMin &&
     (zones.residential.length > 0 || zones.agro.length > 0)
   ) {
     const grown = s.worldHooks?.growZones?.(s.ledger.day, cloneZones(zones), {
       residential: residentialLimit,
-      agro: ECONOMY.zoneGrowthMaxAgro,
+      agro: agroLimit,
       cold,
     });
     if (grown && (grown.houses > 0 || grown.agro > 0)) {
@@ -560,6 +693,7 @@ function settleDusk(s: State): void {
   if (s.marketDayToday && !s.marketTaxPaidToday) {
     s.marketTaxPaidToday = true;
     const tier = currentTier(s);
+    const effects = currentBlessings(s);
     const monuments = currentMonuments(s);
     const districtTaxMult = s.upgradesPaidToday
       ? getDistrictTaxMultiplier(s.ledger.upgrades.district)
@@ -570,7 +704,8 @@ function settleDusk(s: State): void {
         ECONOMY.marketDayTaxFlorins *
           monuments.market.multiplier *
           districtTaxMult *
-          tier.taxMultiplier,
+          tier.taxMultiplier *
+          effects.marketFlorinsMult,
       ),
     );
     s.ledger.florins += taxGain;
@@ -584,14 +719,17 @@ function stepHarbourExports(s: State): void {
   if (!harbour) return;
   const caps = currentCaps(s);
   if (caps.provisions <= 0 || s.ledger.provisions < caps.provisions) return;
+  const exportGain = Math.round(
+    ECONOMY.surplusExportFlorins * currentBlessings(s).exportFlorinsMult,
+  );
 
   for (const ship of harbour.ships) {
     if (ship.phase !== 'warp-out' && ship.phase !== 'leaving') continue;
     const voyageKey = `${ship.id}:${ship.visits}`;
     if (s.exportedVoyages.has(voyageKey)) continue;
     s.exportedVoyages.add(voyageKey);
-    s.ledger.florins += ECONOMY.surplusExportFlorins;
-    s.florinsInToday += ECONOMY.surplusExportFlorins;
+    s.ledger.florins += exportGain;
+    s.florinsInToday += exportGain;
     emitNotice(s, { kind: 'surplus_export', day: s.ledger.day });
   }
 }
@@ -599,6 +737,7 @@ function stepHarbourExports(s: State): void {
 function currentMetrics(s: State): CharterMetrics {
   const summary = currentSummary(s);
   const tier = evaluateCitizenTier(summary);
+  const effects = currentBlessings(s);
   const monuments = currentMonuments(s);
   const cold = seasonOf(s.signals).cold;
   const isWinter = cold >= ECONOMY.winterColdThreshold;
@@ -612,8 +751,8 @@ function currentMetrics(s: State): CharterMetrics {
   const recentMatIn = s.materialsInToday > 0 ? s.materialsInToday : s.materialsInPrevDay;
   const materialsNet = recentMatIn - s.materialsOutToday;
   const keepUpkeepExpected =
-    (hasKeep(s.shape) ? ECONOMY.keepUpkeepFlorins : 0) +
-    computeTotalUpgradesUpkeep(s.ledger.upgrades);
+    (hasKeep(s.shape) ? Math.round(ECONOMY.keepUpkeepFlorins * effects.upkeepMult) : 0) +
+    computeTotalUpgradesUpkeep(s.ledger.upgrades, effects.upkeepMult);
   const recentFlorinIn = s.florinsInToday > 0 ? s.florinsInToday : s.florinsInPrevDay;
   const florinsNet = recentFlorinIn - Math.max(s.florinsOutToday, keepUpkeepExpected);
   const daysToSeasonSupply = 3 - (((Math.max(1, s.ledger.day) - 1) % 3 + 3) % 3);
@@ -622,6 +761,7 @@ function currentMetrics(s: State): CharterMetrics {
     upgradesPaid: s.upgradesPaidToday,
     tier,
     monuments,
+    blessings: effects,
   });
 
   return {
@@ -739,13 +879,13 @@ function currentDefenseStatus(s: State): CharterDefenseStatus {
   };
 }
 
-function buildUpgradeSlot(s: State, kind: UpgradeKind): UpgradeSlotStatus {
+function buildUpgradeSlot(s: State, kind: UpgradeKind, upkeepMult: number): UpgradeSlotStatus {
   const level = s.ledger.upgrades[kind];
   const nextCost = getUpgradeCost(kind, level);
-  const currentUpkeep = getUpgradeDailyUpkeep(kind, level);
+  const currentUpkeep = Math.round(getUpgradeDailyUpkeep(kind, level) * upkeepMult);
   const nextUpkeep =
     level < ECONOMY.upgradeMaxLevel
-      ? getUpgradeDailyUpkeep(kind, (level + 1) as UpgradeLevel)
+      ? Math.round(getUpgradeDailyUpkeep(kind, (level + 1) as UpgradeLevel) * upkeepMult)
       : currentUpkeep;
   return {
     kind,
@@ -762,13 +902,14 @@ function buildUpgradeSlot(s: State, kind: UpgradeKind): UpgradeSlotStatus {
 }
 
 function currentUpgradesStatus(s: State): CharterUpgradesStatus {
+  const upkeepMult = currentBlessings(s).upkeepMult;
   return {
     paidToday: s.upgradesPaidToday,
-    totalDailyUpkeep: computeTotalUpgradesUpkeep(s.ledger.upgrades),
+    totalDailyUpkeep: computeTotalUpgradesUpkeep(s.ledger.upgrades, upkeepMult),
     slots: {
-      district: buildUpgradeSlot(s, 'district'),
-      workshop: buildUpgradeSlot(s, 'workshop'),
-      artillery: buildUpgradeSlot(s, 'artillery'),
+      district: buildUpgradeSlot(s, 'district', upkeepMult),
+      workshop: buildUpgradeSlot(s, 'workshop', upkeepMult),
+      artillery: buildUpgradeSlot(s, 'artillery', upkeepMult),
     },
   };
 }
@@ -858,7 +999,23 @@ function handleRaidLootDropped(s: State, ev: RaidLootDroppedEvent): void {
     s.materialsInToday += ev.materials;
   }
   if (ev.kind === 'vessel') s.ledger.raidSunkTotal += 1;
-  else s.ledger.raidKillsTotal += 1;
+  else {
+    s.ledger.raidKillsTotal += 1;
+    if (currentBlessings(s).bellConversion) {
+      const converted =
+        ev.kind === 'chief' ||
+        rand(
+          s.shape?.world.seed ?? s.ledger.day,
+          'bell-convert',
+          s.ledger.raidKillsTotal,
+          Math.round(ev.x),
+          Math.round(ev.z),
+        ) < 0.5;
+      if (converted) {
+        convertPirateToResident(s, ev.x, ev.z);
+      }
+    }
+  }
   clampResources(s);
   reconcileRebuild(s);
 }
@@ -953,13 +1110,17 @@ function stepRaidDefense(s: State, dt: number): void {
     s.activeWaveRaidObj = null;
     s.charterWaveActive = false;
     if (wasDone) {
+      const prevCleared = s.ledger.raidClearedWaves;
       s.ledger.raidClearedWaves = Math.max(s.ledger.raidClearedWaves, finishedWave);
       s.ledger.raidEarlyBonusActive = false;
       s.ledger.raidCountdownSec = computeNextRaidInterval(s.ledger.raidClearedWaves);
       if (!wasRepelled) {
+        const effects = currentBlessings(s);
         const cfg = getRaidWaveConfig(finishedWave);
         const bonus = Math.round(
-          cfg.clearBonusFlorins * (earlyBonus ? 1 + ECONOMY.raidEarlyBellBonusRate : 1),
+          cfg.clearBonusFlorins *
+            (earlyBonus ? 1 + ECONOMY.raidEarlyBellBonusRate : 1) *
+            effects.waveClearFlorinsMult,
         );
         if (bonus > 0) {
           s.ledger.florins += bonus;
@@ -976,6 +1137,9 @@ function stepRaidDefense(s: State, dt: number): void {
             wave: finishedWave,
             earlyBonus,
           });
+        }
+        if (finishedWave > prevCleared) {
+          enqueueBlessingOffer(s, 'wave', finishedWave);
         }
       }
     }
@@ -1067,6 +1231,7 @@ export default defineSystem<State>({
       raidLitStructures: new Set(),
       billedMending: new Set(),
       exportedVoyages: new Set(),
+      convertedPeople: new Set(),
       noticeListeners: new Set(),
       unsubscribes: [],
       bridge: null as unknown as CharterBridge,
@@ -1078,6 +1243,9 @@ export default defineSystem<State>({
         steward: { ...state.ledger.steward },
         zones: cloneZones(state.ledger.zones),
         upgrades: cloneUpgrades(state.ledger.upgrades),
+        blessings: [...state.ledger.blessings],
+        pendingBlessings: state.ledger.pendingBlessings.map((offer) => [...offer]),
+        triggeredBlessingTiers: [...state.ledger.triggeredBlessingTiers],
       }),
       getSummary: () => currentSummary(state),
       getCaps: () => currentCaps(state),
@@ -1158,6 +1326,7 @@ export default defineSystem<State>({
         state.tierBlockedNotifiedFor = 0;
         state.lastTier = mode === 'charter' ? currentTier(state).tier : 1;
         state.stewardLog = [];
+        state.convertedPeople.clear();
         resetDailyFlows(state);
         if (mode === 'charter') {
           syncCrowdBehavior(state);
@@ -1167,11 +1336,15 @@ export default defineSystem<State>({
       loadLedger(next: LedgerState) {
         const modeChanged = next.mode !== state.ledger.mode;
         const dayOrModeChanged = next.day !== state.ledger.day || modeChanged;
+        const blessings = sanitizeBlessingIds(next.blessings);
         state.ledger = {
           ...next,
           steward: next.steward ? { ...next.steward } : createDefaultStewardConfig(),
           zones: sanitizeZones(next.zones),
           upgrades: sanitizeUpgrades(next.upgrades),
+          blessings,
+          pendingBlessings: sanitizePendingBlessings(next.pendingBlessings, blessings),
+          triggeredBlessingTiers: sanitizeTriggeredTiers(next.triggeredBlessingTiers),
         };
         raidsOf(state.stage).auto = state.ledger.mode !== 'charter';
         state.lastPart = state.signals.time.part;
@@ -1213,13 +1386,13 @@ export default defineSystem<State>({
         if (state.ledger.florins < ECONOMY.importMaterialsCostFlorins) return false;
         const caps = currentCaps(state);
         if (state.ledger.materials >= caps.materials) return false;
-        state.ledger.florins -= ECONOMY.importMaterialsCostFlorins;
-        state.ledger.materials = Math.min(
-          caps.materials,
-          state.ledger.materials + ECONOMY.importMaterialsAmount,
+        const amount = Math.round(
+          ECONOMY.importMaterialsAmount * currentBlessings(state).tradeOutputMult,
         );
+        state.ledger.florins -= ECONOMY.importMaterialsCostFlorins;
+        state.ledger.materials = Math.min(caps.materials, state.ledger.materials + amount);
         state.florinsOutToday += ECONOMY.importMaterialsCostFlorins;
-        state.materialsInToday += ECONOMY.importMaterialsAmount;
+        state.materialsInToday += amount;
         reconcileRebuild(state);
         return true;
       },
@@ -1228,13 +1401,13 @@ export default defineSystem<State>({
         if (state.ledger.florins < ECONOMY.importProvisionsCostFlorins) return false;
         const caps = currentCaps(state);
         if (state.ledger.provisions >= caps.provisions) return false;
-        state.ledger.florins -= ECONOMY.importProvisionsCostFlorins;
-        state.ledger.provisions = Math.min(
-          caps.provisions,
-          state.ledger.provisions + ECONOMY.importProvisionsAmount,
+        const amount = Math.round(
+          ECONOMY.importProvisionsAmount * currentBlessings(state).tradeOutputMult,
         );
+        state.ledger.florins -= ECONOMY.importProvisionsCostFlorins;
+        state.ledger.provisions = Math.min(caps.provisions, state.ledger.provisions + amount);
         state.florinsOutToday += ECONOMY.importProvisionsCostFlorins;
-        state.provisionsInToday += ECONOMY.importProvisionsAmount;
+        state.provisionsInToday += amount;
         return true;
       },
       enactFestivalDecree(): boolean {
@@ -1244,9 +1417,10 @@ export default defineSystem<State>({
         state.florinsOutToday += ECONOMY.festivalDecreeCostFlorins;
         state.festivalDecreeUsedToday = true;
         addProsperity(state, ECONOMY.festivalDecreeProsperity);
-        if (state.ledger.effectiveCap < ECONOMY.basePopCap) {
+        const maxPopCap = ECONOMY.basePopCap + currentBlessings(state).popCapBonus;
+        if (state.ledger.effectiveCap < maxPopCap) {
           state.ledger.effectiveCap = Math.min(
-            ECONOMY.basePopCap,
+            maxPopCap,
             state.ledger.effectiveCap + ECONOMY.festivalDecreeCapRecovery,
           );
         }
@@ -1288,7 +1462,32 @@ export default defineSystem<State>({
         return true;
       },
       ringRaidBell(): boolean {
-        return launchCharterWave(state, true);
+        const launched = launchCharterWave(state, true);
+        if (launched && currentBlessings(state).bellConversion) {
+          const pred = getPredictedLanding(state, Math.max(1, state.ledger.raidWave));
+          const focus = pred ?? state.lastRaidFocus ?? [24, SEA_Y, 24];
+          convertPirateToResident(state, focus[0], focus[2]);
+        }
+        return launched;
+      },
+      getBlessingsStatus: () => currentBlessingsStatus(state),
+      chooseBlessing(id: BlessingId): boolean {
+        if (state.ledger.mode !== 'charter') return false;
+        if (!isBlessingId(id)) return false;
+        const offer = state.ledger.pendingBlessings[0];
+        if (!offer || !offer.includes(id) || state.ledger.blessings.includes(id)) return false;
+        state.ledger.pendingBlessings.shift();
+        state.ledger.blessings.push(id);
+        if (id === 'rapid_districts') {
+          const maxCap = ECONOMY.basePopCap + currentBlessings(state).popCapBonus;
+          state.ledger.effectiveCap = Math.min(maxCap, state.ledger.effectiveCap + 8);
+          syncCrowdBehavior(state);
+        } else if (id === 'sacred_sanctuary') {
+          addProsperity(state, 5);
+          clampResources(state);
+        }
+        emitNotice(state, { kind: 'blessing_chosen', day: state.ledger.day, detail: id });
+        return true;
       },
       get keepUpkeepPaidToday() {
         return state.keepUpkeepPaidToday;
@@ -1387,6 +1586,12 @@ export default defineSystem<State>({
     if (tier.tier > state.lastTier) {
       state.lastTier = tier.tier;
       emitNotice(state, { kind: 'tier_up', day: state.ledger.day, detail: String(tier.tier) });
+      for (const candidate of [2, 3, 4] as const) {
+        if (candidate <= tier.tier && !state.ledger.triggeredBlessingTiers.includes(candidate)) {
+          state.ledger.triggeredBlessingTiers.push(candidate);
+          enqueueBlessingOffer(state, 'tier', candidate);
+        }
+      }
     } else if (tier.tier < state.lastTier) {
       state.lastTier = tier.tier;
     }
@@ -1404,6 +1609,7 @@ export default defineSystem<State>({
     for (const off of state.unsubscribes) off();
     state.unsubscribes.length = 0;
     state.noticeListeners.clear();
+    state.convertedPeople.clear();
     state.worldHooks = null;
     setCharterBridge(state.stage, null);
     const g = globalThis as { __lcCharter?: CharterBridge };

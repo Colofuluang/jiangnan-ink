@@ -458,13 +458,16 @@
 
 .lc-charter-decrees-card,
 .lc-charter-steward-card,
-.lc-charter-upgrades-card {
+.lc-charter-upgrades-card,
+.lc-charter-blessings-card {
   position: fixed;
   top: max(54px, calc(env(safe-area-inset-top) + 44px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
   width: min(430px, calc(100vw - 24px));
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -754,6 +757,7 @@
 .lc-flying .lc-charter-decrees-card,
 .lc-flying .lc-charter-steward-card,
 .lc-flying .lc-charter-upgrades-card,
+.lc-flying .lc-charter-blessings-card,
 .lc-flying .lc-charter-piece-card,
 .lc-flying .lc-charter-raid-alert,
 .lc-flying .lc-charter-raid-fx,
@@ -937,8 +941,12 @@
   .lc-charter-res-card,
   .lc-charter-decrees-card,
   .lc-charter-steward-card,
-  .lc-charter-upgrades-card {
+  .lc-charter-upgrades-card,
+  .lc-charter-blessings-card {
     top: max(96px, calc(env(safe-area-inset-top) + 86px));
+  }
+  .lc-charter-blessing-cards {
+    grid-template-columns: 1fr;
   }
   .lc-charter-raid-alert {
     top: max(92px, calc(env(safe-area-inset-top) + 82px));
@@ -964,4 +972,195 @@
     top: max(98px, calc(env(safe-area-inset-top) + 88px));
     left: max(8px, env(safe-area-inset-left));
   }
+}
+
+/* ── Lord's Blessings (3-choice modal & top relic badges) ─────────────────── */
+
+.lc-charter-relics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding-left: 3px;
+  border-left: 1px solid var(--lc-soft);
+}
+
+.lc-charter-relic-badge {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 5px;
+  border: 1.3px solid var(--lc-ink);
+  border-radius: 9px 7px 10px 8px / 8px 10px 7px 9px;
+  background: var(--lc-card);
+  color: var(--lc-ink);
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lc-charter-relic-badge:hover {
+  transform: translateY(-1px);
+}
+
+.lc-charter-relic-badge.lc-school-volley {
+  background: rgba(229, 107, 88, 0.16);
+}
+
+.lc-charter-relic-badge.lc-school-gold_cannon {
+  background: rgba(255, 217, 110, 0.52);
+}
+
+.lc-charter-relic-badge.lc-school-sacred_monument {
+  background: rgba(114, 176, 134, 0.24);
+}
+
+.lc-charter-blessing-pending {
+  background: var(--lc-pick);
+  animation: lc-charter-glow 1.6s ease-in-out infinite;
+}
+
+@keyframes lc-charter-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 217, 110, 0.7);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(255, 217, 110, 0.35);
+  }
+}
+
+.lc-charter-blessings-summary {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--lc-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lc-charter-relics.lc-compact .lc-charter-relic-label {
+  display: none;
+}
+
+.lc-charter-blessing-backdrop {
+  z-index: 39;
+}
+
+.lc-charter-blessing-modal {
+  max-width: min(740px, calc(100vw - 24px));
+  width: 100%;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lc-charter-blessing-sub {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.82;
+}
+
+.lc-charter-blessing-queue {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--lc-pick);
+  border: 1.2px solid var(--lc-ink);
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lc-charter-blessing-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lc-charter-blessing-card {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1.8px solid var(--lc-ink);
+  border-radius: 12px 10px 13px 9px / 10px 13px 9px 12px;
+  background: var(--lc-card);
+  color: var(--lc-ink);
+  font: inherit;
+  padding: 11px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.lc-charter-blessing-card:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 217, 110, 0.25);
+}
+
+.lc-charter-blessing-card.lc-school-volley {
+  border-top: 4px solid #c94c38;
+}
+
+.lc-charter-blessing-card.lc-school-gold_cannon {
+  border-top: 4px solid #d49b1a;
+}
+
+.lc-charter-blessing-card.lc-school-sacred_monument {
+  border-top: 4px solid #3c8c58;
+}
+
+.lc-charter-blessing-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.lc-charter-blessing-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.lc-charter-blessing-school {
+  padding: 1px 6px;
+  border-radius: 7px;
+  background: var(--lc-soft);
+  border: 1px solid var(--lc-ink);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.lc-charter-blessing-name {
+  font-size: 13.5px;
+  font-weight: 900;
+  line-height: 1.25;
+}
+
+.lc-charter-blessing-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  opacity: 0.88;
+  flex: 1;
+}
+
+.lc-charter-blessing-cta {
+  margin-top: 4px;
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--lc-pick);
+  border: 1.3px solid var(--lc-ink);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.lc-charter-blessing-foot {
+  display: flex;
+  justify-content: flex-end;
 }

@@ -4,8 +4,10 @@
 import { t } from '@/i18n';
 import { REPEL_RAID_COST, type CharterBridge, type CharterNotice } from '@/life/economy/bridge';
 import { ECONOMY } from '@/style/economy';
+import { isBlessingId } from '@/world/blessings';
 import type { CharterChapter, CharterOutcome, LedgerState, TownSummary } from '@/world/ledger';
 import { el } from '../dom';
+import { blessingTitle } from './blessings';
 import type { CharterGoalId } from './guide';
 
 export interface CharterScrollOptions {
@@ -149,6 +151,17 @@ export function formatCharterNotice(notice: CharterNotice): string {
       return t('Day {d}: Tier {n} needs unmet — morale capped!', {
         d: notice.day,
         n: notice.detail ?? '2',
+      });
+    case 'blessing_offered':
+      return t("Day {d}: A Lord's Blessing awaits your choice!", { d: notice.day });
+    case 'blessing_chosen':
+      return t('Day {d}: Relic activated — {name}.', {
+        d: notice.day,
+        name: isBlessingId(notice.detail) ? blessingTitle(notice.detail) : (notice.detail ?? ''),
+      });
+    case 'blessing_convert':
+      return t('Day {d}: Sacred bell converted a coastal pirate into a citizen!', {
+        d: notice.day,
       });
   }
 }

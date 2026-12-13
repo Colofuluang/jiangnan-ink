@@ -3,6 +3,7 @@ import { edgeKey, key } from '@/core/grid';
 import { allStyles } from '@/core/style';
 import type { Block, World } from '@/core/world';
 import { ECONOMY, blockCost, edgeCost, floorCost } from '@/style/economy';
+import { computeBlessingEffects } from '@/world/blessings';
 import {
   applySmithyDiscount,
   canAffordBlueprint,
@@ -423,5 +424,31 @@ describe('consumption, chapters, and win/loss outcomes', () => {
     const earlySink = computeRaidLoot('vessel', true);
     expect(earlySink.florins).toBe(Math.round(normalSink.florins * 1.5));
     expect(earlySink.materials).toBe(Math.round(normalSink.materials * 1.5));
+  });
+
+  test('applies blessing multipliers to monument resonance, raid loot, and upkeep reduction', () => {
+    const effects = computeBlessingEffects([
+      'monument_resonance',
+      'blood_bounty',
+      'sacred_sanctuary',
+    ]);
+    const baseCastle = computeMonumentMultiplier('castle', { blocks: 12, height: 3 });
+    const boostedCastle = computeMonumentMultiplier('castle', { blocks: 12, height: 3 }, effects);
+    expect(boostedCastle).toBeGreaterThan(baseCastle);
+    expect(
+      computeMonumentMultiplier('cathedral', { blocks: 200, height: 20 }, effects),
+    ).toBe(4.5);
+
+    const baseLoot = computeRaidLoot('raider', false);
+    const doubledLoot = computeRaidLoot('raider', false, effects.lootFlorinsMult);
+    expect(doubledLoot.florins).toBe(baseLoot.florins * 2);
+    expect(doubledLoot.materials).toBe(baseLoot.materials);
+
+    const fullUpkeep = computeTotalUpgradesUpkeep({ district: 2, workshop: 2, artillery: 2 });
+    const halvedUpkeep = computeTotalUpgradesUpkeep(
+      { district: 2, workshop: 2, artillery: 2 },
+      effects.upkeepMult,
+    );
+    expect(halvedUpkeep).toBe(Math.round(fullUpkeep * 0.5));
   });
 });

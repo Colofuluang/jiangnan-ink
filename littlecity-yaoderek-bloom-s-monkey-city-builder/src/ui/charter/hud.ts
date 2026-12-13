@@ -17,6 +17,10 @@ import type {
 import { REPEL_RAID_COST } from '@/life/economy/bridge';
 import { seasonAt, type Season } from '@/life/season';
 import { ECONOMY } from '@/style/economy';
+import {
+  getBlessingDef,
+  type BlessingEffects,
+} from '@/world/blessings';
 import type {
   CharterSpeed,
   CitizenTier,
@@ -26,6 +30,7 @@ import type {
 } from '@/world/ledger';
 import type { ZoneBrush } from '@/world/zones';
 import { el } from '../dom';
+import { blessingDesc, blessingSchoolLabel, blessingTitle } from './blessings';
 import type { CharterGoalId } from './guide';
 import { formatCharterNotice } from './scroll';
 import './hud.css';
@@ -267,6 +272,7 @@ export interface CharterHudOptions {
   readonly onStewardChanged?: () => void;
   readonly onUpgradesChanged?: () => void;
   readonly onZoneBrushChange?: (brush: ZoneBrush | null) => void;
+  readonly onOpenPendingBlessing?: () => void;
   readonly onToast: (msg: string) => void;
   /** When true, host (interface.ts onEscape) invokes charter Escape handling after closeAll(). */
   readonly handleEscapeInHost?: boolean;
@@ -357,12 +363,15 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   let decreesOpen = false;
   let stewardOpen = false;
   let upgradesOpen = false;
+  let blessingsOpen = false;
   let activeZoneBrush: ZoneBrush | null = null;
   let subscribedBridge: CharterBridge | null = null;
   let unsubNotice: (() => void) | null = null;
   let renderedSignature: string | null = null;
   let stewardSignature: string | null = null;
   let upgradesSignature: string | null = null;
+  let relicsSignature: string | null = null;
+  let blessingsCardSignature: string | null = null;
   let activeAdviceGoal: CharterGoalId | null = null;
 
   const syncNoticeSubscription = (bridge: CharterBridge | null): void => {
@@ -372,7 +381,12 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     subscribedBridge = bridge;
     if (bridge) {
       unsubNotice = bridge.onNotice((n) => {
-        if (n.kind === 'zone_growth' || n.kind === 'upgrades_unpaid' || n.kind === 'tier_up') {
+        if (
+          n.kind === 'zone_growth' ||
+          n.kind === 'upgrades_unpaid' ||
+          n.kind === 'tier_up' ||
+          n.kind === 'blessing_convert'
+        ) {
           opts.onToast(formatCharterNotice(n));
         }
       });
@@ -383,6 +397,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     decreesOpen = false;
     stewardOpen = false;
     upgradesOpen = false;
+    blessingsOpen = false;
     openResource = openResource === kind ? null : kind;
     api.update();
   };
@@ -391,6 +406,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     openResource = null;
     stewardOpen = false;
     upgradesOpen = false;
+    blessingsOpen = false;
     decreesOpen = !decreesOpen;
     api.update();
   };
@@ -399,6 +415,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     openResource = null;
     decreesOpen = false;
     upgradesOpen = false;
+    blessingsOpen = false;
     stewardOpen = !stewardOpen;
     api.update();
   };
@@ -407,7 +424,17 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     openResource = null;
     decreesOpen = false;
     stewardOpen = false;
+    blessingsOpen = false;
     upgradesOpen = !upgradesOpen;
+    api.update();
+  };
+
+  const toggleBlessings = (): void => {
+    openResource = null;
+    decreesOpen = false;
+    stewardOpen = false;
+    upgradesOpen = false;
+    blessingsOpen = !blessingsOpen;
     api.update();
   };
 
@@ -1352,6 +1379,89 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     [raidAlertText, el('div', { class: 'lc-charter-raid-actions' }, [repelBtn, locateRaidBtn])],
   );
 
+  const blessingsCloseBtn = el('button', {
+    class: 'lc-charter-guide-close',
+    text: '×',
+    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-blessings-close': 'true' },
+    on: {
+      click: () => {
+        blessingsOpen = false;
+        api.update();
+      },
+    },
+  });
+  const blessingsSummaryEl = el('div', {
+    class: 'lc-charter-blessings-summary',
+    attrs: { 'data-charter-blessings-summary': 'true' },
+  });
+  const blessingsListEl = el('div', {
+    class: 'lc-charter-decree-list',
+    attrs: { 'data-charter-blessings-list': 'true' },
+  });
+  const blessingsCardEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-blessings-card',
+      attrs: { 'data-ui': 'charter-blessings-card', role: 'dialog', hidden: '' },
+    },
+    [
+      el('div', { class: 'lc-charter-res-head' }, [
+        el('h3', { class: 'lc-charter-res-title', text: t('Active Relics & Synergies') }),
+        blessingsCloseBtn,
+      ]),
+      blessingsSummaryEl,
+      blessingsListEl,
+    ],
+  );
+
+  const renderBlessingsCard = (
+    owned: readonly ReturnType<typeof getBlessingDef>['id'][],
+    effects: BlessingEffects,
+  ): void => {
+    const sig = owned.join(',');
+    if (blessingsCardSignature === sig) return;
+    blessingsCardSignature = sig;
+
+    blessingsSummaryEl.textContent = t(
+      'Relics: {n}/12 · Volley {v} · Gold & Cannon {g} · Sacred {s}',
+      {
+        n: effects.count,
+        v: effects.schoolCounts.volley,
+        g: effects.schoolCounts.gold_cannon,
+        s: effects.schoolCounts.sacred_monument,
+      },
+    );
+    if (owned.length === 0) {
+      blessingsListEl.replaceChildren(
+        el('div', {
+          class: 'lc-charter-decree-desc',
+          text: t('Defeat pirate waves or advance citizen tiers to claim relics.'),
+        }),
+      );
+      return;
+    }
+    blessingsListEl.replaceChildren(
+      ...owned.map((id) => {
+        const def = getBlessingDef(id);
+        return el('div', { class: `lc-charter-decree-row lc-school-${def.school}` }, [
+          el('div', { class: 'lc-charter-upgrade-head' }, [
+            el('strong', {
+              class: 'lc-charter-upgrade-name',
+              text: t('{icon} {name}', { icon: def.icon, name: blessingTitle(id) }),
+            }),
+            el('span', { class: 'lc-charter-upgrade-lv', text: blessingSchoolLabel(def.school) }),
+          ]),
+          el('span', { class: 'lc-charter-decree-desc', text: blessingDesc(id) }),
+        ]);
+      }),
+    );
+  };
+
+  const relicsBarEl = el('div', {
+    class: 'lc-charter-relics',
+    attrs: { 'data-charter-relics': 'true', hidden: '' },
+  });
+
   const topEl = el(
     'div',
     {
@@ -1369,6 +1479,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       defensePill,
       wavePill,
       ringBellBtn,
+      relicsBarEl,
       el('div', { class: 'lc-charter-speeds' }, [
         pauseBtn,
         s1Btn,
@@ -1520,6 +1631,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     decreesCardEl,
     stewardCardEl,
     upgradesCardEl,
+    blessingsCardEl,
     raidAlertEl,
     draftEl,
   );
@@ -1573,13 +1685,23 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       api.update();
       return true;
     },
-    hasOpenPopover: () => openResource !== null || decreesOpen || stewardOpen || upgradesOpen,
+    hasOpenPopover: () =>
+      openResource !== null || decreesOpen || stewardOpen || upgradesOpen || blessingsOpen,
     closePopover() {
-      if (openResource === null && !decreesOpen && !stewardOpen && !upgradesOpen) return false;
+      if (
+        openResource === null &&
+        !decreesOpen &&
+        !stewardOpen &&
+        !upgradesOpen &&
+        !blessingsOpen
+      ) {
+        return false;
+      }
       openResource = null;
       decreesOpen = false;
       stewardOpen = false;
       upgradesOpen = false;
+      blessingsOpen = false;
       api.update();
       return true;
     },
@@ -1592,9 +1714,12 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         decreesOpen = false;
         stewardOpen = false;
         upgradesOpen = false;
+        blessingsOpen = false;
         renderedSignature = null;
         stewardSignature = null;
         upgradesSignature = null;
+        relicsSignature = null;
+        blessingsCardSignature = null;
         topEl.setAttribute('hidden', '');
         zoneBarEl.setAttribute('hidden', '');
         draftEl.setAttribute('hidden', '');
@@ -1602,6 +1727,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         decreesCardEl.setAttribute('hidden', '');
         stewardCardEl.setAttribute('hidden', '');
         upgradesCardEl.setAttribute('hidden', '');
+        blessingsCardEl.setAttribute('hidden', '');
         raidAlertEl.setAttribute('hidden', '');
         return;
       }
@@ -1717,6 +1843,72 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       } else {
         upgradesSignature = null;
         upgradesCardEl.setAttribute('hidden', '');
+      }
+
+      const blessingsStatus = bridge.getBlessingsStatus?.();
+      const ownedRelics = blessingsStatus?.owned ?? [];
+      const pendingRelicCount = blessingsStatus?.pendingCount ?? 0;
+      const rSig = `${ownedRelics.join(',')}|${pendingRelicCount}|${blessingsOpen}`;
+      if (ownedRelics.length === 0 && pendingRelicCount === 0) {
+        relicsSignature = null;
+        relicsBarEl.setAttribute('hidden', '');
+      } else {
+        relicsBarEl.removeAttribute('hidden');
+        relicsBarEl.classList.toggle('lc-compact', ownedRelics.length > 2);
+        if (relicsSignature !== rSig) {
+          relicsSignature = rSig;
+          const nodes: HTMLElement[] = [];
+          if (pendingRelicCount > 0) {
+            nodes.push(
+              el('button', {
+                class: 'lc-charter-btn lc-charter-blessing-pending',
+                text: t('Blessing ({n})', { n: pendingRelicCount }),
+                title: t("Open pending Lord's Blessing selection"),
+                attrs: { type: 'button', 'data-charter-blessing-pending': 'true' },
+                on: { click: () => opts.onOpenPendingBlessing?.() },
+              }),
+            );
+          }
+          for (const id of ownedRelics) {
+            const def = getBlessingDef(id);
+            nodes.push(
+              el(
+                'button',
+                {
+                  class: `lc-charter-relic-badge lc-school-${def.school}`,
+                  title: t('{name}: {desc}', {
+                    name: blessingTitle(id),
+                    desc: blessingDesc(id),
+                  }),
+                  attrs: {
+                    type: 'button',
+                    'data-charter-relic': id,
+                    'aria-label': blessingTitle(id),
+                    'aria-expanded': String(blessingsOpen),
+                  },
+                  on: { click: toggleBlessings },
+                },
+                [
+                  el('span', {
+                    class: 'lc-charter-relic-icon',
+                    text: def.icon,
+                    attrs: { 'aria-hidden': 'true' },
+                  }),
+                  el('span', { class: 'lc-charter-relic-label', text: blessingTitle(id) }),
+                ],
+              ),
+            );
+          }
+          relicsBarEl.replaceChildren(...nodes);
+        }
+      }
+
+      if (blessingsOpen && blessingsStatus) {
+        renderBlessingsCard(blessingsStatus.owned, blessingsStatus.effects);
+        blessingsCardEl.removeAttribute('hidden');
+      } else {
+        blessingsCardSignature = null;
+        blessingsCardEl.setAttribute('hidden', '');
       }
 
       if (openResource === null) {
@@ -1842,6 +2034,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       decreesCardEl.remove();
       stewardCardEl.remove();
       upgradesCardEl.remove();
+      blessingsCardEl.remove();
       raidAlertEl.remove();
       draftEl.remove();
     },

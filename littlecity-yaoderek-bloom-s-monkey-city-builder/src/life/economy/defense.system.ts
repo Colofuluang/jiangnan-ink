@@ -17,6 +17,7 @@ import { ball } from '@/parts/actors/kit';
 import type { StructureId } from '@/resolve/plan';
 import { ECONOMY } from '@/style/economy';
 import { PALETTE } from '@/style/palette';
+import { computeBlessingEffects } from '@/world/blessings';
 import { computeRaidLoot, getArtilleryDefenseBonus } from '@/world/ledger';
 import { fxOf } from '../fx/fx';
 import { clamp01 } from '../motion/ease';
@@ -54,6 +55,8 @@ interface Projectile {
   readonly arcHeight: number;
   readonly damage: number;
   readonly splashRadius: number;
+  readonly arrowVesselFactor: number;
+  readonly lootFlorinsMult: number;
   readonly wave: number;
   readonly earlyBonus: boolean;
 }
@@ -161,48 +164,43 @@ function collectTurrets(town: Town): Turret[] {
   return turrets;
 }
 
-function pickNearestRaider(
+function pickNearestRaiders(
   raid: Raid,
   tx: number,
   tz: number,
   range: number,
-): { readonly raider: Raider; readonly pos: { readonly x: number; readonly y: number; readonly z: number } } | null {
-  let best: { readonly raider: Raider; readonly pos: { readonly x: number; readonly y: number; readonly z: number } } | null = null;
-  let bestScore = Infinity;
+  limit = 1,
+): Array<{ readonly raider: Raider; readonly pos: { readonly x: number; readonly y: number; readonly z: number }; readonly score: number }> {
+  const hits: Array<{ readonly raider: Raider; readonly pos: { readonly x: number; readonly y: number; readonly z: number }; readonly score: number }> = [];
   for (const r of raid.raiders) {
     const pos = raid.raiderPosition(r);
     if (!pos) continue;
     const d = Math.hypot(pos.x - tx, pos.z - tz);
     if (d > range) continue;
     const priorityPenalty = r.where === 'ashore' ? 0 : r.where === 'wade-in' || r.where === 'jump' ? 2 : 6;
-    const score = d + priorityPenalty;
-    if (score < bestScore) {
-      bestScore = score;
-      best = { raider: r, pos };
-    }
+    hits.push({ raider: r, pos, score: d + priorityPenalty });
   }
-  return best;
+  hits.sort((a, b) => a.score - b.score);
+  return hits.slice(0, Math.max(1, limit));
 }
 
-function pickNearestVessel(
+function pickNearestVessels(
   raid: Raid,
   tx: number,
   tz: number,
   range: number,
-): { readonly vessel: Vessel; readonly pos: { readonly x: number; readonly y: number; readonly z: number } } | null {
-  let best: { readonly vessel: Vessel; readonly pos: { readonly x: number; readonly y: number; readonly z: number } } | null = null;
-  let bestDist = Infinity;
+  limit = 1,
+): Array<{ readonly vessel: Vessel; readonly pos: { readonly x: number; readonly y: number; readonly z: number }; readonly dist: number }> {
+  const hits: Array<{ readonly vessel: Vessel; readonly pos: { readonly x: number; readonly y: number; readonly z: number }; readonly dist: number }> = [];
   for (const v of raid.vessels) {
     if (v.hurt >= 3 || v.edgeCut || v.aground !== null) continue;
     if (typeof raid.getVesselHp === 'function' && raid.getVesselHp(v).hp <= 0) continue;
     const d = Math.hypot(v.x - tx, v.z - tz);
     if (d > range) continue;
-    if (d < bestDist) {
-      bestDist = d;
-      best = { vessel: v, pos: { x: v.x, y: SEA_Y + 0.3, z: v.z } };
-    }
+    hits.push({ vessel: v, pos: { x: v.x, y: SEA_Y + 0.3, z: v.z }, dist: d });
   }
-  return best;
+  hits.sort((a, b) => a.dist - b.dist);
+  return hits.slice(0, Math.max(1, limit));
 }
 
 function emitLoot(
@@ -213,8 +211,9 @@ function emitLoot(
   z: number,
   wave: number,
   earlyBonus: boolean,
+  lootFlorinsMult = 1,
 ): void {
-  const loot = computeRaidLoot(kind, earlyBonus);
+  const loot = computeRaidLoot(kind, earlyBonus, lootFlorinsMult);
   (signals as Partial<SignalsDriver>).emit?.('raidLootDropped', {
     kind,
     x,
@@ -236,25 +235,28 @@ function spawnProjectile(
   targetRaider: Raider | null,
   targetVessel: Vessel | null,
   damage: number,
+  splashRadius: number,
+  arrowVesselFactor: number,
+  lootFlorinsMult: number,
   wave: number,
   earlyBonus: boolean,
+  offsetX = 0,
 ): void {
   const mesh = kind === 'cannon' ? defenseCannonballMesh() : defenseArrowMesh();
   const handle = ctx.stage.spawnMesh(mesh, HIDDEN_M);
   const duration = kind === 'cannon' ? ECONOMY.defenseCannonFlightTime : ECONOMY.defenseArrowFlightTime;
   const arcHeight = kind === 'cannon' ? ECONOMY.defenseCannonArcHeight : ECONOMY.defenseArrowArcHeight;
-  const splashRadius = kind === 'cannon' ? ECONOMY.defenseCannonSplashRadius : 0;
 
   if (kind === 'cannon') {
     fxOf(ctx.stage).play({ actor: 'puff', variant: 'smoke' }, 0.65, (t, out) =>
-      place(turret.x, turret.y + 0.15 + t * 0.45, turret.z, 0, 0.14 + t * 0.25, 0.14 + t * 0.25, 0.14 + t * 0.25, out),
+      place(turret.x + offsetX, turret.y + 0.15 + t * 0.45, turret.z, 0, 0.14 + t * 0.25, 0.14 + t * 0.25, 0.14 + t * 0.25, out),
     );
   }
 
   state.projectiles.push({
     kind,
     handle,
-    from: { x: turret.x, y: turret.y, z: turret.z },
+    from: { x: turret.x + offsetX, y: turret.y, z: turret.z },
     to: { ...to },
     targetRaider,
     targetVessel,
@@ -263,6 +265,8 @@ function spawnProjectile(
     arcHeight,
     damage,
     splashRadius,
+    arrowVesselFactor,
+    lootFlorinsMult,
     wave,
     earlyBonus,
   });
@@ -280,10 +284,22 @@ function resolveImpact(
   const tz = p.to.z;
 
   if (p.kind === 'cannon') {
-    if (p.targetVessel && p.targetVessel.hurt < 3 && typeof raid.damageVessel === 'function') {
-      const res = raid.damageVessel(p.targetVessel, p.damage);
-      if (res.sunk) {
-        emitLoot(signals, 'vessel', res.x, SEA_Y + 0.4, res.z, p.wave, p.earlyBonus);
+    if (typeof raid.damageVessel === 'function') {
+      if (p.targetVessel && p.targetVessel.hurt < 3) {
+        const res = raid.damageVessel(p.targetVessel, p.damage);
+        if (res.sunk) {
+          emitLoot(signals, 'vessel', res.x, SEA_Y + 0.4, res.z, p.wave, p.earlyBonus, p.lootFlorinsMult);
+        }
+      }
+      if (p.splashRadius > ECONOMY.defenseCannonSplashRadius) {
+        for (const v of raid.vessels) {
+          if (v === p.targetVessel || v.hurt >= 3 || v.edgeCut || v.aground !== null) continue;
+          if (Math.hypot(v.x - tx, v.z - tz) > p.splashRadius) continue;
+          const res = raid.damageVessel(v, p.damage);
+          if (res.sunk) {
+            emitLoot(signals, 'vessel', res.x, SEA_Y + 0.4, res.z, p.wave, p.earlyBonus, p.lootFlorinsMult);
+          }
+        }
       }
     }
     if (typeof raid.damageRaider === 'function') {
@@ -301,6 +317,7 @@ function resolveImpact(
             res.z,
             p.wave,
             p.earlyBonus,
+            p.lootFlorinsMult,
           );
         }
       }
@@ -322,12 +339,13 @@ function resolveImpact(
         res.z,
         p.wave,
         p.earlyBonus,
+        p.lootFlorinsMult,
       );
     }
   } else if (p.targetVessel && typeof raid.damageVessel === 'function') {
-    const res = raid.damageVessel(p.targetVessel, p.damage * 0.5);
+    const res = raid.damageVessel(p.targetVessel, p.damage * p.arrowVesselFactor);
     if (res.sunk) {
-      emitLoot(signals, 'vessel', res.x, SEA_Y + 0.4, res.z, p.wave, p.earlyBonus);
+      emitLoot(signals, 'vessel', res.x, SEA_Y + 0.4, res.z, p.wave, p.earlyBonus, p.lootFlorinsMult);
     }
   }
   fxOf(ctx.stage).play({ actor: 'puff', variant: 'dust' }, 0.35, (t, out) =>
@@ -363,13 +381,69 @@ export default defineSystem<State>({
     }
 
     const upgrades = bridge.getUpgradesStatus();
+    const effects =
+      bridge.getBlessingsStatus?.().effects ?? computeBlessingEffects(bridge.getState().blessings);
     const artilleryLv = upgrades.paidToday ? (defense.artilleryLevel ?? 0) : 0;
     const rateMult = 1 + getArtilleryDefenseBonus(artilleryLv);
     const castleMult = Math.max(1, defense.castleMultiplier ?? 1);
-    const arrowDmg = Number((ECONOMY.defenseArrowDamage * (1 + artilleryLv * 0.25) * castleMult).toFixed(2));
-    const cannonDmg = Number((ECONOMY.defenseCannonDamage * (1 + artilleryLv * 0.5) * castleMult).toFixed(2));
+    const arrowDmg = Number(
+      (
+        ECONOMY.defenseArrowDamage *
+        (1 + artilleryLv * 0.25) *
+        castleMult *
+        effects.arrowDamageMult
+      ).toFixed(2),
+    );
+    const cannonDmg = Number(
+      (
+        ECONOMY.defenseCannonDamage *
+        (1 + artilleryLv * 0.5) *
+        castleMult *
+        effects.cannonDamageMult
+      ).toFixed(2),
+    );
+    const cannonSplashRadius = ECONOMY.defenseCannonSplashRadius * effects.cannonSplashMult;
+    const arrowRateMult = rateMult * effects.arrowRateMult;
+    const cannonRateMult = rateMult * effects.cannonRateMult;
+    const arrowVolleyCount = 1 + effects.arrowVolleyExtra;
+    const cannonVolleyCount = 1 + effects.cannonVolleyExtra;
     const wave = Math.max(1, defense.wave ?? 1);
     const earlyBonus = Boolean(defense.earlyBonusActive);
+
+    const fireSalvo = (
+      turret: Turret,
+      kind: ProjectileKind,
+      targets: ReadonlyArray<{
+        readonly pos: { readonly x: number; readonly y: number; readonly z: number };
+        readonly raider?: Raider;
+        readonly vessel?: Vessel;
+      }>,
+      count: number,
+      dmg: number,
+      splash: number,
+    ): void => {
+      const step = kind === 'cannon' ? 0.28 : 0.22;
+      for (let k = 0; k < count; k++) {
+        const tgt = targets[k % targets.length]!;
+        const offsetX = count > 1 ? (k - (count - 1) / 2) * step : 0;
+        spawnProjectile(
+          state,
+          ctx,
+          turret,
+          kind,
+          { ...tgt.pos },
+          tgt.raider ?? null,
+          tgt.vessel ?? null,
+          dmg,
+          splash,
+          effects.arrowVesselFactor,
+          effects.lootFlorinsMult,
+          wave,
+          earlyBonus,
+          offsetX,
+        );
+      }
+    };
 
     // 1. Advance existing projectiles & resolve impacts
     for (let i = state.projectiles.length - 1; i >= 0; i--) {
@@ -407,50 +481,31 @@ export default defineSystem<State>({
 
       if (turret.kind === 'watchtower' || turret.kind === 'lighthouse') {
         const range =
-          turret.kind === 'lighthouse'
+          (turret.kind === 'lighthouse'
             ? ECONOMY.defenseLighthouseRange
-            : ECONOMY.defenseArrowRange;
+            : ECONOMY.defenseArrowRange) * effects.arrowRangeMult;
         const baseInterval =
           turret.kind === 'lighthouse'
             ? ECONOMY.defenseLighthouseInterval
             : ECONOMY.defenseArrowInterval;
         const dmg =
           turret.kind === 'lighthouse'
-            ? ECONOMY.defenseLighthouseDamage * (1 + artilleryLv * 0.25) * castleMult
+            ? ECONOMY.defenseLighthouseDamage *
+              (1 + artilleryLv * 0.25) *
+              castleMult *
+              effects.arrowDamageMult
             : arrowDmg;
 
         if (turret.arrowCooldown <= 0) {
-          const target = pickNearestRaider(raid, turret.x, turret.z, range);
-          if (target) {
-            turret.arrowCooldown = baseInterval / rateMult;
-            spawnProjectile(
-              state,
-              ctx,
-              turret,
-              'arrow',
-              { ...target.pos },
-              target.raider,
-              null,
-              dmg,
-              wave,
-              earlyBonus,
-            );
-          } else if (turret.kind === 'lighthouse') {
-            const vTarget = pickNearestVessel(raid, turret.x, turret.z, range);
-            if (vTarget) {
-              turret.arrowCooldown = baseInterval / rateMult;
-              spawnProjectile(
-                state,
-                ctx,
-                turret,
-                'arrow',
-                { ...vTarget.pos },
-                null,
-                vTarget.vessel,
-                dmg,
-                wave,
-                earlyBonus,
-              );
+          const targets = pickNearestRaiders(raid, turret.x, turret.z, range, arrowVolleyCount);
+          if (targets.length > 0) {
+            turret.arrowCooldown = baseInterval / arrowRateMult;
+            fireSalvo(turret, 'arrow', targets, arrowVolleyCount, dmg, 0);
+          } else if (turret.kind === 'lighthouse' || effects.arrowVesselFactor > 0.5) {
+            const vTargets = pickNearestVessels(raid, turret.x, turret.z, range, arrowVolleyCount);
+            if (vTargets.length > 0) {
+              turret.arrowCooldown = baseInterval / arrowRateMult;
+              fireSalvo(turret, 'arrow', vTargets, arrowVolleyCount, dmg, 0);
             }
           }
         }
@@ -464,39 +519,21 @@ export default defineSystem<State>({
           turret.kind === 'keep' ? ECONOMY.defenseKeepInterval : ECONOMY.defenseCannonInterval;
         const dmg =
           turret.kind === 'keep'
-            ? ECONOMY.defenseKeepDamage * (1 + artilleryLv * 0.5) * castleMult * (defense.keepPaid ? 1.25 : 1)
+            ? ECONOMY.defenseKeepDamage *
+              (1 + artilleryLv * 0.5) *
+              castleMult *
+              (defense.keepPaid ? 1.25 : 1) *
+              effects.cannonDamageMult
             : cannonDmg;
-        const vTarget = pickNearestVessel(raid, turret.x, turret.z, range);
-        if (vTarget) {
-          turret.cannonCooldown = interval / rateMult;
-          spawnProjectile(
-            state,
-            ctx,
-            turret,
-            'cannon',
-            { ...vTarget.pos },
-            null,
-            vTarget.vessel,
-            dmg,
-            wave,
-            earlyBonus,
-          );
+        const vTargets = pickNearestVessels(raid, turret.x, turret.z, range, cannonVolleyCount);
+        if (vTargets.length > 0) {
+          turret.cannonCooldown = interval / cannonRateMult;
+          fireSalvo(turret, 'cannon', vTargets, cannonVolleyCount, dmg, cannonSplashRadius);
         } else {
-          const rTarget = pickNearestRaider(raid, turret.x, turret.z, range);
-          if (rTarget) {
-            turret.cannonCooldown = interval / rateMult;
-            spawnProjectile(
-              state,
-              ctx,
-              turret,
-              'cannon',
-              { ...rTarget.pos },
-              rTarget.raider,
-              null,
-              dmg,
-              wave,
-              earlyBonus,
-            );
+          const rTargets = pickNearestRaiders(raid, turret.x, turret.z, range, cannonVolleyCount);
+          if (rTargets.length > 0) {
+            turret.cannonCooldown = interval / cannonRateMult;
+            fireSalvo(turret, 'cannon', rTargets, cannonVolleyCount, dmg, cannonSplashRadius);
           }
         }
       }
