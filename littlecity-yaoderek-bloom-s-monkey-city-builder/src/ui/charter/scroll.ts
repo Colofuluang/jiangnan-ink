@@ -176,6 +176,48 @@ export function formatCharterNotice(notice: CharterNotice): string {
         r: ring,
       });
     }
+    case 'pirate_lair_cleared': {
+      const [ring = '1', florins = '0', materials = '0'] = (notice.detail ?? '').split(':');
+      return t(
+        'Day {d}: Fleet cleared a Ring {r} Pirate Lair (+{fl}F, +{mat}T) and weakened future raids!',
+        { d: notice.day, r: ring, fl: florins, mat: materials },
+      );
+    }
+    case 'city_state_conquered': {
+      const [ring = '1', florins = '0', materials = '0'] = (notice.detail ?? '').split(':');
+      return t(
+        'Day {d}: Ring {r} City-State conquered — paying +{fl}F +{mat}T daily tribute!',
+        { d: notice.day, r: ring, fl: florins, mat: materials },
+      );
+    }
+    case 'city_state_allied': {
+      const [ring = '1', florins = '0', food = '0'] = (notice.detail ?? '').split(':');
+      return t(
+        'Day {d}: Allied with Ring {r} City-State (+{fl}F +{food} food/d & raid escort)!',
+        { d: notice.day, r: ring, fl: florins, food },
+      );
+    }
+    case 'colony_founded': {
+      const [ring = '1'] = (notice.detail ?? '').split(':');
+      return t('Day {d}: Founded a new Charter colony island in Ring {r}!', {
+        d: notice.day,
+        r: ring,
+      });
+    }
+    case 'island_switched':
+      return t('Day {d}: Fleet arrived at {id}.', {
+        d: notice.day,
+        id: notice.detail ?? '',
+      });
+    case 'empire_tribute': {
+      const [florins = '0', materials = '0', food = '0'] = (notice.detail ?? '').split(':');
+      return t('Day {d}: Overseas tribute & trade arrived (+{fl}F, +{mat}T, +{food} food).', {
+        d: notice.day,
+        fl: florins,
+        mat: materials,
+        food,
+      });
+    }
   }
 }
 

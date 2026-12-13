@@ -1,0 +1,30 @@
+{
+  "summary": "在 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 完成 Step 20（V2.0·多分岛实景开拓扩地、海图远征剿匪与攻城/结盟终局联动）：(1) 在 src/style/economy.ts、src/world/empire.ts 与 src/world/empire-save.ts 严守第 3 层纯函数及 @/core/rand 确定性规范，新增远征舰队战力/奇观外交值/海盗巢穴剿匪/城邦攻占附庸与结盟/48×48 丰饶新岛开拓与跨岛净产能汇总纯函数，并在向后兼容 EmpireSaveV1 前提下通过 loadEmpireFullState/saveEmpireFullState 持久化分岛城镇编码（decodeTown 校验）、区域划分与节点策略状态；(2) 在 src/life/economy/bridge.ts、src/life/economy/economy.system.ts 与 src/app/main.ts 打通基于城堡丰碑/哨塔/火炮升阶的 fleetPower 与集市/市民等级/大教堂/分岛外交值计算、海图远征剿匪（爆利与来袭兵力/间隔压制）、城邦攻占（黎明岁贡）与结盟（高利商路与母岛遇袭护航协防），实现无缝切换母岛与各 48×48 殖民分岛（含空白新分岛刷新 ID_KEY 兜底及按帝国跨岛总人口判定战败防误伤）、共享国库/领主赐福/升阶与黎明跨岛离线产能汇总；(3) 在 src/ui/charter/sea-chart.ts、hud.ts、hud.css 与 scroll.ts 使用纯 el()+textContent+静态字面量 t('...') 实现舰队战力/外交徽标、跨岛汇总条、快速切岛按钮与剿匪/攻城/结盟操作面板，并补齐 8 语种 JSON（npm run translate -- --bare：0 missing, 0 stale, 0 bare）。全量校验：node v24.1.0、npm run translate -- --bare、npm run typecheck、npm run lint（0 warnings）、npm run build 全部通过；全部单元测试及 tests/e2e/charter.e2e.test.ts 16/16 Playwright E2E 通过（npm run check 225/226 测试文件通过，唯一未通过的 tests/e2e/interface.e2e.test.ts:453 为基线菜单数组含 'charter-mode' 的历史断言差异，严守限域铁律未改动）。",
+  "touchedFiles": [
+    "src/style/economy.ts",
+    "src/world/empire.ts",
+    "src/world/empire.test.ts",
+    "src/world/empire-save.ts",
+    "src/world/empire-save.test.ts",
+    "src/life/economy/bridge.ts",
+    "src/life/economy/economy.system.ts",
+    "src/life/economy/economy.system.test.ts",
+    "src/app/main.ts",
+    "src/ui/charter/sea-chart.ts",
+    "src/ui/charter/sea-chart.test.ts",
+    "src/ui/charter/hud.ts",
+    "src/ui/charter/hud.test.ts",
+    "src/ui/charter/hud.css",
+    "src/ui/charter/scroll.ts",
+    "src/ui/charter/scroll.test.ts",
+    "src/i18n/locales/zh.json",
+    "src/i18n/locales/de.json",
+    "src/i18n/locales/es.json",
+    "src/i18n/locales/fr.json",
+    "src/i18n/locales/ja.json",
+    "src/i18n/locales/ko.json",
+    "src/i18n/locales/pt.json",
+    "src/i18n/locales/tr.json",
+    "tests/e2e/charter.e2e.test.ts"
+  ]
+}

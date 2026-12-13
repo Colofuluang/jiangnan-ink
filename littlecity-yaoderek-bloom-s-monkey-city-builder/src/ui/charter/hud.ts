@@ -10,6 +10,7 @@ import type {
   CharterMetrics,
   CharterMonuments,
   CharterUpgradesStatus,
+  EmpireCrossIslandSummary,
   StewardAdviceKind,
   StewardLogEntry,
   StewardStatus,
@@ -21,6 +22,7 @@ import {
   getBlessingDef,
   type BlessingEffects,
 } from '@/world/blessings';
+import { MOTHER_ISLAND_NODE_ID } from '@/world/empire';
 import type {
   CharterSpeed,
   CitizenTier,
@@ -33,6 +35,7 @@ import { el } from '../dom';
 import { blessingDesc, blessingSchoolLabel, blessingTitle } from './blessings';
 import type { CharterGoalId } from './guide';
 import { formatCharterNotice } from './scroll';
+import { seaNodeName } from './sea-chart';
 import './hud.css';
 
 export const SPEED_STEPS: readonly CharterSpeed[] = [0, 1, 2, 4];
@@ -449,6 +452,21 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   };
 
   const calendarPill = el('span', { class: 'lc-charter-pill' });
+  const islandPill = el('button', {
+    class: 'lc-charter-pill lc-charter-pill-btn lc-charter-island-pill',
+    attrs: {
+      type: 'button',
+      'data-charter-island': 'true',
+      'data-charter-island-id': MOTHER_ISLAND_NODE_ID,
+    },
+    on: {
+      click: () => {
+        api.closePopover();
+        opts.onToggleSeaChart?.();
+        api.update();
+      },
+    },
+  });
   const popPill = el('button', {
     class: 'lc-charter-pill lc-charter-pill-btn',
     attrs: { type: 'button', 'data-charter-res': 'population', 'aria-expanded': 'false' },
@@ -1171,10 +1189,14 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     defense: CharterDefenseStatus,
     tier: CitizenTierEvaluation,
     monuments: CharterMonuments,
+    empire: EmpireCrossIslandSummary | null,
   ): void => {
     let sig = '';
     let title = '';
     let lines: string[] = [];
+    const empireSig = empire
+      ? `${empire.activeIslandId}:${empire.islandCount}:${empire.empireTotalNet.foodNet}:${empire.empireTotalNet.timberNet}:${empire.empireTotalNet.florinsNet}:${empire.power.fleetPower}:${empire.power.diplomacy}:${empire.power.raidSuppression}:${empire.power.allyEscortReduction}`
+      : 'none';
     switch (kind) {
       case 'population':
         sig = `pop:${metrics.population}:${metrics.popCap}:${metrics.shutInCount}:${metrics.ruinCount}:${tier.tier}`;
@@ -1231,7 +1253,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'provisions':
-        sig = `food:${metrics.projected.foodIn}:${metrics.projected.foodOut}:${metrics.projected.foodNet}:${metrics.projected.laborNeeded}:${metrics.projected.laborAvailable}:${metrics.provisionsInToday}:${metrics.isWinter}`;
+        sig = `food:${metrics.projected.foodIn}:${metrics.projected.foodOut}:${metrics.projected.foodNet}:${metrics.projected.laborNeeded}:${metrics.projected.laborAvailable}:${metrics.provisionsInToday}:${metrics.isWinter}:${empireSig}`;
         if (renderedSignature === sig) return;
         title = t('Food Guide');
         lines = [
@@ -1240,6 +1262,15 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
             out: metrics.projected.foodOut,
             net: formatRate(metrics.projected.foodNet),
           }),
+          ...(empire && (empire.islandCount > 1 || empire.power.dailyAllianceTrade.provisions > 0)
+            ? [
+                t('Empire Total Food Net: {net} ({n} island(s) + {trade} allied trade).', {
+                  net: formatRate(empire.empireTotalNet.foodNet),
+                  n: empire.islandCount,
+                  trade: empire.power.dailyAllianceTrade.provisions,
+                }),
+              ]
+            : []),
           ...(metrics.projected.laborNeeded > 0
             ? [
                 t('Workforce staffing: {have}/{need} active citizens ({pct}% output).', {
@@ -1261,7 +1292,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'materials':
-        sig = `mat:${metrics.projected.timberIn}:${metrics.materialsInToday}:${metrics.materialsOutToday}:${metrics.daysToSeasonSupply}`;
+        sig = `mat:${metrics.projected.timberIn}:${metrics.materialsInToday}:${metrics.materialsOutToday}:${metrics.daysToSeasonSupply}:${empireSig}`;
         if (renderedSignature === sig) return;
         title = t('Timber Guide');
         lines = [
@@ -1269,6 +1300,15 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
             in: metrics.projected.timberIn,
             net: formatRate(metrics.projected.timberNet),
           }),
+          ...(empire && (empire.islandCount > 1 || empire.power.dailyTribute.materials > 0)
+            ? [
+                t('Empire Total Timber Net: {net} ({n} island(s) + {trib} vassal tribute).', {
+                  net: formatRate(empire.empireTotalNet.timberNet),
+                  n: empire.islandCount,
+                  trib: empire.power.dailyTribute.materials,
+                }),
+              ]
+            : []),
           t('Today delivered/spent: +{in} · -{out} timber.', {
             in: metrics.materialsInToday,
             out: metrics.materialsOutToday,
@@ -1291,7 +1331,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'florins':
-        sig = `fl:${metrics.projected.florinsIn}:${metrics.projected.florinsOut}:${metrics.projected.florinsNet}:${metrics.florinsInToday}:${metrics.florinsOutToday}`;
+        sig = `fl:${metrics.projected.florinsIn}:${metrics.projected.florinsOut}:${metrics.projected.florinsNet}:${metrics.florinsInToday}:${metrics.florinsOutToday}:${empireSig}`;
         if (renderedSignature === sig) return;
         title = t('Florins Guide');
         lines = [
@@ -1300,6 +1340,18 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
             out: metrics.projected.florinsOut,
             net: formatRate(metrics.projected.florinsNet),
           }),
+          ...(empire &&
+          (empire.islandCount > 1 ||
+            empire.power.dailyTribute.florins > 0 ||
+            empire.power.dailyAllianceTrade.florins > 0)
+            ? [
+                t('Empire Total Florins Net: {net} (+{trib} tribute · +{trade} allied trade).', {
+                  net: formatRate(empire.empireTotalNet.florinsNet),
+                  trib: empire.power.dailyTribute.florins,
+                  trade: empire.power.dailyAllianceTrade.florins,
+                }),
+              ]
+            : []),
           t('Today delivered/spent: +{in} · -{out} florins.', {
             in: metrics.florinsInToday,
             out: metrics.florinsOutToday,
@@ -1325,7 +1377,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         ];
         break;
       case 'defense':
-        sig = `def:${defense.level}:${defense.hasLighthouse}:${defense.hasWatchtower}:${defense.hasKeep}:${defense.keepPaid}:${defense.clearedWaves ?? 0}:${defense.nextWave ?? 1}:${defense.countdownSec ?? 0}:${defense.killsTotal ?? 0}:${defense.sunkTotal ?? 0}`;
+        sig = `def:${defense.level}:${defense.hasLighthouse}:${defense.hasWatchtower}:${defense.hasKeep}:${defense.keepPaid}:${defense.clearedWaves ?? 0}:${defense.nextWave ?? 1}:${defense.countdownSec ?? 0}:${defense.killsTotal ?? 0}:${defense.sunkTotal ?? 0}:${empireSig}`;
         if (renderedSignature === sig) return;
         title = t('Coastal Defense Guide');
         lines = [
@@ -1338,6 +1390,28 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
             k: defense.killsTotal ?? 0,
             v: defense.sunkTotal ?? 0,
           }),
+          ...(empire
+            ? [
+                t('Fleet Power: {fp} · Wonder Diplomacy: {dip}.', {
+                  fp: empire.power.fleetPower,
+                  dip: empire.power.diplomacy,
+                }),
+                ...(empire.power.raidSuppression > 0
+                  ? [
+                      t('Pirate Lair Suppression: -{p}% raid wave size & longer cooldown.', {
+                        p: Math.round(empire.power.raidSuppression * 100),
+                      }),
+                    ]
+                  : []),
+                ...(empire.power.allyEscortReduction > 0
+                  ? [
+                      t('Allied Fleet Escort: -{p}% raid arson & faster enemy retreat.', {
+                        p: Math.round(empire.power.allyEscortReduction * 100),
+                      }),
+                    ]
+                  : []),
+              ]
+            : []),
           defense.hasLighthouse
             ? t('Lighthouse: Active (early warning & -50% fire morale loss).')
             : t('Lighthouse: Not built yet.'),
@@ -1494,6 +1568,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     },
     [
       calendarPill,
+      islandPill,
       popPill,
       tierPill,
       foodPill,
@@ -1782,6 +1857,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       const tier = bridge.getTierStatus();
       const monuments = bridge.getMonuments();
       const upgrades = bridge.getUpgradesStatus();
+      const empireSummary = bridge.getEmpireSummary?.() ?? null;
       const season = seasonAt(st.year).season;
       const y = Math.floor((st.day - 1) / 12) + 1;
 
@@ -1790,6 +1866,29 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         season: seasonLabel(season),
         d: st.day,
       });
+      if (empireSummary) {
+        const islandName = seaNodeName({
+          kind: empireSummary.activeIslandKind,
+          nameVariant: empireSummary.activeIslandNameVariant,
+        });
+        const icon = empireSummary.activeIslandKind === 'mother_island' ? '⚓' : '🌿';
+        islandPill.textContent =
+          empireSummary.islandCount > 1
+            ? t('{icon} {name} ({n})', { icon, name: islandName, n: empireSummary.islandCount })
+            : t('{icon} {name}', { icon, name: islandName });
+        islandPill.setAttribute('data-charter-island-id', empireSummary.activeIslandId);
+        islandPill.title = t(
+          'Click to open Sea Chart · Empire Net: Food {food}/d · Timber {timber}/d · Florins {florins}/d',
+          {
+            food: formatRate(empireSummary.empireTotalNet.foodNet),
+            timber: formatRate(empireSummary.empireTotalNet.timberNet),
+            florins: formatRate(empireSummary.empireTotalNet.florinsNet),
+          },
+        );
+        islandPill.removeAttribute('hidden');
+      } else {
+        islandPill.setAttribute('hidden', '');
+      }
       popPill.textContent = t('Pop {n}/{cap}', { n: metrics.population, cap: metrics.popCap });
       popPill.classList.toggle('lc-warn', metrics.shutInCount > 0 || metrics.population === 0);
 
@@ -1801,22 +1900,26 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       tierPill.setAttribute('data-charter-tier-met', String(tier.needsMet));
       tierPill.classList.toggle('lc-warn', !tier.needsMet && tier.tier >= 2);
 
+      const totalFoodNet = empireSummary ? empireSummary.empireTotalNet.foodNet : metrics.projected.foodNet;
+      const totalTimberNet = empireSummary ? empireSummary.empireTotalNet.timberNet : metrics.projected.timberNet;
+      const totalFlorinsNet = empireSummary ? empireSummary.empireTotalNet.florinsNet : metrics.projected.florinsNet;
+
       foodValueEl.textContent = t('Food {n}/{cap}', { n: st.provisions, cap: caps.provisions });
-      foodRateEl.textContent = formatProjectedRate(metrics.projected.foodNet);
-      foodRateEl.classList.toggle('lc-pos', metrics.projected.foodNet > 0);
-      foodRateEl.classList.toggle('lc-neg', metrics.projected.foodNet < 0);
-      foodPill.classList.toggle('lc-warn', st.provisions === 0 || metrics.projected.foodNet < 0);
+      foodRateEl.textContent = formatProjectedRate(totalFoodNet);
+      foodRateEl.classList.toggle('lc-pos', totalFoodNet > 0);
+      foodRateEl.classList.toggle('lc-neg', totalFoodNet < 0);
+      foodPill.classList.toggle('lc-warn', st.provisions === 0 || totalFoodNet < 0);
 
       timberValueEl.textContent = t('Timber {n}/{cap}', { n: st.materials, cap: caps.materials });
-      timberRateEl.textContent = formatProjectedRate(metrics.projected.timberNet);
-      timberRateEl.classList.toggle('lc-pos', metrics.projected.timberNet > 0);
-      timberRateEl.classList.toggle('lc-neg', metrics.projected.timberNet < 0);
+      timberRateEl.textContent = formatProjectedRate(totalTimberNet);
+      timberRateEl.classList.toggle('lc-pos', totalTimberNet > 0);
+      timberRateEl.classList.toggle('lc-neg', totalTimberNet < 0);
 
       florinValueEl.textContent = t('Florins {n}', { n: st.florins });
-      florinRateEl.textContent = formatProjectedRate(metrics.projected.florinsNet);
-      florinRateEl.classList.toggle('lc-pos', metrics.projected.florinsNet > 0);
-      florinRateEl.classList.toggle('lc-neg', metrics.projected.florinsNet < 0);
-      florinPill.classList.toggle('lc-warn', metrics.projected.florinsNet < 0);
+      florinRateEl.textContent = formatProjectedRate(totalFlorinsNet);
+      florinRateEl.classList.toggle('lc-pos', totalFlorinsNet > 0);
+      florinRateEl.classList.toggle('lc-neg', totalFlorinsNet < 0);
+      florinPill.classList.toggle('lc-warn', totalFlorinsNet < 0);
 
       moralePill.textContent = t('Morale {n}', { n: st.prosperity });
       moralePill.classList.toggle('lc-warn', st.prosperity < ECONOMY.emigrationProsperityThreshold);
@@ -1947,7 +2050,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         renderedSignature = null;
         resCardEl.setAttribute('hidden', '');
       } else {
-        renderResourceCard(openResource, metrics, defense, tier, monuments);
+        renderResourceCard(openResource, metrics, defense, tier, monuments, empireSummary);
         resCardEl.removeAttribute('hidden');
       }
 

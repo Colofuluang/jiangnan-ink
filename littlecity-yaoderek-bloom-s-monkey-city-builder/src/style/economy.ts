@@ -192,6 +192,56 @@ export const ECONOMY = defineStyle('economy', {
   seaChartNodesPerRingBase: 4,
   seaChartNodesPerRingStep: 1,
   seaChartMaxNodesPerRing: 10,
+
+  // Fleet power, wonder diplomacy, pirate lairs, city-states & multi-island colonies
+  fleetBasePower: 10,
+  fleetPowerPerKeep: 12,
+  fleetPowerPerTower: 4,
+  fleetPowerPerArtilleryLevel: 15,
+  fleetPowerCastleMultBonus: 20,
+
+  diplomacyBase: 5,
+  diplomacyPerMarket: 3,
+  diplomacyPerTier: 5,
+  diplomacyCathedralMultBonus: 25,
+  diplomacyMarketMultBonus: 20,
+  diplomacyPerColony: 5,
+
+  pirateLairBasePower: 10,
+  pirateLairPowerPerRing: 10,
+  pirateLairPowerPerRichness: 4,
+  pirateLairExpeditionProvisions: 10,
+  pirateLairExpeditionFlorins: 8,
+  pirateLairLootFlorins: 24,
+  pirateLairLootMaterials: 16,
+  pirateLairLootRingScale: 0.5,
+  pirateLairSuppressionPerCleared: 0.15,
+  pirateLairSuppressionCap: 0.6,
+
+  cityStateConquestBasePower: 16,
+  cityStateConquestPowerPerRing: 14,
+  cityStateConquestPowerPerRichness: 5,
+  cityStateConquestProvisions: 12,
+  cityStateConquestFlorins: 10,
+  cityStateTributeBaseFlorins: 10,
+  cityStateTributeBaseMaterials: 4,
+  cityStateTributePerRichness: 3,
+
+  cityStateAllyBaseDiplomacy: 8,
+  cityStateAllyDiplomacyPerRing: 8,
+  cityStateAllyDiplomacyPerRichness: 4,
+  cityStateAllyProvisions: 8,
+  cityStateAllyFlorins: 12,
+  cityStateAllyTradeBaseFlorins: 12,
+  cityStateAllyTradeBaseProvisions: 5,
+  cityStateAllyTradePerRichness: 3,
+  cityStateAllyEscortReductionPerAlly: 0.2,
+  cityStateAllyEscortCap: 0.6,
+
+  colonyFoundProvisions: 15,
+  colonyFoundMaterials: 15,
+  colonyFoundFlorins: 12,
+  colonyMaxCount: 8,
 });
 
 export interface PieceCost {

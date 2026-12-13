@@ -1,13 +1,27 @@
 import { describe, expect, test } from 'vitest';
 import {
   MOTHER_ISLAND_NODE_ID,
+  allyCityState,
   canAffordSeaExploration,
   canExploreSeaNode,
+  cityStateAllyRequirement,
+  cityStateConquestRequirement,
+  colonyFoundCost,
+  computeCrossIslandDailyNet,
+  computeEmpireBonuses,
+  computeEmpirePower,
+  conquerCityState,
+  createEmptyIslandMonumentStats,
+  createInitialEmpireState,
   createSeaChart,
+  deriveColonyIslandSeed,
   ensureSeaChartRing,
   explorationCostForRing,
   exploreSeaNode,
+  foundColony,
   maxExploredRing,
+  pirateLairRequirement,
+  raidPirateLair,
   rehydrateSeaChart,
   ringNodeCount,
 } from '@/world/empire';
@@ -138,5 +152,128 @@ describe('world/empire procedural infinite sea chart', () => {
       chart.discoveredDays,
     );
     expect(rehydrated).toEqual(chart);
+  });
+
+  test('computes fleet power & diplomacy across islands and validates pirate lair, city-state conquest/alliance, and colony founding', () => {
+    let empire = createInitialEmpireState(2026);
+    // Explore all Ring 1 nodes so we have at least one pirate_lair, city_state, and fertile_island
+    for (const node of empire.chart.nodes.filter((n) => n.ring === 1)) {
+      const res = exploreSeaNode(empire.chart, node.id, 2);
+      expect(res.ok).toBe(true);
+      if (res.ok) empire = { ...empire, chart: res.chart };
+    }
+
+    const pirateNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'pirate_lair')!;
+    const cityNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'city_state')!;
+    const fertileNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'fertile_island')!;
+
+    // Compute power with cached Mother Island stats so visiting an empty colony never drops power
+    const motherStats = {
+      keepCount: 1,
+      watchtowerCount: 3,
+      marketCount: 3,
+      castleMultiplier: 1.5,
+      cathedralMultiplier: 1.4,
+      marketMultiplier: 1.3,
+    };
+    const powerOnMother = computeEmpirePower({
+      artilleryLevel: 2,
+      citizenTier: 3,
+      activeMonumentStats: motherStats,
+      otherIslandStats: [],
+      colonizedCount: 0,
+    });
+    const powerOnEmptyColony = computeEmpirePower({
+      artilleryLevel: 2,
+      citizenTier: 3,
+      activeMonumentStats: createEmptyIslandMonumentStats(),
+      otherIslandStats: [motherStats],
+      colonizedCount: 0,
+    });
+    expect(powerOnEmptyColony).toEqual(powerOnMother);
+    expect(powerOnMother.fleetPower).toBeGreaterThanOrEqual(50);
+    expect(powerOnMother.diplomacy).toBeGreaterThanOrEqual(25);
+
+    // Pirate Lair: fails if fleetPower too low, succeeds when high enough, cannot repeat
+    const pReq = pirateLairRequirement(pirateNode);
+    expect(raidPirateLair(empire, pirateNode.id, pReq.fleetPower - 1)).toEqual({
+      ok: false,
+      reason: 'insufficient_fleet_power',
+    });
+    expect(raidPirateLair(empire, cityNode.id, 999)).toEqual({
+      ok: false,
+      reason: 'wrong_kind',
+    });
+    const raidOk = raidPirateLair(empire, pirateNode.id, powerOnMother.fleetPower);
+    expect(raidOk.ok).toBe(true);
+    if (!raidOk.ok) return;
+    empire = raidOk.empire;
+    expect(empire.nodeStates[pirateNode.id]).toBe('pirate_cleared');
+    expect(raidPirateLair(empire, pirateNode.id, powerOnMother.fleetPower)).toEqual({
+      ok: false,
+      reason: 'already_resolved',
+    });
+
+    // City-State: either conquer (vassal) OR ally (allied), mutually exclusive
+    const cReq = cityStateConquestRequirement(cityNode);
+    const aReq = cityStateAllyRequirement(cityNode);
+    expect(conquerCityState(empire, cityNode.id, cReq.fleetPower - 1)).toEqual({
+      ok: false,
+      reason: 'insufficient_fleet_power',
+    });
+    expect(allyCityState(empire, cityNode.id, aReq.diplomacy - 1)).toEqual({
+      ok: false,
+      reason: 'insufficient_diplomacy',
+    });
+
+    const allyOk = allyCityState(empire, cityNode.id, powerOnMother.diplomacy + 50);
+    expect(allyOk.ok).toBe(true);
+    if (!allyOk.ok) return;
+    expect(allyOk.empire.nodeStates[cityNode.id]).toBe('allied');
+    expect(conquerCityState(allyOk.empire, cityNode.id, 999)).toEqual({
+      ok: false,
+      reason: 'already_resolved',
+    });
+
+    const conquerOk = conquerCityState(empire, cityNode.id, powerOnMother.fleetPower + 50);
+    expect(conquerOk.ok).toBe(true);
+    if (!conquerOk.ok) return;
+    expect(conquerOk.empire.nodeStates[cityNode.id]).toBe('vassal');
+
+    // Found Colony on Fertile Island -> deterministic seed & cross-island net aggregation
+    const colCost = colonyFoundCost();
+    expect(colCost.provisions).toBeGreaterThan(0);
+    expect(colCost.materials).toBeGreaterThan(0);
+    expect(colCost.florins).toBeGreaterThan(0);
+
+    const colRes = foundColony(allyOk.empire, fertileNode.id, 4, 'LC-TEST');
+    expect(colRes.ok).toBe(true);
+    if (!colRes.ok) return;
+    expect(colRes.colonySeed).toBe(deriveColonyIslandSeed(empire.chart.seed, fertileNode));
+    expect(colRes.empire.nodeStates[fertileNode.id]).toBe('colonized');
+
+    const bonuses = computeEmpireBonuses(colRes.empire);
+    expect(bonuses.clearedPirateLairs).toBe(1);
+    expect(bonuses.raidSuppression).toBeGreaterThan(0);
+    expect(bonuses.alliedCityStates).toBe(1);
+    expect(bonuses.allyEscortReduction).toBeGreaterThan(0);
+    expect(bonuses.dailyAllianceTrade.florins).toBeGreaterThan(0);
+    expect(bonuses.colonizedIslands).toBe(1);
+
+    const withColonyNet = {
+      ...colRes.empire,
+      islands: {
+        ...colRes.empire.islands,
+        [fertileNode.id]: {
+          ...colRes.empire.islands[fertileNode.id]!,
+          dailyNet: { foodNet: 6, timberNet: 4, florinsNet: -1 },
+        },
+      },
+    };
+    expect(computeCrossIslandDailyNet(withColonyNet, { foodNet: 2, timberNet: 3, florinsNet: 8 })).toEqual({
+      foodNet: 8,
+      timberNet: 7,
+      florinsNet: 7,
+    });
   });
 });

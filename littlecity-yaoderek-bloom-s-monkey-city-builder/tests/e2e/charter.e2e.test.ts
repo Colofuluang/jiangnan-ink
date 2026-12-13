@@ -28,6 +28,7 @@ interface CharterWindow {
     autosave?: { flush(): void };
     terrain(): { readonly height: ArrayLike<number> };
     world(): {
+      readonly seed: number;
       readonly blocks: ReadonlyMap<number, { readonly kind?: string }>;
       readonly floors: ReadonlyMap<number, string>;
     };
@@ -124,6 +125,38 @@ interface CharterWindow {
       readonly seed: number;
       readonly maxGeneratedRing: number;
       readonly exploredIds: readonly string[];
+      readonly nodes: ReadonlyArray<{
+        readonly id: string;
+        readonly ring: number;
+        readonly kind: string;
+        readonly explored: boolean;
+      }>;
+    };
+    getEmpireState?(): {
+      readonly activeIslandId: string;
+      readonly nodeStates: Readonly<Record<string, string>>;
+      readonly islands: Readonly<Record<string, { readonly seed: number; readonly townCode: string }>>;
+    };
+    getEmpirePower?(): {
+      readonly fleetPower: number;
+      readonly diplomacy: number;
+      readonly raidSuppression: number;
+      readonly allyEscortReduction: number;
+      readonly clearedPirateLairs: number;
+      readonly vassalCityStates: number;
+      readonly alliedCityStates: number;
+      readonly colonizedIslands: number;
+      readonly dailyTribute: { readonly florins: number; readonly materials: number };
+      readonly dailyAllianceTrade: { readonly florins: number; readonly provisions: number };
+    };
+    getEmpireSummary?(): {
+      readonly activeIslandId: string;
+      readonly islandCount: number;
+      readonly islands: ReadonlyArray<{
+        readonly nodeId: string;
+        readonly dailyNet: { readonly foodNet: number; readonly timberNet: number; readonly florinsNet: number };
+      }>;
+      readonly empireTotalNet: { readonly foodNet: number; readonly timberNet: number; readonly florinsNet: number };
     };
   };
 }
@@ -1559,6 +1592,376 @@ describe('Little Harbor Charter E2E', () => {
     await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
     await page.keyboard.press('m');
     expect(await page.locator('[data-ui="charter-sea-chart-modal"]').isVisible()).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('Step 20 multi-island colonization, pirate lair raid, city-state conquer/ally, cross-island net aggregation, reload & return without loss', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    await page.waitForSelector('[data-charter-island="true"]', { state: 'visible' });
+    expect(await page.getAttribute('[data-charter-island="true"]', 'data-charter-island-id')).toBe(
+      'ring-0-0',
+    );
+
+    // Build a Keep, Watchtowers, Lighthouse, 3x3 Plaza + 4 Stalls on Mother Island & upgrade Artillery Lv.3
+    const motherBuilt = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      const lc = w.__lc!;
+      const c = w.__lcCharter!;
+      const terrain = lc.terrain();
+
+      // 1. Find a flat 3x3 plaza patch with 2+ flat edge cells for stalls (Grand Market)
+      let px = -1;
+      let pz = -1;
+      let ph = 1;
+      const stallCells: number[] = [];
+      for (let z = 6; z < 40 && px < 0; z++) {
+        for (let x = 6; x < 40 && px < 0; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          let flat = true;
+          for (let dz = 0; dz < 3 && flat; dz++) {
+            for (let dx = 0; dx < 3; dx++) {
+              const nh = terrain.height[x + dx + (z + dz) * 48] ?? 0;
+              const cell = (x + dx) | ((z + dz) << 6) | (nh << 12);
+              if (nh !== h || lc.world().blocks.has(cell)) {
+                flat = false;
+                break;
+              }
+            }
+          }
+          if (!flat) continue;
+          const adj: number[] = [];
+          for (const [sx, sz] of [
+            [x - 1, z + 1],
+            [x + 3, z + 1],
+            [x + 1, z - 1],
+            [x + 1, z + 3],
+          ]) {
+            const ah = terrain.height[sx + sz * 48] ?? 0;
+            const ac = sx | (sz << 6) | (h << 12);
+            if (ah === h && !lc.world().blocks.has(ac)) adj.push(ac);
+          }
+          if (adj.length >= 2) {
+            px = x;
+            pz = z;
+            ph = h;
+            stallCells.push(...adj);
+          }
+        }
+      }
+      if (px < 0) return null;
+
+      for (let dz = 0; dz < 3; dz++) {
+        for (let dx = 0; dx < 3; dx++) {
+          lc.edit?.({
+            type: 'placeFloor',
+            cell: (px + dx) | ((pz + dz) << 6) | (ph << 12),
+            floor: 'plaza',
+          });
+        }
+      }
+      for (const sc of stallCells) {
+        lc.edit?.({ type: 'placeBlock', cell: sc, kind: 'stall', color: 0, from: null });
+      }
+
+      // 2. Find a separate flat 2x2 patch for a 2x2x3 marble Keep
+      let kx = -1;
+      let kz = -1;
+      let kh = 1;
+      for (let z = 6; z < 40 && kx < 0; z++) {
+        for (let x = 6; x < 40 && kx < 0; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          let flat = true;
+          for (let dz = 0; dz < 2 && flat; dz++) {
+            for (let dx = 0; dx < 2; dx++) {
+              const nh = terrain.height[x + dx + (z + dz) * 48] ?? 0;
+              const cell = (x + dx) | ((z + dz) << 6) | (nh << 12);
+              if (nh !== h || lc.world().blocks.has(cell) || lc.world().floors.has(cell)) {
+                flat = false;
+                break;
+              }
+            }
+          }
+          if (flat) {
+            kx = x;
+            kz = z;
+            kh = h;
+          }
+        }
+      }
+      if (kx < 0) return null;
+      for (let y = kh; y < kh + 3; y++) {
+        for (let dz = 0; dz < 2; dz++) {
+          for (let dx = 0; dx < 2; dx++) {
+            lc.edit?.({
+              type: 'placeBlock',
+              cell: (kx + dx) | ((kz + dz) << 6) | (y << 12),
+              kind: 'marble',
+              color: 0,
+              from: null,
+            });
+          }
+        }
+      }
+
+      // 3. Find 3 open land cells for 2 watchtowers + 1 lighthouse
+      const towerCells: number[] = [];
+      for (let z = 6; z < 42 && towerCells.length < 3; z++) {
+        for (let x = 6; x < 42 && towerCells.length < 3; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (!lc.world().blocks.has(cell) && !lc.world().floors.has(cell)) {
+            towerCells.push(cell);
+          }
+        }
+      }
+      if (towerCells.length < 3) return null;
+      lc.edit?.({ type: 'placeBlock', cell: towerCells[0]!, kind: 'tower', color: 0, from: null });
+      lc.edit?.({ type: 'placeBlock', cell: towerCells[1]!, kind: 'tower', color: 0, from: null });
+      lc.edit?.({ type: 'placeBlock', cell: towerCells[2]!, kind: 'lighthouse', color: 0, from: null });
+
+      // 4. Add a fountain + 18 3-tall walkable house columns to reach Citizen Tier 3+ (+10+ Diplomacy)
+      let placedFountain = false;
+      let housesPlaced = 0;
+      for (let z = 6; z < 42 && (housesPlaced < 18 || !placedFountain); z += 2) {
+        for (let x = 6; x < 42 && (housesPlaced < 18 || !placedFountain); x += 2) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 9) continue;
+          const base = x | (z << 6) | (h << 12);
+          if (lc.world().blocks.has(base) || lc.world().floors.has(base)) continue;
+          if (!placedFountain) {
+            if (lc.edit?.({ type: 'placeBlock', cell: base, kind: 'fountain', color: 0, from: null })) {
+              placedFountain = true;
+            }
+            continue;
+          }
+          const hasNeighbor = [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ].some(([dx, dz]) => {
+            const nx = x + dx;
+            const nz = z + dz;
+            if (nx < 1 || nx >= 47 || nz < 1 || nz >= 47) return false;
+            const nh = terrain.height[nx + nz * 48] ?? 0;
+            return nh === h && !lc.world().blocks.has(nx | (nz << 6) | (nh << 12));
+          });
+          if (!hasNeighbor) continue;
+          if (lc.edit?.({ type: 'placeBlock', cell: base, kind: 'house', color: 0, from: null })) {
+            lc.edit?.({ type: 'placeBlock', cell: x | (z << 6) | ((h + 1) << 12), kind: 'house', color: 0, from: null });
+            lc.edit?.({ type: 'placeBlock', cell: x | (z << 6) | ((h + 2) << 12), kind: 'house', color: 0, from: null });
+            housesPlaced++;
+          }
+        }
+      }
+
+      c.loadLedger({
+        ...c.getState(),
+        provisions: 200,
+        materials: 200,
+        florins: 300,
+        upgrades: { district: 1, workshop: 1, artillery: 3 },
+      });
+      return {
+        motherSeed: lc.world().seed,
+        motherBlocks: lc.world().blocks.size,
+      };
+    });
+    expect(motherBuilt).not.toBeNull();
+
+    // Wait for Citizen Tier 3+ while claiming any pause-state Lord's Blessing modal
+    await page.waitForFunction(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter;
+      const modal = document.querySelector('[data-ui="charter-blessings-modal"]');
+      if (modal && !modal.hasAttribute('hidden')) {
+        const pick = modal.querySelector('[data-charter-blessing-pick]') as HTMLButtonElement | null;
+        if (pick) pick.click();
+      }
+      return (c?.getTierStatus().tier ?? 1) >= 3;
+    });
+    for (let i = 0; i < 4; i++) {
+      await page.waitForTimeout(80);
+      if (!(await page.isVisible('[data-ui="charter-blessings-modal"]'))) break;
+      await page.locator('[data-charter-blessing-pick]').first().click();
+    }
+    await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
+
+    // Open Sea Chart via M and explore all Ring 1 nodes + Ring 2 nodes
+    await page.keyboard.press('m');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'visible' });
+
+    const targets = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      const r1 = c.getSeaChart!().nodes.filter((n) => n.ring === 1).map((n) => n.id);
+      return r1;
+    });
+    for (const id of targets) {
+      await page.click(`[data-sea-node="${id}"]`);
+      await page.click(`[data-sea-explore="${id}"]`);
+      await page.waitForSelector(`[data-sea-node="${id}"][data-sea-explored="true"]`, { state: 'visible' });
+    }
+    const ring2Ids = await page.evaluate(() =>
+      (window as unknown as CharterWindow).__lcCharter!
+        .getSeaChart!()
+        .nodes.filter((n) => n.ring === 2)
+        .map((n) => n.id),
+    );
+    for (const id of ring2Ids) {
+      await page.evaluate(() => {
+        const c = (window as unknown as CharterWindow).__lcCharter!;
+        c.loadLedger({ ...c.getState(), provisions: 60, florins: 300 });
+      });
+      await page.click(`[data-sea-node="${id}"]`);
+      await page.click(`[data-sea-explore="${id}"]`);
+      await page.waitForSelector(`[data-sea-node="${id}"][data-sea-explored="true"]`, { state: 'visible' });
+    }
+
+    // Grant resources & verify Fleet Power & Diplomacy badges are visible
+    await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      c.loadLedger({ ...c.getState(), provisions: 200, materials: 200, florins: 300 });
+    });
+    const nodeRoles = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      const nodes = c.getSeaChart!().nodes.filter((n) => n.explored);
+      const cityStates = nodes.filter((n) => n.kind === 'city_state').sort((a, b) => a.ring - b.ring);
+      return {
+        pirateId: nodes.find((n) => n.kind === 'pirate_lair')!.id,
+        cityIds: cityStates.map((n) => n.id),
+        fertileId: nodes.find((n) => n.kind === 'fertile_island')!.id,
+        power: c.getEmpirePower!(),
+      };
+    });
+    expect(nodeRoles.power.fleetPower).toBeGreaterThanOrEqual(55);
+    expect(nodeRoles.power.diplomacy).toBeGreaterThanOrEqual(25);
+    expect(nodeRoles.cityIds.length).toBeGreaterThanOrEqual(2);
+
+    // 1. Raid Pirate Lair via UI
+    await page.click(`[data-sea-node="${nodeRoles.pirateId}"]`);
+    await page.click(`[data-sea-raid-lair="${nodeRoles.pirateId}"]`);
+    await page.waitForSelector(`[data-sea-node="${nodeRoles.pirateId}"][data-sea-status="pirate_cleared"]`);
+
+    // 2. Ally with City-State 1 & Conquer City-State 2 via UI
+    await page.click(`[data-sea-node="${nodeRoles.cityIds[0]}"]`);
+    await page.click(`[data-sea-ally="${nodeRoles.cityIds[0]}"]`);
+    await page.waitForSelector(`[data-sea-node="${nodeRoles.cityIds[0]}"][data-sea-status="allied"]`);
+
+    await page.click(`[data-sea-node="${nodeRoles.cityIds[1]}"]`);
+    await page.click(`[data-sea-conquer="${nodeRoles.cityIds[1]}"]`);
+    await page.waitForSelector(`[data-sea-node="${nodeRoles.cityIds[1]}"][data-sea-status="vassal"]`);
+
+    // 3. Found Colony on Fertile Island & switch into the 48x48 colony island
+    await page.click(`[data-sea-node="${nodeRoles.fertileId}"]`);
+    await page.click(`[data-sea-colonize="${nodeRoles.fertileId}"]`);
+    await page.waitForSelector(`[data-sea-island-switch="${nodeRoles.fertileId}"]`, { state: 'visible' });
+    await page.click(`[data-sea-island-switch="${nodeRoles.fertileId}"]`);
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'hidden' });
+
+    // Verify switched to Colony 2 & HUD island badge updated
+    await page.waitForFunction(
+      (fid) =>
+        (window as unknown as CharterWindow).__lcCharter?.getEmpireState?.().activeIslandId === fid,
+      nodeRoles.fertileId,
+    );
+    expect(await page.getAttribute('[data-charter-island="true"]', 'data-charter-island-id')).toBe(
+      nodeRoles.fertileId,
+    );
+    expect(await page.textContent('[data-charter-island="true"]')).toContain('2');
+
+    // Guardrail A: reload IMMEDIATELY while on unbuilt Colony 2 (worth === false) -> must restore Colony 2 & Mother snapshot cleanly!
+    await page.evaluate(() => {
+      (window as unknown as CharterWindow).__lc?.autosave?.flush();
+    });
+    await page.reload();
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+    const afterUnbuiltReload = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        empire: c.getEmpireState!(),
+        power: c.getEmpirePower!(),
+      };
+    });
+    expect(afterUnbuiltReload.empire.activeIslandId).toBe(nodeRoles.fertileId);
+    expect(afterUnbuiltReload.empire.nodeStates[nodeRoles.pirateId]).toBe('pirate_cleared');
+    expect(afterUnbuiltReload.empire.nodeStates[nodeRoles.cityIds[0]!]).toBe('allied');
+    expect(afterUnbuiltReload.empire.nodeStates[nodeRoles.cityIds[1]!]).toBe('vassal');
+    expect(afterUnbuiltReload.power.fleetPower).toBe(nodeRoles.power.fleetPower);
+
+    // Build 4 gardens on Colony 2 -> Colony 2 foodNet becomes >= +2 and adds to Empire Net
+    const colonyBuilt = await page.evaluate(() => {
+      const lc = (window as unknown as CharterWindow).__lc!;
+      const terrain = lc.terrain();
+      let gardens = 0;
+      for (let z = 12; z < 36 && gardens < 4; z++) {
+        for (let x = 12; x < 36 && gardens < 4; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const cell = x | (z << 6) | (h << 12);
+          if (lc.edit?.({ type: 'placeFloor', cell, floor: 'garden' })) gardens++;
+        }
+      }
+      return gardens;
+    });
+    expect(colonyBuilt).toBe(4);
+
+    // Open Sea Chart -> verify Empire Total Net and sail back to Mother Harbor
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __lcCharter?: { getOutcome?(): string } }).__lcCharter?.getOutcome?.(),
+      ),
+    ).toBe('playing');
+    await page.keyboard.press('m');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'visible' });
+    const empireSnap = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        summary: c.getEmpireSummary!(),
+        totalText: document.querySelector('[data-sea-empire-total="true"]')?.textContent ?? '',
+      };
+    });
+    expect(empireSnap.summary.islandCount).toBe(2);
+    expect(empireSnap.summary.islands.find((i) => i.nodeId === nodeRoles.fertileId)?.dailyNet.foodNet).toBeGreaterThanOrEqual(2);
+    expect(empireSnap.totalText.length).toBeGreaterThan(0);
+
+    await page.click('[data-sea-island-switch="ring-0-0"]');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'hidden' });
+
+    const backHome = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return {
+        activeIslandId: w.__lcCharter!.getEmpireState!().activeIslandId,
+        seed: w.__lc!.world().seed,
+        blocks: w.__lc!.world().blocks.size,
+      };
+    });
+    expect(backHome.activeIslandId).toBe('ring-0-0');
+    expect(backHome.seed).toBe(motherBuilt!.motherSeed);
+    expect(backHome.blocks).toBe(motherBuilt!.motherBlocks);
+
+    // Verify 1280x800 HUD top bar with multi-island badge does not overlap corners or right scroll
+    const hudOverlap = await page.evaluate(() => {
+      const top = document.querySelector('[data-ui="charter-top"]')?.getBoundingClientRect();
+      const left = document.querySelector('.lc-corner-left')?.getBoundingClientRect();
+      const right = document.querySelector('.lc-corner-right')?.getBoundingClientRect();
+      const scroll = document.querySelector('[data-ui="charter-scroll"]')?.getBoundingClientRect();
+      if (!top || !left || !right) return true;
+      const hitScroll =
+        scroll && scroll.width > 0 && top.right > scroll.left && top.bottom > scroll.top;
+      return top.left < left.right || top.right > right.left || Boolean(hitScroll);
+    });
+    expect(hudOverlap).toBe(false);
+
+    // Switch to Sandbox -> island pill & Sea Chart hide cleanly
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
     expect(errors).toEqual([]);
   });
 });

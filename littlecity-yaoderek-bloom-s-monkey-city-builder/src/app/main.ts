@@ -50,7 +50,7 @@ import { dressDue, onlyStartingTrees } from '@/ui/growth';
 import { isPhone } from '@/ui/dom';
 import { createInterface, type Interface } from '@/ui/interface';
 import { isRuin } from '@/world/damage';
-import { loadTown } from '@/world/save';
+import { decodeTown, encodeTown, loadTown } from '@/world/save';
 import { applyEdit, canApply } from '@/world/world';
 import { frameDrawn, slowDevice, startAnalytics, track, townShown } from './analytics';
 import { createAutosave } from './autosave';
@@ -77,7 +77,7 @@ import {
 } from '@/ui/charter/sea-chart';
 import { createCharterZonesOverlay, type CharterZonesOverlay } from '@/ui/charter/zones-overlay';
 import { loadCharterState, saveCharterState } from '@/world/charter-save';
-import { loadEmpireState, saveEmpireState } from '@/world/empire-save';
+import { loadEmpireFullState, saveEmpireFullState } from '@/world/empire-save';
 import { createInitialLedger, type CharterMode, type CharterSpeed, type LedgerState } from '@/world/ledger';
 import {
   createEmptyZones,
@@ -133,11 +133,13 @@ const keeper = createKeeper({
   onTrouble: () => ui?.feedback.toast(t('My towns could not be written just now. The town you are on is still saved.')),
 });
 
+const persistedTownId = keeper.savedId ?? (storage()?.getItem(ID_KEY) || null);
+const charterLookupId = persistedTownId ?? 'active';
 const rawSaved = scn || seedParam !== null ? null : loadTown(storage());
 const initialCharterMode = urlCharterMode() === 'charter';
 const savedCharter =
   rawSaved && initialCharterMode && urlCharterChapter() === null
-    ? loadCharterState(storage(), keeper.savedId ?? 'active', rawSaved)
+    ? loadCharterState(storage(), charterLookupId, rawSaved)
     : null;
 const saved = rawSaved && (!initialCharterMode || savedCharter?.mode === 'charter') ? rawSaved : null;
 const shared = townFromHash(location.hash);
@@ -155,7 +157,7 @@ if (shared?.ok) {
   scenarioCamera = built.cameras[0];
 } else if (saved) {
   start = townOf(saved);
-  keeper.current = keeper.savedId;
+  keeper.current = persistedTownId;
 } else {
   start = freshIsland(seedParam !== null ? Number(seedParam) | 0 : newSeed());
 }
@@ -268,19 +270,20 @@ function persistCharter(): void {
 
 function persistEmpire(): void {
   const bridge = charterOf(view.stage);
-  if (!autosave.enabled || bridge?.getState().mode !== 'charter' || !bridge.getSeaChart) return;
-  saveEmpireState(storage(), charterTownId(), bridge.getSeaChart(), game.world);
+  if (!autosave.enabled || bridge?.getState().mode !== 'charter' || !bridge.getEmpireState) return;
+  bridge.syncActiveIslandSnapshot?.(encodeTown(game.world));
+  saveEmpireFullState(storage(), charterTownId(), bridge.getEmpireState(), game.world);
 }
 
 function restoreEmpire(world: World, resetOnMissing = true): void {
   const bridge = charterOf(view.stage);
   if (!bridge || bridge.getState().mode !== 'charter') return;
   const loaded =
-    urlCharterChapter() === null ? loadEmpireState(storage(), charterTownId(), world) : null;
+    urlCharterChapter() === null ? loadEmpireFullState(storage(), charterTownId(), world) : null;
   if (loaded) {
-    bridge.loadSeaChart?.(loaded);
+    bridge.loadEmpireState?.(loaded);
   } else if (resetOnMissing) {
-    bridge.resetSeaChart?.(world.seed);
+    bridge.resetEmpireState?.(world.seed);
   }
 }
 
@@ -571,6 +574,80 @@ function connectCharterWorldHooks(): void {
       }
       return { houses, agro };
     },
+    exportCurrentIsland: () => ({ townCode: encodeTown(game.world) }),
+    createColonyTownCode: (seed: number) => encodeTown(freshIsland(seed).world),
+    loadIslandWorld: (payload) => {
+      if (blueprint.dirty) blueprint.clear();
+      view.setGhost(null);
+      charterGuide?.clear();
+      charterHud?.closePopover();
+      charterHud?.clearZoneBrush();
+      raidsOf(view.stage).end();
+
+      const curBridge = charterOf(view.stage);
+      if (!curBridge) return false;
+      const savedLedger = curBridge.getState();
+      const savedEmpire = curBridge.getEmpireState?.();
+      const savedSession = curBridge.exportSessionSnapshot?.();
+      const savedYear = signals.season.year;
+      const savedPhase = signals.time.phase;
+      const holding = signals.holding;
+      const { seasonHolding, weatherHolding } = signals;
+
+      let next: GameStart | null = null;
+      if (payload.townCode) {
+        const decoded = decodeTown(payload.townCode);
+        if (decoded.ok) next = townOf(decoded.world);
+      }
+      if (!next) {
+        next = freshIsland(payload.seed);
+      }
+
+      mischief.detach();
+      life.dispose();
+      lastDressed = -Infinity;
+      pace.reset();
+      baseTerrain = next.terrain;
+      signals = createSignals(next.world.seed);
+      signals.hold(holding);
+      if (seasonHolding !== 'run') signals.holdSeason(seasonHolding);
+      if (weatherHolding !== 'auto') signals.holdWeather(weatherHolding);
+      signals.setYear(savedYear);
+      signals.setPhase(savedPhase);
+
+      life = createLife(view.stage, signals);
+      game.restart(tiered(next));
+      blueprint.reset(baseTerrain);
+      connectCharterWorldHooks();
+      const nextBridge = charterOf(view.stage);
+      if (nextBridge) {
+        nextBridge.setMode('charter');
+        nextBridge.loadLedger({ ...savedLedger, zones: payload.zones });
+        if (savedEmpire) nextBridge.loadEmpireState?.(savedEmpire);
+        if (savedSession) nextBridge.importSessionSnapshot?.(savedSession);
+        nextBridge.syncActiveIslandSnapshot?.(encodeTown(game.world));
+      }
+      view.setCamera(homeCamera());
+
+      charterBlessings?.reset();
+      charterScroll?.resetDismissed();
+      charterHud?.update();
+      charterBlessings?.update();
+      charterSeaChart?.update();
+      charterScroll?.update();
+      charterPieceCard?.update();
+      charterZonesOverlay?.update();
+      charterRaidFx?.setSignals(signals);
+      charterRaidFx?.update();
+      ui?.sync();
+
+      if (autosave.enabled) {
+        keeper.save(game.world);
+        persistCharter();
+        persistEmpire();
+      }
+      return true;
+    },
   });
 }
 
@@ -623,10 +700,10 @@ function open(next: GameStart, importedCharter?: LedgerState | null): void {
     signals.setPhase(0);
   }
   life = createLife(view.stage, signals);
-  connectCharterWorldHooks();
-  if (targetMode === 'charter') charterOf(view.stage)?.setMode('charter');
   game.restart(tiered(next));
   blueprint.reset(baseTerrain);
+  connectCharterWorldHooks();
+  if (targetMode === 'charter') charterOf(view.stage)?.setMode('charter');
   restoreCharter(next.world, importedCharter, importedCharter === undefined);
   restoreEmpire(next.world, true);
   charterGuide?.clear();
@@ -1004,6 +1081,20 @@ charterSeaChart = createCharterSeaChartModal({
     }
     charterHud?.update();
     charterScroll?.update();
+  },
+  onStrategyAction: () => {
+    if (autosave.enabled && charterOf(view.stage)?.getState().mode === 'charter') {
+      keeper.save(game.world);
+      persistCharter();
+      persistEmpire();
+    }
+    charterHud?.update();
+    charterScroll?.update();
+  },
+  onIslandSwitched: () => {
+    charterHud?.update();
+    charterScroll?.update();
+    charterZonesOverlay?.update();
   },
   onVisibilityChange: () => {
     charterHud?.update();

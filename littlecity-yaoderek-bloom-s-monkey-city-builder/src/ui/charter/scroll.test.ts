@@ -384,6 +384,12 @@ describe('CharterScroll 4-Act checklist, Escape priority, and Victory/Defeat mod
     expect(formatCharterNotice({ kind: 'upgrades_unpaid', day: 7, detail: '8' })).toContain('8');
     expect(formatCharterNotice({ kind: 'tier_up', day: 8, detail: '2' })).toContain('2');
     expect(formatCharterNotice({ kind: 'tier_blocked', day: 9, detail: '3' })).toContain('3');
+    expect(formatCharterNotice({ kind: 'pirate_lair_cleared', day: 4, detail: '1:24:16' })).toContain('24');
+    expect(formatCharterNotice({ kind: 'city_state_conquered', day: 5, detail: '1:16:7' })).toContain('16');
+    expect(formatCharterNotice({ kind: 'city_state_allied', day: 6, detail: '1:18:8' })).toContain('18');
+    expect(formatCharterNotice({ kind: 'colony_founded', day: 7, detail: '1:2' })).toContain('7');
+    expect(formatCharterNotice({ kind: 'island_switched', day: 8, detail: 'ring-1-0' })).toContain('ring-1-0');
+    expect(formatCharterNotice({ kind: 'empire_tribute', day: 9, detail: '22:4:6' })).toContain('22');
   });
 
   test('renders via textContent only, respects Escape priority, and wires Victory/Defeat actions', () => {

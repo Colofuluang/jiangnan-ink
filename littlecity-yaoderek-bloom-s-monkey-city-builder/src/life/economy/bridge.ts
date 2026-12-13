@@ -51,7 +51,20 @@ import {
   type UpgradesState,
 } from '@/world/ledger';
 import type { Crowd } from '../people/crowd';
-import type { ExplorationCost, SeaChartState, SeaNode } from '@/world/empire';
+import {
+  createEmptyIslandMonumentStats,
+  type CityStateAllyRequirement,
+  type CityStateConquestRequirement,
+  type ColonyFoundCost,
+  type EmpireState,
+  type ExplorationCost,
+  type IslandDailyNet,
+  type IslandMonumentStats,
+  type PirateLairRequirement,
+  type SeaChartState,
+  type SeaNode,
+  type SeaNodeKind,
+} from '@/world/empire';
 import type { ZoneBrush, ZonesState } from '@/world/zones';
 
 export type CharterNoticeKind =
@@ -76,7 +89,13 @@ export type CharterNoticeKind =
   | 'blessing_offered'
   | 'blessing_chosen'
   | 'blessing_convert'
-  | 'sea_explored';
+  | 'sea_explored'
+  | 'pirate_lair_cleared'
+  | 'city_state_conquered'
+  | 'city_state_allied'
+  | 'colony_founded'
+  | 'island_switched'
+  | 'empire_tribute';
 
 export type StewardActionKind = 'feed' | 'repair' | 'repel';
 
@@ -237,6 +256,15 @@ export interface CharterWorldHooks {
     zones: ZonesState,
     limits: { readonly residential: number; readonly agro: number; readonly cold: number },
   ) => ZoneGrowthResult;
+  readonly exportCurrentIsland?: () => { readonly townCode: string } | null;
+  readonly createColonyTownCode?: (seed: number) => string;
+  readonly loadIslandWorld?: (payload: {
+    readonly nodeId: string;
+    readonly isNew: boolean;
+    readonly seed: number;
+    readonly townCode: string | null;
+    readonly zones: ZonesState;
+  }) => boolean;
 }
 
 export type ExploreSeaFailReason =
@@ -259,6 +287,136 @@ export type ExploreSeaNodeResult =
       readonly reason: ExploreSeaFailReason;
       readonly cost?: ExplorationCost;
     };
+
+export interface EmpirePowerStatus {
+  readonly fleetPower: number;
+  readonly diplomacy: number;
+  readonly raidSuppression: number;
+  readonly allyEscortReduction: number;
+  readonly clearedPirateLairs: number;
+  readonly vassalCityStates: number;
+  readonly alliedCityStates: number;
+  readonly colonizedIslands: number;
+  readonly dailyTribute: { readonly florins: number; readonly materials: number };
+  readonly dailyAllianceTrade: { readonly florins: number; readonly provisions: number };
+}
+
+export interface IslandSummaryItem {
+  readonly nodeId: string;
+  readonly kind: SeaNodeKind;
+  readonly nameVariant: number;
+  readonly richness: 1 | 2 | 3;
+  readonly population: number;
+  readonly dailyNet: IslandDailyNet;
+  readonly isActive: boolean;
+}
+
+export interface EmpireCrossIslandSummary {
+  readonly activeIslandId: string;
+  readonly activeIslandNameVariant: number;
+  readonly activeIslandKind: SeaNodeKind;
+  readonly islandCount: number;
+  readonly islands: readonly IslandSummaryItem[];
+  readonly islandNetSum: IslandDailyNet;
+  readonly empireTotalNet: IslandDailyNet;
+  readonly power: EmpirePowerStatus;
+}
+
+export type SeaStrategyFailReason =
+  | 'inactive'
+  | 'not_found'
+  | 'not_explored'
+  | 'wrong_kind'
+  | 'already_resolved'
+  | 'not_colonized'
+  | 'insufficient_fleet_power'
+  | 'insufficient_diplomacy'
+  | 'insufficient_provisions'
+  | 'insufficient_florins'
+  | 'insufficient_materials'
+  | 'colony_limit'
+  | 'missing_world_hook';
+
+export type RaidPirateLairResult =
+  | {
+      readonly ok: true;
+      readonly node: SeaNode;
+      readonly req: PirateLairRequirement;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: SeaStrategyFailReason;
+      readonly req?: PirateLairRequirement;
+    };
+
+export type ConquerCityStateResult =
+  | {
+      readonly ok: true;
+      readonly node: SeaNode;
+      readonly req: CityStateConquestRequirement;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: SeaStrategyFailReason;
+      readonly req?: CityStateConquestRequirement;
+    };
+
+export type AllyCityStateResult =
+  | {
+      readonly ok: true;
+      readonly node: SeaNode;
+      readonly req: CityStateAllyRequirement;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: SeaStrategyFailReason;
+      readonly req?: CityStateAllyRequirement;
+    };
+
+export type ColonizeIslandResult =
+  | {
+      readonly ok: true;
+      readonly node: SeaNode;
+      readonly cost: ColonyFoundCost;
+      readonly colonySeed: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: SeaStrategyFailReason;
+      readonly cost?: ColonyFoundCost;
+    };
+
+export type SwitchIslandResult =
+  | {
+      readonly ok: true;
+      readonly nodeId: string;
+      readonly alreadyActive: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: SeaStrategyFailReason;
+    };
+
+export interface CharterSessionSnapshot {
+  readonly provisionsInToday: number;
+  readonly provisionsInPrevDay: number;
+  readonly materialsInToday: number;
+  readonly materialsInPrevDay: number;
+  readonly materialsOutToday: number;
+  readonly florinsInToday: number;
+  readonly florinsInPrevDay: number;
+  readonly florinsOutToday: number;
+  readonly festivalDecreeUsedToday: boolean;
+  readonly royalBuildersUsedToday: boolean;
+  readonly stewardFedToday: boolean;
+  readonly stewardRepairedToday: boolean;
+  readonly upgradesPaidToday: boolean;
+  readonly keepUpkeepPaidToday: boolean;
+  readonly marketDayToday: boolean;
+  readonly marketTaxPaidToday: boolean;
+  readonly festivalOrWeddingTriggered: boolean;
+  readonly stewardLog: readonly StewardLogEntry[];
+}
 
 export interface CharterBridge {
   getState(): Readonly<LedgerState>;
@@ -294,6 +452,19 @@ export interface CharterBridge {
   loadSeaChart?(next: SeaChartState): void;
   resetSeaChart?(seed?: number): void;
   exploreSeaNode?(nodeId: string): ExploreSeaNodeResult;
+  getEmpireState?(): EmpireState;
+  loadEmpireState?(next: EmpireState): void;
+  resetEmpireState?(seed?: number): void;
+  getEmpirePower?(): EmpirePowerStatus;
+  getEmpireSummary?(): EmpireCrossIslandSummary;
+  raidPirateLair?(nodeId: string): RaidPirateLairResult;
+  conquerCityState?(nodeId: string): ConquerCityStateResult;
+  allyCityState?(nodeId: string): AllyCityStateResult;
+  foundColony?(nodeId: string): ColonizeIslandResult;
+  switchIsland?(nodeId: string): SwitchIslandResult;
+  syncActiveIslandSnapshot?(townCode: string): void;
+  exportSessionSnapshot?(): CharterSessionSnapshot;
+  importSessionSnapshot?(snap: CharterSessionSnapshot): void;
   connectWorldHooks(hooks: CharterWorldHooks | null): void;
   readonly keepUpkeepPaidToday: boolean;
   readonly raidWarningActive: boolean;
@@ -641,6 +812,33 @@ export function computeMonuments(
   return { castle, cathedral, market };
 }
 
+/** Extract pure monument & defense structure counts for Empire Fleet Power & Diplomacy aggregation. */
+export function extractIslandMonumentStats(
+  shape: ShapePlan | null,
+  monuments: CharterMonuments,
+): IslandMonumentStats {
+  if (!shape) return createEmptyIslandMonumentStats();
+  const keepCount = countRole(shape, 'keep');
+  const watchtowerCount =
+    Math.max(countRole(shape, 'watchtower'), countKind(shape, 'tower')) +
+    Math.max(countRole(shape, 'lighthouse'), countKind(shape, 'lighthouse'));
+  const marketCount =
+    countRole(shape, 'shop') +
+    countRole(shape, 'bridge-shop') +
+    countRole(shape, 'market-stall') +
+    countRole(shape, 'fish-stall') +
+    countRole(shape, 'flower-stall') +
+    countRole(shape, 'inn');
+  return {
+    keepCount,
+    watchtowerCount,
+    marketCount,
+    castleMultiplier: monuments.castle.multiplier,
+    cathedralMultiplier: monuments.cathedral.multiplier,
+    marketMultiplier: monuments.market.multiplier,
+  };
+}
+
 export interface ProjectedOutputOpts {
   readonly assumeFullLabor?: boolean;
   readonly upgrades?: Readonly<UpgradesState>;
@@ -648,6 +846,7 @@ export interface ProjectedOutputOpts {
   readonly tier?: CitizenTierEvaluation;
   readonly monuments?: CharterMonuments;
   readonly blessings?: BlessingEffects;
+  readonly excludeGlobalShared?: boolean;
 }
 
 /**
@@ -733,7 +932,7 @@ export function computeProjectedOutput(
     ECONOMY.forestTimberDailyCap,
     Math.floor(treeCount / ECONOMY.forestTimberPerTrees),
   );
-  const passiveSupply = Math.floor(ECONOMY.seasonSupplyMaterials / 3);
+  const passiveSupply = opts?.excludeGlobalShared ? 0 : Math.floor(ECONOMY.seasonSupplyMaterials / 3);
   const staffedTimber = harbourChains * ECONOMY.tradeUnloadPerItem * 3 * tradeMult;
   const timberIn = Math.round(passiveForest + passiveSupply + staffedTimber * laborRatio * workshopMult);
   const timberOut = 0;
@@ -745,9 +944,11 @@ export function computeProjectedOutput(
   const florinsIn = Math.round(
     staffedFlorins * laborRatio * monuments.market.multiplier * districtTaxMult * tierTaxMult * marketMult,
   );
+  const upgradesUpkeep = opts?.excludeGlobalShared
+    ? 0
+    : computeTotalUpgradesUpkeep(upgrades, upkeepMult);
   const florinsOut =
-    Math.round(keepCount * ECONOMY.keepUpkeepFlorins * upkeepMult) +
-    computeTotalUpgradesUpkeep(upgrades, upkeepMult);
+    Math.round(keepCount * ECONOMY.keepUpkeepFlorins * upkeepMult) + upgradesUpkeep;
   const florinsNet = florinsIn - florinsOut;
 
   const caps = computeStorageCaps({ barns, warehouses });
@@ -767,6 +968,24 @@ export function computeProjectedOutput(
     laborNeeded,
     laborAvailable,
     laborRatio,
+  };
+}
+
+/** Compute an individual island's local daily net production/consumption without global shared supply/upkeep. */
+export function computeIslandLocalNet(
+  shape: ShapePlan | null,
+  population: number,
+  isWinter: boolean,
+  opts?: Omit<ProjectedOutputOpts, 'excludeGlobalShared'>,
+): IslandDailyNet {
+  const local = computeProjectedOutput(shape, population, isWinter, {
+    ...opts,
+    excludeGlobalShared: true,
+  });
+  return {
+    foodNet: local.foodNet,
+    timberNet: local.timberNet,
+    florinsNet: local.florinsNet,
   };
 }
 

@@ -1,0 +1,121 @@
+{
+  "stepId": "step-21",
+  "summarySentences": [
+    "在 src/style/economy.ts、src/world/empire.ts 与 src/world/empire-save.ts 中严守第 3 层纯函数与 @/core/rand 确定性规范，扩展海图节点的殖民地开拓状态、海盗巢穴剿灭状态、城邦攻占附庸/结盟外交状态、远征舰队战力与外交值纯函数判定，并在向后兼容 EmpireSaveV1 的前提下持久化各 48×48 分岛独立城镇编码与日净产能快照。",
+    "在 src/life/economy/bridge.ts、src/life/economy/economy.system.ts 与 src/app/main.ts 中基于城堡丰碑与火炮升阶计算 fleetPower 及奇观外交值，打通海图远征剿匪（爆利并压制母岛来袭）、强攻城邦（每日岁贡）与缔结同盟（高利商路及母岛遇袭护航协防），同时支持点击已探索丰饶新岛生成并无缝切换 48×48 实景分岛建造、跨岛共享国库与领主赐福并将各岛日净产能汇总至帝国总收支。",
+    "在 src/ui/charter/sea-chart.ts、src/ui/charter/hud.ts 与 src/ui/charter/hud.css 中使用纯 el() + textContent 及静态字面量 t('...') 呈现舰队战力、分岛切换/开拓按钮、剿匪/攻城/结盟操作及跨岛产能汇总，同步补齐 8 语种 JSON（九语种零缺失/零裸英文）、单元测试与 Playwright E2E，并在沙盒 100% 隔离下跑通全量检查与构建。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/style/economy.ts",
+      "action": "modify",
+      "reason": "新增 Step 20 远征剿匪战利品、来袭压制比例、城邦攻城/结盟外交门槛、每日岁贡/高利商路及协防减伤数值参数"
+    },
+    {
+      "path": "src/world/empire.ts",
+      "action": "modify",
+      "reason": "扩展海图节点策略状态（殖民分岛/剿匪/附庸/同盟）、舰队战力与外交值校验及跨岛净产能汇总纯函数"
+    },
+    {
+      "path": "src/world/empire-save.ts",
+      "action": "modify",
+      "reason": "向后兼容扩展帝国 Sidecar 持久化以保存各 48×48 分岛城镇快照、当前激活岛屿 ID、殖民产能摘要及节点策略状态"
+    },
+    {
+      "path": "src/world/empire.test.ts",
+      "action": "modify",
+      "reason": "补充远征剿匪、城邦攻占/结盟条件校验、殖民分岛开拓与跨岛产能汇总单元测试"
+    },
+    {
+      "path": "src/world/empire-save.test.ts",
+      "action": "modify",
+      "reason": "补充多岛快照、节点策略状态读写与旧版 EmpireSaveV1 向后兼容及损坏兜底单测"
+    },
+    {
+      "path": "src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "在 CharterBridge 暴露 fleetPower/diplomacy 计算、剿匪/攻城/结盟指令、分岛切换与跨岛总产能聚合接口"
+    },
+    {
+      "path": "src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "实现海图远征剿匪/攻城/结盟结算、每日岁贡与高利商路收益、剿匪压制与盟友护航协防及分岛快照切换同步"
+    },
+    {
+      "path": "src/life/economy/economy.system.test.ts",
+      "action": "modify",
+      "reason": "验证远征剿匪、攻城岁贡、结盟商路与护航减伤、分岛切换不丢档及沙盒模式 100% 静默隔离"
+    },
+    {
+      "path": "src/app/main.ts",
+      "action": "modify",
+      "reason": "接入母岛与多座 48×48 殖民分岛的 3D 实景世界加载切换、共享国库/赐福同步与海图策略回调"
+    },
+    {
+      "path": "src/ui/charter/sea-chart.ts",
+      "action": "modify",
+      "reason": "在手绘海图弹窗增加舰队战力与外交值总览、殖民分岛开拓/切岛入口及海盗剿匪/城邦攻城结盟交互面板"
+    },
+    {
+      "path": "src/ui/charter/sea-chart.test.ts",
+      "action": "modify",
+      "reason": "补充海图弹窗分岛切换、剿匪、攻城与结盟按钮交互及状态刷新单元测试"
+    },
+    {
+      "path": "src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "在顶部 HUD 展示当前所在岛屿徽标与跨岛汇总净产能、盟友协防/岁贡提示及海图快捷切岛联动"
+    },
+    {
+      "path": "src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "补充海图策略操作按钮、殖民分岛徽标与跨岛产能汇总条的手绘风格样式"
+    },
+    {
+      "path": "src/i18n/locales/zh.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 海图分岛开拓、剿匪、攻城、结盟及跨岛汇总文案中文翻译"
+    },
+    {
+      "path": "src/i18n/locales/de.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 新增英文文案德语翻译"
+    },
+    {
+      "path": "src/i18n/locales/es.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 新增英文文案西班牙语翻译"
+    },
+    {
+      "path": "src/i18n/locales/fr.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 新增英文文案法语翻译"
+    },
+    {
+      "path": "src/i18n/locales/ja.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 新增英文文案日语翻译"
+    },
+    {
+      "path": "src/i18n/locales/ko.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 新增英文文案韩语翻译"
+    },
+    {
+      "path": "src/i18n/locales/pt.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 新增英文文案葡萄牙语翻译"
+    },
+    {
+      "path": "src/i18n/locales/tr.json",
+      "action": "modify",
+      "reason": "补齐 Step 20 新增英文文案土耳其语翻译"
+    },
+    {
+      "path": "tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "新增 Step 20 Playwright E2E：海图剿匪/攻城/结盟、开辟第 2 分岛实景建造、汇总跨岛产能并切回母岛不丢档"
+    }
+  ],
+  "selfCheckPlan": "在源码目录执行 node -v（确认 >= 22.12）与 dot_clean -m .，依次运行 npm run translate、npm run check（涵盖 tsc --noEmit、eslint 8层架构校验与 vitest 全量单测）、PLAYWRIGHT E2E（tests/e2e/charter.e2e.test.ts）以及 npm run build；实机通过 ?mode=charter 访问并通过 window.__lcCharter 与海图快捷键 M 核验舰队战力剿匪、城邦攻占/结盟岁贡、开辟并切入第 2 座 48x48 殖民分岛动工建造、跨岛总产能汇总及刷新/切回母岛无丢档表现。"
+}

@@ -57,11 +57,26 @@ import {
   type UpgradeLevel,
 } from '@/world/ledger';
 import {
+  MOTHER_ISLAND_NODE_ID,
+  allyCityState as applyAllyCityState,
   canExploreSeaNode,
+  cloneEmpireState,
   cloneSeaChart,
-  createSeaChart,
+  computeCrossIslandDailyNet,
+  computeEmpireBonuses,
+  computeEmpirePower,
+  conquerCityState as applyConquerCityState,
+  createInitialEmpireState,
+  deriveColonyIslandSeed,
   exploreSeaNode as applyExploreSeaNode,
+  foundColony as applyFoundColony,
+  getSeaNodeStatus,
+  raidPirateLair as applyRaidPirateLair,
   rehydrateSeaChart,
+  type EmpireState,
+  type IslandColonySnapshot,
+  type IslandDailyNet,
+  type IslandMonumentStats,
   type SeaChartState,
 } from '@/world/empire';
 import {
@@ -80,10 +95,12 @@ import { raidsOf } from '../raid/raids';
 import { seasonOf } from '../season';
 import { harbourOf } from '../ships/visit';
 import {
+  computeIslandLocalNet,
   computeMonuments,
   computeProjectedOutput,
   computeStewardAdvice,
   countRaidableBuildings,
+  extractIslandMonumentStats,
   extractTownSummary,
   hasKeep,
   hasLighthouse,
@@ -93,6 +110,7 @@ import {
   setCharterBridge,
   urlCharterChapter,
   urlCharterMode,
+  type AllyCityStateResult,
   type CharterBlessingsStatus,
   type CharterBridge,
   type CharterDecreeStatus,
@@ -100,12 +118,20 @@ import {
   type CharterDefenseStatus,
   type CharterMetrics,
   type CharterNotice,
+  type CharterSessionSnapshot,
   type CharterUpgradesStatus,
   type CharterWorldHooks,
+  type ColonizeIslandResult,
+  type ConquerCityStateResult,
+  type EmpireCrossIslandSummary,
+  type EmpirePowerStatus,
   type ExploreSeaNodeResult,
+  type IslandSummaryItem,
+  type RaidPirateLairResult,
   type StewardActionKind,
   type StewardLogEntry,
   type StewardStatus,
+  type SwitchIslandResult,
   type UpgradeSlotStatus,
 } from './bridge';
 import type { ErrandStepDoneEvent, RaidLootDroppedEvent } from './events';
@@ -114,7 +140,7 @@ interface State {
   stage: LifeStage;
   signals: Signals;
   ledger: LedgerState;
-  seaChart: SeaChartState;
+  empire: EmpireState;
   shape: ShapePlan | null;
   dressing: DressingPlan | null;
   lastPart: DayPart;
@@ -211,6 +237,128 @@ function currentBlessings(s: State): BlessingEffects {
 
 function currentMonuments(s: State) {
   return computeMonuments(s.shape, currentBlessings(s));
+}
+
+function currentActiveMonumentStats(s: State): IslandMonumentStats {
+  return extractIslandMonumentStats(s.shape, currentMonuments(s));
+}
+
+function currentActiveLocalNet(s: State): IslandDailyNet {
+  const summary = currentSummary(s);
+  const tier = evaluateCitizenTier(summary);
+  const effects = currentBlessings(s);
+  const monuments = currentMonuments(s);
+  const isWinter = seasonOf(s.signals).cold >= ECONOMY.winterColdThreshold;
+  return computeIslandLocalNet(s.shape, summary.population, isWinter, {
+    upgrades: s.ledger.upgrades,
+    upgradesPaid: s.upgradesPaidToday,
+    tier,
+    monuments,
+    blessings: effects,
+  });
+}
+
+function currentEmpirePower(s: State): EmpirePowerStatus {
+  const tier = currentTier(s);
+  const artilleryLevel = s.upgradesPaidToday ? s.ledger.upgrades.artillery : 0;
+  const activeStats = currentActiveMonumentStats(s);
+  const otherStats: IslandMonumentStats[] = [];
+  for (const [id, snap] of Object.entries(s.empire.islands)) {
+    if (id !== s.empire.activeIslandId) {
+      otherStats.push(snap.monumentStats);
+    }
+  }
+  const bonuses = computeEmpireBonuses(s.empire);
+  const { fleetPower, diplomacy } = computeEmpirePower({
+    artilleryLevel,
+    citizenTier: tier.tier,
+    activeMonumentStats: activeStats,
+    otherIslandStats: otherStats,
+    colonizedCount: bonuses.colonizedIslands,
+  });
+  return {
+    fleetPower,
+    diplomacy,
+    raidSuppression: bonuses.raidSuppression,
+    allyEscortReduction: bonuses.allyEscortReduction,
+    clearedPirateLairs: bonuses.clearedPirateLairs,
+    vassalCityStates: bonuses.vassalCityStates,
+    alliedCityStates: bonuses.alliedCityStates,
+    colonizedIslands: bonuses.colonizedIslands,
+    dailyTribute: bonuses.dailyTribute,
+    dailyAllianceTrade: bonuses.dailyAllianceTrade,
+  };
+}
+
+function buildActiveIslandSnapshot(s: State, townCode: string): IslandColonySnapshot {
+  const activeId = s.empire.activeIslandId;
+  const node = s.empire.chart.nodes.find((n) => n.id === activeId);
+  const existing = s.empire.islands[activeId];
+  return {
+    nodeId: activeId,
+    seed: existing?.seed ?? s.shape?.world.seed ?? s.empire.chart.seed,
+    nameVariant: node?.nameVariant ?? existing?.nameVariant ?? 0,
+    richness: node?.richness ?? existing?.richness ?? 3,
+    townCode,
+    zones: cloneZones(s.ledger.zones),
+    dailyNet: currentActiveLocalNet(s),
+    population: currentSummary(s).population,
+    monumentStats: currentActiveMonumentStats(s),
+    foundedDay: existing?.foundedDay ?? node?.discoveredDay ?? 1,
+  };
+}
+
+function currentEmpireSummary(s: State): EmpireCrossIslandSummary {
+  const activeId = s.empire.activeIslandId;
+  const activeNode =
+    s.empire.chart.nodes.find((n) => n.id === activeId) ??
+    s.empire.chart.nodes.find((n) => n.id === MOTHER_ISLAND_NODE_ID)!;
+  const activePop = currentSummary(s).population;
+  const activeLocalNet = currentActiveLocalNet(s);
+  const effects = currentBlessings(s);
+  const power = currentEmpirePower(s);
+
+  const islands: IslandSummaryItem[] = [];
+  for (const node of s.empire.chart.nodes) {
+    const isMother = node.id === MOTHER_ISLAND_NODE_ID;
+    const isColonized = isMother || getSeaNodeStatus(s.empire, node.id) === 'colonized';
+    if (!isColonized) continue;
+    const isActive = node.id === activeId;
+    const snap = s.empire.islands[node.id];
+    islands.push({
+      nodeId: node.id,
+      kind: node.kind,
+      nameVariant: node.nameVariant,
+      richness: node.richness,
+      population: isActive ? activePop : (snap?.population ?? 0),
+      dailyNet: isActive ? activeLocalNet : (snap?.dailyNet ?? { foodNet: 0, timberNet: 0, florinsNet: 0 }),
+      isActive,
+    });
+  }
+
+  const islandNetSum = computeCrossIslandDailyNet(s.empire, activeLocalNet);
+  const globalSupply = Math.floor(ECONOMY.seasonSupplyMaterials / 3);
+  const globalUpgradesUpkeep = computeTotalUpgradesUpkeep(s.ledger.upgrades, effects.upkeepMult);
+  const empireTotalNet: IslandDailyNet = {
+    foodNet: islandNetSum.foodNet + power.dailyAllianceTrade.provisions,
+    timberNet: islandNetSum.timberNet + globalSupply + power.dailyTribute.materials,
+    florinsNet:
+      islandNetSum.florinsNet -
+      globalUpgradesUpkeep +
+      power.dailyTribute.florins +
+      power.dailyAllianceTrade.florins,
+  };
+
+  return {
+    activeIslandId: activeId,
+    activeIslandNameVariant: activeNode.nameVariant,
+    activeIslandKind: activeNode.kind,
+    islandCount: islands.length,
+    islands,
+    islandNetSum,
+    empireTotalNet,
+    power,
+  };
 }
 
 function currentBlessingsStatus(s: State): CharterBlessingsStatus {
@@ -553,6 +701,59 @@ function settleDawn(s: State): void {
     s.ledger.materials += ECONOMY.seasonSupplyMaterials;
     s.materialsInToday += ECONOMY.seasonSupplyMaterials;
     emitNotice(s, { kind: 'season_supply', day: s.ledger.day });
+  }
+
+  // Empire diplomacy: daily vassal tribute, allied high-margin trade routes & off-screen colony net output
+  const bonuses = computeEmpireBonuses(s.empire);
+  const tributeFl = bonuses.dailyTribute.florins;
+  const tributeMat = bonuses.dailyTribute.materials;
+  const tradeFl = bonuses.dailyAllianceTrade.florins;
+  const tradeFood = bonuses.dailyAllianceTrade.provisions;
+  if (tributeFl + tradeFl > 0) {
+    s.ledger.florins += tributeFl + tradeFl;
+    s.florinsInToday += tributeFl + tradeFl;
+  }
+  if (tributeMat > 0) {
+    s.ledger.materials += tributeMat;
+    s.materialsInToday += tributeMat;
+  }
+  if (tradeFood > 0) {
+    s.ledger.provisions += tradeFood;
+    s.provisionsInToday += tradeFood;
+  }
+  if (tributeFl + tributeMat + tradeFl + tradeFood > 0) {
+    emitNotice(s, {
+      kind: 'empire_tribute',
+      day: s.ledger.day,
+      detail: `${tributeFl + tradeFl}:${tributeMat}:${tradeFood}`,
+    });
+  }
+
+  for (const [id, snap] of Object.entries(s.empire.islands)) {
+    if (id === s.empire.activeIslandId) continue;
+    const { foodNet, timberNet, florinsNet } = snap.dailyNet;
+    if (foodNet > 0) {
+      s.ledger.provisions += foodNet;
+      s.provisionsInToday += foodNet;
+    } else if (foodNet < 0) {
+      s.ledger.provisions = Math.max(0, s.ledger.provisions + foodNet);
+    }
+    if (timberNet > 0) {
+      s.ledger.materials += timberNet;
+      s.materialsInToday += timberNet;
+    } else if (timberNet < 0) {
+      const matLoss = Math.min(s.ledger.materials, -timberNet);
+      s.ledger.materials -= matLoss;
+      s.materialsOutToday += matLoss;
+    }
+    if (florinsNet > 0) {
+      s.ledger.florins += florinsNet;
+      s.florinsInToday += florinsNet;
+    } else if (florinsNet < 0) {
+      const flLoss = Math.min(s.ledger.florins, -florinsNet);
+      s.ledger.florins -= flLoss;
+      s.florinsOutToday += flLoss;
+    }
   }
 
   // Ecology yields: forest timber, garden food/morale, and non-winter tree regrowth
@@ -969,6 +1170,11 @@ function launchCharterWave(s: State, earlyBonus: boolean): boolean {
   if (raids.current !== null && raids.current.beat !== 'done') return false;
   const nextWave = Math.max(1, s.ledger.raidClearedWaves + 1);
   const cfg = getRaidWaveConfig(nextWave);
+  const bonuses = computeEmpireBonuses(s.empire);
+  const suppressedRaiders = Math.max(
+    2,
+    Math.round(cfg.raiderCount * (1 - bonuses.raidSuppression)),
+  );
   const pred = getPredictedLanding(s, nextWave);
   const err = raids.summon({
     at: pred ? { x: pred[0], z: pred[2] } : null,
@@ -979,7 +1185,7 @@ function launchCharterWave(s: State, earlyBonus: boolean): boolean {
     if (typeof raids.current.applyWaveConfig === 'function') {
       raids.current.applyWaveConfig({
         wave: nextWave,
-        raiderCount: cfg.raiderCount,
+        raiderCount: suppressedRaiders,
         raiderHp: cfg.raiderHp,
         vesselHp: cfg.vesselHp,
       });
@@ -990,7 +1196,9 @@ function launchCharterWave(s: State, earlyBonus: boolean): boolean {
     s.ledger.raidCountdownSec = 0;
   } else {
     s.charterWaveActive = false;
-    s.ledger.raidCountdownSec = computeNextRaidInterval(s.ledger.raidClearedWaves);
+    s.ledger.raidCountdownSec = Math.round(
+      computeNextRaidInterval(s.ledger.raidClearedWaves) * (1 + bonuses.raidSuppression),
+    );
   }
   s.ledger.raidWave = nextWave;
   s.ledger.raidEarlyBonusActive = earlyBonus;
@@ -1057,6 +1265,7 @@ function stepRaidDefense(s: State, dt: number): void {
       monuments.castle.active && s.keepUpkeepPaidToday
         ? Math.max(0, monuments.castle.multiplier - 1)
         : 0;
+    const bonuses = computeEmpireBonuses(s.empire);
     if (raid.n !== s.lastRaidN) {
       s.lastRaidN = raid.n;
       s.raidLitStructures.clear();
@@ -1068,6 +1277,9 @@ function stepRaidDefense(s: State, dt: number): void {
       let allowanceRate = hasKeep(s.shape) && s.keepUpkeepPaidToday ? 0.5 : 0;
       if (artilleryBonus > 0 || castleBonus > 0) {
         allowanceRate = Math.min(0.85, allowanceRate + artilleryBonus * 0.2 + castleBonus * 0.15);
+      }
+      if (bonuses.allyEscortReduction > 0) {
+        allowanceRate = Math.min(0.9, allowanceRate + bonuses.allyEscortReduction);
       }
       if (allowanceRate > 0) {
         const allowance = Math.max(0, Math.floor(raid.burnWant * allowanceRate));
@@ -1104,6 +1316,9 @@ function stepRaidDefense(s: State, dt: number): void {
       if (artilleryBonus > 0 || castleBonus > 0) {
         raid.t += dt * (artilleryBonus + castleBonus * 0.5);
       }
+      if (bonuses.allyEscortReduction > 0) {
+        raid.t += dt * bonuses.allyEscortReduction * 1.5;
+      }
     }
     return;
   }
@@ -1123,7 +1338,10 @@ function stepRaidDefense(s: State, dt: number): void {
       const prevCleared = s.ledger.raidClearedWaves;
       s.ledger.raidClearedWaves = Math.max(s.ledger.raidClearedWaves, finishedWave);
       s.ledger.raidEarlyBonusActive = false;
-      s.ledger.raidCountdownSec = computeNextRaidInterval(s.ledger.raidClearedWaves);
+      const bonuses = computeEmpireBonuses(s.empire);
+      s.ledger.raidCountdownSec = Math.round(
+        computeNextRaidInterval(s.ledger.raidClearedWaves) * (1 + bonuses.raidSuppression),
+      );
       if (!wasRepelled) {
         const effects = currentBlessings(s);
         const cfg = getRaidWaveConfig(finishedWave);
@@ -1197,7 +1415,7 @@ export default defineSystem<State>({
       stage: ctx.stage,
       signals: ctx.signals,
       ledger: initialLedger,
-      seaChart: createSeaChart(ctx.seed ?? 1),
+      empire: createInitialEmpireState(ctx.seed ?? 1),
       shape: null,
       dressing: null,
       lastPart: ctx.signals.time.part,
@@ -1260,7 +1478,18 @@ export default defineSystem<State>({
       }),
       getSummary: () => currentSummary(state),
       getCaps: () => currentCaps(state),
-      getOutcome: () => checkOutcome(state.ledger, currentSummary(state)),
+      getOutcome: () => {
+        const summary = currentSummary(state);
+        let empirePop = summary.population;
+        for (const [id, isl] of Object.entries(state.empire.islands)) {
+          if (id === state.empire.activeIslandId) continue;
+          empirePop += Math.max(0, isl.population);
+        }
+        return checkOutcome(
+          state.ledger,
+          empirePop === summary.population ? summary : { ...summary, population: empirePop },
+        );
+      },
       getMetrics: () => currentMetrics(state),
       getProjectedOutput: () => currentMetrics(state).projected,
       getDefenseStatus: () => currentDefenseStatus(state),
@@ -1500,24 +1729,27 @@ export default defineSystem<State>({
         emitNotice(state, { kind: 'blessing_chosen', day: state.ledger.day, detail: id });
         return true;
       },
-      getSeaChart: () => cloneSeaChart(state.seaChart),
+      getSeaChart: () => cloneSeaChart(state.empire.chart),
       loadSeaChart(next: SeaChartState) {
-        state.seaChart = rehydrateSeaChart(
-          next.seed,
-          next.maxGeneratedRing,
-          next.exploredIds,
-          next.discoveredDays,
-        );
+        state.empire = {
+          ...state.empire,
+          chart: rehydrateSeaChart(
+            next.seed,
+            next.maxGeneratedRing,
+            next.exploredIds,
+            next.discoveredDays,
+          ),
+        };
       },
       resetSeaChart(seed?: number) {
-        const nextSeed = seed ?? state.shape?.world.seed ?? state.seaChart.seed;
-        state.seaChart = createSeaChart(nextSeed);
+        const nextSeed = seed ?? state.shape?.world.seed ?? state.empire.chart.seed;
+        state.empire = createInitialEmpireState(nextSeed);
       },
       exploreSeaNode(nodeId: string): ExploreSeaNodeResult {
         if (state.ledger.mode !== 'charter') {
           return { ok: false, reason: 'inactive' };
         }
-        const check = canExploreSeaNode(state.seaChart, nodeId);
+        const check = canExploreSeaNode(state.empire.chart, nodeId);
         if (!check.ok) {
           return { ok: false, reason: check.reason };
         }
@@ -1527,14 +1759,17 @@ export default defineSystem<State>({
         if (state.ledger.florins < check.cost.florins) {
           return { ok: false, reason: 'insufficient_florins', cost: check.cost };
         }
-        const outcome = applyExploreSeaNode(state.seaChart, nodeId, state.ledger.day);
+        const outcome = applyExploreSeaNode(state.empire.chart, nodeId, state.ledger.day);
         if (!outcome.ok) {
           return { ok: false, reason: outcome.reason };
         }
         state.ledger.provisions -= outcome.cost.provisions;
         state.ledger.florins -= outcome.cost.florins;
         state.florinsOutToday += outcome.cost.florins;
-        state.seaChart = outcome.chart;
+        state.empire = {
+          ...state.empire,
+          chart: outcome.chart,
+        };
         clampResources(state);
         emitNotice(state, {
           kind: 'sea_explored',
@@ -1547,6 +1782,275 @@ export default defineSystem<State>({
           cost: outcome.cost,
           expandedToRing: outcome.expandedToRing,
         };
+      },
+      getEmpireState: () => cloneEmpireState(state.empire),
+      loadEmpireState(next: EmpireState) {
+        const cloned = cloneEmpireState(next);
+        state.empire = {
+          ...cloned,
+          chart: rehydrateSeaChart(
+            cloned.chart.seed,
+            cloned.chart.maxGeneratedRing,
+            cloned.chart.exploredIds,
+            cloned.chart.discoveredDays,
+          ),
+        };
+      },
+      resetEmpireState(seed?: number) {
+        const nextSeed = seed ?? state.shape?.world.seed ?? state.empire.chart.seed;
+        state.empire = createInitialEmpireState(nextSeed);
+      },
+      getEmpirePower: () => currentEmpirePower(state),
+      getEmpireSummary: () => currentEmpireSummary(state),
+      raidPirateLair(nodeId: string): RaidPirateLairResult {
+        if (state.ledger.mode !== 'charter') {
+          return { ok: false, reason: 'inactive' };
+        }
+        const power = currentEmpirePower(state);
+        const outcome = applyRaidPirateLair(state.empire, nodeId, power.fleetPower);
+        if (!outcome.ok) {
+          return { ok: false, reason: outcome.reason };
+        }
+        if (state.ledger.provisions < outcome.req.cost.provisions) {
+          return { ok: false, reason: 'insufficient_provisions', req: outcome.req };
+        }
+        if (state.ledger.florins < outcome.req.cost.florins) {
+          return { ok: false, reason: 'insufficient_florins', req: outcome.req };
+        }
+        state.ledger.provisions -= outcome.req.cost.provisions;
+        state.ledger.florins -= outcome.req.cost.florins;
+        state.florinsOutToday += outcome.req.cost.florins;
+        state.ledger.florins += outcome.req.loot.florins;
+        state.florinsInToday += outcome.req.loot.florins;
+        state.ledger.materials += outcome.req.loot.materials;
+        state.materialsInToday += outcome.req.loot.materials;
+        state.empire = outcome.empire;
+        clampResources(state);
+        reconcileRebuild(state);
+        emitNotice(state, {
+          kind: 'pirate_lair_cleared',
+          day: state.ledger.day,
+          detail: `${outcome.node.ring}:${outcome.req.loot.florins}:${outcome.req.loot.materials}`,
+        });
+        return { ok: true, node: outcome.node, req: outcome.req };
+      },
+      conquerCityState(nodeId: string): ConquerCityStateResult {
+        if (state.ledger.mode !== 'charter') {
+          return { ok: false, reason: 'inactive' };
+        }
+        const power = currentEmpirePower(state);
+        const outcome = applyConquerCityState(state.empire, nodeId, power.fleetPower);
+        if (!outcome.ok) {
+          return { ok: false, reason: outcome.reason };
+        }
+        if (state.ledger.provisions < outcome.req.cost.provisions) {
+          return { ok: false, reason: 'insufficient_provisions', req: outcome.req };
+        }
+        if (state.ledger.florins < outcome.req.cost.florins) {
+          return { ok: false, reason: 'insufficient_florins', req: outcome.req };
+        }
+        state.ledger.provisions -= outcome.req.cost.provisions;
+        state.ledger.florins -= outcome.req.cost.florins;
+        state.florinsOutToday += outcome.req.cost.florins;
+        state.empire = outcome.empire;
+        clampResources(state);
+        emitNotice(state, {
+          kind: 'city_state_conquered',
+          day: state.ledger.day,
+          detail: `${outcome.node.ring}:${outcome.req.dailyTribute.florins}:${outcome.req.dailyTribute.materials}`,
+        });
+        return { ok: true, node: outcome.node, req: outcome.req };
+      },
+      allyCityState(nodeId: string): AllyCityStateResult {
+        if (state.ledger.mode !== 'charter') {
+          return { ok: false, reason: 'inactive' };
+        }
+        const power = currentEmpirePower(state);
+        const outcome = applyAllyCityState(state.empire, nodeId, power.diplomacy);
+        if (!outcome.ok) {
+          return { ok: false, reason: outcome.reason };
+        }
+        if (state.ledger.provisions < outcome.req.cost.provisions) {
+          return { ok: false, reason: 'insufficient_provisions', req: outcome.req };
+        }
+        if (state.ledger.florins < outcome.req.cost.florins) {
+          return { ok: false, reason: 'insufficient_florins', req: outcome.req };
+        }
+        state.ledger.provisions -= outcome.req.cost.provisions;
+        state.ledger.florins -= outcome.req.cost.florins;
+        state.florinsOutToday += outcome.req.cost.florins;
+        state.empire = outcome.empire;
+        clampResources(state);
+        emitNotice(state, {
+          kind: 'city_state_allied',
+          day: state.ledger.day,
+          detail: `${outcome.node.ring}:${outcome.req.dailyTrade.florins}:${outcome.req.dailyTrade.provisions}`,
+        });
+        return { ok: true, node: outcome.node, req: outcome.req };
+      },
+      foundColony(nodeId: string): ColonizeIslandResult {
+        if (state.ledger.mode !== 'charter') {
+          return { ok: false, reason: 'inactive' };
+        }
+        const previewOutcome = applyFoundColony(state.empire, nodeId, state.ledger.day);
+        if (!previewOutcome.ok) {
+          return { ok: false, reason: previewOutcome.reason };
+        }
+        const { cost, colonySeed } = previewOutcome;
+        if (state.ledger.provisions < cost.provisions) {
+          return { ok: false, reason: 'insufficient_provisions', cost };
+        }
+        if (state.ledger.materials < cost.materials) {
+          return { ok: false, reason: 'insufficient_materials', cost };
+        }
+        if (state.ledger.florins < cost.florins) {
+          return { ok: false, reason: 'insufficient_florins', cost };
+        }
+        const initialTownCode = state.worldHooks?.createColonyTownCode?.(colonySeed) ?? '';
+        const finalOutcome = applyFoundColony(
+          state.empire,
+          nodeId,
+          state.ledger.day,
+          initialTownCode,
+        );
+        if (!finalOutcome.ok) {
+          return { ok: false, reason: finalOutcome.reason };
+        }
+        state.ledger.provisions -= cost.provisions;
+        state.ledger.materials -= cost.materials;
+        state.ledger.florins -= cost.florins;
+        state.materialsOutToday += cost.materials;
+        state.florinsOutToday += cost.florins;
+        state.empire = finalOutcome.empire;
+        clampResources(state);
+        reconcileRebuild(state);
+        emitNotice(state, {
+          kind: 'colony_founded',
+          day: state.ledger.day,
+          detail: `${finalOutcome.node.ring}:${finalOutcome.node.nameVariant}`,
+        });
+        return {
+          ok: true,
+          node: finalOutcome.node,
+          cost,
+          colonySeed,
+        };
+      },
+      switchIsland(nodeId: string): SwitchIslandResult {
+        if (state.ledger.mode !== 'charter') {
+          return { ok: false, reason: 'inactive' };
+        }
+        const node = state.empire.chart.nodes.find((n) => n.id === nodeId);
+        if (!node) {
+          return { ok: false, reason: 'not_found' };
+        }
+        const isMother = nodeId === MOTHER_ISLAND_NODE_ID;
+        if (!isMother) {
+          if (!node.explored) return { ok: false, reason: 'not_explored' };
+          if (node.kind !== 'fertile_island') return { ok: false, reason: 'wrong_kind' };
+          if (getSeaNodeStatus(state.empire, nodeId) !== 'colonized') {
+            return { ok: false, reason: 'not_colonized' };
+          }
+        }
+        if (nodeId === state.empire.activeIslandId) {
+          return { ok: true, nodeId, alreadyActive: true };
+        }
+        const exportHook = state.worldHooks?.exportCurrentIsland;
+        const loadHook = state.worldHooks?.loadIslandWorld;
+        if (!exportHook || !loadHook) {
+          return { ok: false, reason: 'missing_world_hook' };
+        }
+        const exported = exportHook();
+        if (!exported) {
+          return { ok: false, reason: 'missing_world_hook' };
+        }
+
+        const currentSnap = buildActiveIslandSnapshot(state, exported.townCode);
+        const nextIslands: Record<string, IslandColonySnapshot> = {
+          ...state.empire.islands,
+          [state.empire.activeIslandId]: currentSnap,
+        };
+        const targetSnap = nextIslands[nodeId];
+        const targetZones = targetSnap ? cloneZones(targetSnap.zones) : createEmptyZones();
+        const targetSeed = isMother
+          ? (targetSnap?.seed ?? state.empire.chart.seed)
+          : (targetSnap?.seed ?? deriveColonyIslandSeed(state.empire.chart.seed, node));
+
+        state.empire = {
+          ...state.empire,
+          activeIslandId: nodeId,
+          islands: nextIslands,
+        };
+        state.ledger.zones = cloneZones(targetZones);
+        emitNotice(state, {
+          kind: 'island_switched',
+          day: state.ledger.day,
+          detail: nodeId,
+        });
+        const loaded = loadHook({
+          nodeId,
+          isNew: !targetSnap?.townCode,
+          seed: targetSeed,
+          townCode: targetSnap?.townCode || null,
+          zones: targetZones,
+        });
+        if (!loaded) {
+          return { ok: false, reason: 'missing_world_hook' };
+        }
+        return { ok: true, nodeId, alreadyActive: false };
+      },
+      syncActiveIslandSnapshot(townCode: string) {
+        if (state.ledger.mode !== 'charter') return;
+        const snap = buildActiveIslandSnapshot(state, townCode);
+        state.empire = {
+          ...state.empire,
+          islands: {
+            ...state.empire.islands,
+            [state.empire.activeIslandId]: snap,
+          },
+        };
+      },
+      exportSessionSnapshot(): CharterSessionSnapshot {
+        return {
+          provisionsInToday: state.provisionsInToday,
+          provisionsInPrevDay: state.provisionsInPrevDay,
+          materialsInToday: state.materialsInToday,
+          materialsInPrevDay: state.materialsInPrevDay,
+          materialsOutToday: state.materialsOutToday,
+          florinsInToday: state.florinsInToday,
+          florinsInPrevDay: state.florinsInPrevDay,
+          florinsOutToday: state.florinsOutToday,
+          festivalDecreeUsedToday: state.festivalDecreeUsedToday,
+          royalBuildersUsedToday: state.royalBuildersUsedToday,
+          stewardFedToday: state.stewardFedToday,
+          stewardRepairedToday: state.stewardRepairedToday,
+          upgradesPaidToday: state.upgradesPaidToday,
+          keepUpkeepPaidToday: state.keepUpkeepPaidToday,
+          marketDayToday: state.marketDayToday,
+          marketTaxPaidToday: state.marketTaxPaidToday,
+          festivalOrWeddingTriggered: state.festivalOrWeddingTriggered,
+          stewardLog: state.stewardLog.map((e) => ({ ...e })),
+        };
+      },
+      importSessionSnapshot(snap: CharterSessionSnapshot) {
+        state.provisionsInToday = snap.provisionsInToday;
+        state.provisionsInPrevDay = snap.provisionsInPrevDay;
+        state.materialsInToday = snap.materialsInToday;
+        state.materialsInPrevDay = snap.materialsInPrevDay;
+        state.materialsOutToday = snap.materialsOutToday;
+        state.florinsInToday = snap.florinsInToday;
+        state.florinsInPrevDay = snap.florinsInPrevDay;
+        state.florinsOutToday = snap.florinsOutToday;
+        state.festivalDecreeUsedToday = snap.festivalDecreeUsedToday;
+        state.royalBuildersUsedToday = snap.royalBuildersUsedToday;
+        state.stewardFedToday = snap.stewardFedToday;
+        state.stewardRepairedToday = snap.stewardRepairedToday;
+        state.upgradesPaidToday = snap.upgradesPaidToday;
+        state.keepUpkeepPaidToday = snap.keepUpkeepPaidToday;
+        state.marketDayToday = snap.marketDayToday;
+        state.marketTaxPaidToday = snap.marketTaxPaidToday;
+        state.festivalOrWeddingTriggered = snap.festivalOrWeddingTriggered;
+        state.stewardLog = snap.stewardLog.map((e) => ({ ...e }));
       },
       get keepUpkeepPaidToday() {
         return state.keepUpkeepPaidToday;

@@ -2,16 +2,29 @@ import { describe, expect, test } from 'vitest';
 import { key } from '@/core/grid';
 import { flatTerrain } from '@/scenario';
 import { computeWorldHash } from '@/world/charter-save';
-import { MOTHER_ISLAND_NODE_ID, createSeaChart, exploreSeaNode } from '@/world/empire';
+import {
+  MOTHER_ISLAND_NODE_ID,
+  allyCityState,
+  createEmptyIslandMonumentStats,
+  createInitialEmpireState,
+  createSeaChart,
+  exploreSeaNode,
+  foundColony,
+  raidPirateLair,
+} from '@/world/empire';
 import {
   EMPIRE_SAVE_VERSION,
   empireStorageKey,
+  loadEmpireFullState,
   loadEmpireState,
   parseEmpirePayload,
+  parseEmpireStatePayload,
+  saveEmpireFullState,
   saveEmpireState,
   serializeEmpireChart,
+  serializeEmpireState,
 } from '@/world/empire-save';
-import type { TownStorage } from '@/world/save';
+import { encodeTown, type TownStorage } from '@/world/save';
 import { applyEdit, emptyWorld } from '@/world/world';
 
 const flat = flatTerrain(4);
@@ -104,5 +117,115 @@ describe('world/empire-save sidecar persistence & corruption fallback', () => {
     expect(sanitized!.discoveredDays['ring-1-0']).toBe(4);
     expect(sanitized!.discoveredDays[MOTHER_ISLAND_NODE_ID]).toBe(1);
     expect(sanitized!.maxGeneratedRing).toBeLessThanOrEqual(128);
+  });
+
+  test('saves and loads multi-island colony snapshots & node states, stays backward-compatible with V1 without islands, and discards corrupt townCode', () => {
+    const storage = makeMemoryStorage();
+    const motherWorld = makeSampleWorld(501);
+    const colonyWorld = makeSampleWorld(888);
+    const motherCode = encodeTown(motherWorld);
+    const colonyCode = encodeTown(colonyWorld);
+
+    // 1. Old Step 19 EmpireSaveV1 (no activeIslandId/nodeStates/islands) loads cleanly via loadEmpireFullState
+    const legacyChart = createSeaChart(motherWorld.seed);
+    expect(saveEmpireState(storage, 'legacy-town', legacyChart, motherWorld)).toBe(true);
+    const loadedLegacy = loadEmpireFullState(storage, 'legacy-town', motherWorld);
+    expect(loadedLegacy).not.toBeNull();
+    expect(loadedLegacy!.chart).toEqual(legacyChart);
+    expect(loadedLegacy!.activeIslandId).toBe(MOTHER_ISLAND_NODE_ID);
+    expect(loadedLegacy!.nodeStates).toEqual({});
+    expect(loadedLegacy!.islands).toEqual({});
+
+    // 2. Full Step 20 EmpireState with pirate_cleared, allied city_state, and active colony island
+    let empire = createInitialEmpireState(motherWorld.seed);
+    for (const node of empire.chart.nodes.filter((n) => n.ring === 1)) {
+      const exp = exploreSeaNode(empire.chart, node.id, 2);
+      if (exp.ok) empire = { ...empire, chart: exp.chart };
+    }
+    const pirateNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'pirate_lair')!;
+    const cityNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'city_state')!;
+    const fertileNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'fertile_island')!;
+
+    const raidOk = raidPirateLair(empire, pirateNode.id, 999);
+    expect(raidOk.ok).toBe(true);
+    if (!raidOk.ok) return;
+    empire = raidOk.empire;
+
+    const allyOk = allyCityState(empire, cityNode.id, 999);
+    expect(allyOk.ok).toBe(true);
+    if (!allyOk.ok) return;
+    empire = allyOk.empire;
+
+    const colOk = foundColony(empire, fertileNode.id, 3, colonyCode);
+    expect(colOk.ok).toBe(true);
+    if (!colOk.ok) return;
+    empire = {
+      ...colOk.empire,
+      activeIslandId: fertileNode.id,
+      islands: {
+        ...colOk.empire.islands,
+        [MOTHER_ISLAND_NODE_ID]: {
+          nodeId: MOTHER_ISLAND_NODE_ID,
+          seed: motherWorld.seed,
+          nameVariant: 0,
+          richness: 3,
+          townCode: motherCode,
+          zones: { residential: [100], agro: [101] },
+          dailyNet: { foodNet: 5, timberNet: 2, florinsNet: 9 },
+          population: 18,
+          monumentStats: createEmptyIslandMonumentStats(),
+          foundedDay: 1,
+        },
+        [fertileNode.id]: {
+          ...colOk.empire.islands[fertileNode.id]!,
+          zones: { residential: [], agro: [200, 201] },
+          dailyNet: { foodNet: 4, timberNet: 6, florinsNet: 0 },
+          population: 6,
+        },
+      },
+    };
+
+    // Anchored to active island (colonyWorld)
+    expect(saveEmpireFullState(storage, 'empire-a', empire, colonyWorld)).toBe(true);
+    expect(loadEmpireFullState(storage, 'empire-a', motherWorld)).toBeNull();
+    const loadedFull = loadEmpireFullState(storage, 'empire-a', colonyWorld);
+    expect(loadedFull).not.toBeNull();
+    expect(loadedFull!.activeIslandId).toBe(fertileNode.id);
+    expect(loadedFull!.nodeStates[pirateNode.id]).toBe('pirate_cleared');
+    expect(loadedFull!.nodeStates[cityNode.id]).toBe('allied');
+    expect(loadedFull!.nodeStates[fertileNode.id]).toBe('colonized');
+    expect(loadedFull!.islands[MOTHER_ISLAND_NODE_ID]?.townCode).toBe(motherCode);
+    expect(loadedFull!.islands[fertileNode.id]?.townCode).toBe(colonyCode);
+    expect(loadedFull!.islands[fertileNode.id]?.dailyNet).toEqual({
+      foodNet: 4,
+      timberNet: 6,
+      florinsNet: 0,
+    });
+
+    // 3. Corrupt townCode and invalid nodeStates/activeIslandId are sanitized safely
+    const payload = serializeEmpireState(empire, computeWorldHash(colonyWorld));
+    const dirty = {
+      ...payload,
+      activeIslandId: 'ring-99-0',
+      nodeStates: {
+        ...payload.nodeStates,
+        [MOTHER_ISLAND_NODE_ID]: 'vassal',
+        [pirateNode.id]: 'colonized', // wrong kind!
+      },
+      islands: {
+        ...payload.islands,
+        [fertileNode.id]: {
+          ...payload.islands![fertileNode.id]!,
+          townCode: 'CORRUPT-NOT-LC',
+        },
+      },
+    };
+    const parsedDirty = parseEmpireStatePayload(dirty, computeWorldHash(colonyWorld));
+    expect(parsedDirty).not.toBeNull();
+    expect(parsedDirty!.activeIslandId).toBe(MOTHER_ISLAND_NODE_ID);
+    expect(parsedDirty!.islands[fertileNode.id]).toBeUndefined();
+    expect(parsedDirty!.nodeStates[fertileNode.id]).toBeUndefined();
+    expect(parsedDirty!.nodeStates[pirateNode.id]).toBeUndefined();
+    expect(parsedDirty!.nodeStates[cityNode.id]).toBe('allied');
   });
 });

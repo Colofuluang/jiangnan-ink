@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import type { CharterBridge, ExploreSeaNodeResult } from '@/life/economy/bridge';
+import type {
+  AllyCityStateResult,
+  CharterBridge,
+  ColonizeIslandResult,
+  ConquerCityStateResult,
+  EmpireCrossIslandSummary,
+  EmpirePowerStatus,
+  ExploreSeaNodeResult,
+  RaidPirateLairResult,
+  SwitchIslandResult,
+} from '@/life/economy/bridge';
 import {
   createCharterSeaChartModal,
   seaNodeDesc,
@@ -7,11 +17,19 @@ import {
   seaNodeName,
 } from '@/ui/charter/sea-chart';
 import {
+  allyCityState as applyAllyCityState,
   canAffordSeaExploration,
   canExploreSeaNode,
+  cloneEmpireState,
   cloneSeaChart,
+  computeEmpireBonuses,
+  conquerCityState as applyConquerCityState,
+  createInitialEmpireState,
   createSeaChart,
   exploreSeaNode as applyExploreSeaNode,
+  foundColony as applyFoundColony,
+  MOTHER_ISLAND_NODE_ID,
+  raidPirateLair as applyRaidPirateLair,
   type SeaNode,
 } from '@/world/empire';
 import { createInitialLedger, type CharterMode } from '@/world/ledger';
@@ -216,6 +234,162 @@ describe('ui/charter/sea-chart modal', () => {
       bridge.setMode('sandbox');
       modal.update();
       expect(modal.hasOpenModal()).toBe(false);
+
+      modal.dispose();
+    } finally {
+      dom.restore();
+    }
+  });
+
+  test('renders fleet power & diplomacy, executes pirate lair raid, city-state conquer/ally, colony founding & island switch', () => {
+    const dom = makeFakeDom();
+    try {
+      const mode: CharterMode = 'charter';
+      const ledger = {
+        ...createInitialLedger('charter'),
+        provisions: 200,
+        materials: 200,
+        florins: 200,
+      };
+      let empire = createInitialEmpireState(555);
+      // Explore all Ring 1 nodes & 1 Ring 2 node so all strategic node types exist
+      for (const n of empire.chart.nodes.filter((x) => x.ring === 1)) {
+        const res = applyExploreSeaNode(empire.chart, n.id, 2);
+        if (res.ok) empire = { ...empire, chart: res.chart };
+      }
+      for (const n of empire.chart.nodes.filter((x) => x.ring === 2)) {
+        const res = applyExploreSeaNode(empire.chart, n.id, 3);
+        if (res.ok) empire = { ...empire, chart: res.chart };
+      }
+
+      const fleetPower = 90;
+      const diplomacy = 80;
+      const computePower = (): EmpirePowerStatus => {
+        const b = computeEmpireBonuses(empire);
+        return {
+          fleetPower,
+          diplomacy,
+          raidSuppression: b.raidSuppression,
+          allyEscortReduction: b.allyEscortReduction,
+          clearedPirateLairs: b.clearedPirateLairs,
+          vassalCityStates: b.vassalCityStates,
+          alliedCityStates: b.alliedCityStates,
+          colonizedIslands: b.colonizedIslands,
+          dailyTribute: b.dailyTribute,
+          dailyAllianceTrade: b.dailyAllianceTrade,
+        };
+      };
+      const computeSummary = (): EmpireCrossIslandSummary => {
+        const activeNode = empire.chart.nodes.find((n) => n.id === empire.activeIslandId)!;
+        const islands = empire.chart.nodes
+          .filter((n) => n.id === MOTHER_ISLAND_NODE_ID || empire.nodeStates[n.id] === 'colonized')
+          .map((n) => ({
+            nodeId: n.id,
+            kind: n.kind,
+            nameVariant: n.nameVariant,
+            richness: n.richness,
+            population: n.id === MOTHER_ISLAND_NODE_ID ? 12 : 4,
+            dailyNet: { foodNet: 3, timberNet: 2, florinsNet: 4 },
+            isActive: n.id === empire.activeIslandId,
+          }));
+        return {
+          activeIslandId: empire.activeIslandId,
+          activeIslandNameVariant: activeNode.nameVariant,
+          activeIslandKind: activeNode.kind,
+          islandCount: islands.length,
+          islands,
+          islandNetSum: { foodNet: islands.length * 3, timberNet: islands.length * 2, florinsNet: islands.length * 4 },
+          empireTotalNet: { foodNet: islands.length * 3, timberNet: islands.length * 2, florinsNet: islands.length * 4 },
+          power: computePower(),
+        };
+      };
+
+      const strategyEvents: string[] = [];
+      const switched: string[] = [];
+      const bridge = {
+        getState: () => ({ ...ledger, mode }),
+        getSeaChart: () => cloneSeaChart(empire.chart),
+        getEmpireState: () => cloneEmpireState(empire),
+        getEmpirePower: computePower,
+        getEmpireSummary: computeSummary,
+        raidPirateLair(nodeId: string): RaidPirateLairResult {
+          const out = applyRaidPirateLair(empire, nodeId, fleetPower);
+          if (!out.ok) return { ok: false, reason: out.reason };
+          empire = out.empire;
+          return { ok: true, node: out.node, req: out.req };
+        },
+        conquerCityState(nodeId: string): ConquerCityStateResult {
+          const out = applyConquerCityState(empire, nodeId, fleetPower);
+          if (!out.ok) return { ok: false, reason: out.reason };
+          empire = out.empire;
+          return { ok: true, node: out.node, req: out.req };
+        },
+        allyCityState(nodeId: string): AllyCityStateResult {
+          const out = applyAllyCityState(empire, nodeId, diplomacy);
+          if (!out.ok) return { ok: false, reason: out.reason };
+          empire = out.empire;
+          return { ok: true, node: out.node, req: out.req };
+        },
+        foundColony(nodeId: string): ColonizeIslandResult {
+          const out = applyFoundColony(empire, nodeId, ledger.day, 'LC-COL');
+          if (!out.ok) return { ok: false, reason: out.reason };
+          empire = out.empire;
+          return { ok: true, node: out.node, cost: out.cost, colonySeed: out.colonySeed };
+        },
+        switchIsland(nodeId: string): SwitchIslandResult {
+          empire = { ...empire, activeIslandId: nodeId };
+          return { ok: true, nodeId, alreadyActive: false };
+        },
+      } as unknown as CharterBridge;
+
+      const modal = createCharterSeaChartModal({
+        root: dom.root,
+        getBridge: () => bridge,
+        onStrategyAction: (action, node) => strategyEvents.push(`${action}:${node.id}`),
+        onIslandSwitched: (id) => switched.push(id),
+        onToast: () => {},
+      });
+      modal.open();
+
+      expect(dom.findByAttr(modal.modalEl, 'data-sea-fleet-power', 'true')[0]!.textContent).toContain('90');
+      expect(dom.findByAttr(modal.modalEl, 'data-sea-diplomacy', 'true')[0]!.textContent).toContain('80');
+
+      const pirateNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'pirate_lair')!;
+      const cityNodes = empire.chart.nodes.filter((n) => n.explored && n.kind === 'city_state');
+      const fertileNode = empire.chart.nodes.find((n) => n.ring === 1 && n.kind === 'fertile_island')!;
+
+      // Raid pirate lair
+      dom.findByAttr(modal.modalEl, 'data-sea-node', pirateNode.id)[0]!.click();
+      dom.findByAttr(modal.modalEl, 'data-sea-raid-lair', pirateNode.id)[0]!.click();
+      expect(empire.nodeStates[pirateNode.id]).toBe('pirate_cleared');
+
+      // Ally first city-state & conquer second city-state
+      dom.findByAttr(modal.modalEl, 'data-sea-node', cityNodes[0]!.id)[0]!.click();
+      dom.findByAttr(modal.modalEl, 'data-sea-ally', cityNodes[0]!.id)[0]!.click();
+      expect(empire.nodeStates[cityNodes[0]!.id]).toBe('allied');
+
+      dom.findByAttr(modal.modalEl, 'data-sea-node', cityNodes[1]!.id)[0]!.click();
+      dom.findByAttr(modal.modalEl, 'data-sea-conquer', cityNodes[1]!.id)[0]!.click();
+      expect(empire.nodeStates[cityNodes[1]!.id]).toBe('vassal');
+
+      // Found colony on fertile island & sail to it
+      dom.findByAttr(modal.modalEl, 'data-sea-node', fertileNode.id)[0]!.click();
+      dom.findByAttr(modal.modalEl, 'data-sea-colonize', fertileNode.id)[0]!.click();
+      expect(empire.nodeStates[fertileNode.id]).toBe('colonized');
+
+      // Island switch button appears in top islands strip & inspector
+      const switchBtn = dom.findByAttr(modal.modalEl, 'data-sea-island-switch', fertileNode.id)[0]!;
+      switchBtn.click();
+      expect(switched).toEqual([fertileNode.id]);
+      expect(empire.activeIslandId).toBe(fertileNode.id);
+      expect(modal.hasOpenModal()).toBe(false);
+      expect(strategyEvents).toEqual([
+        `raid:${pirateNode.id}`,
+        `ally:${cityNodes[0]!.id}`,
+        `conquer:${cityNodes[1]!.id}`,
+        `colonize:${fertileNode.id}`,
+      ]);
+      expect(dom.totalInnerHtmlWrites(modal.modalEl)).toBe(0);
 
       modal.dispose();
     } finally {

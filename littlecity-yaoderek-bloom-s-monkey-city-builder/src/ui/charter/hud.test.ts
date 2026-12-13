@@ -306,6 +306,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       const guidedGoals: string[] = [];
       let stewardChangedCalls = 0;
       let upgradesChangedCalls = 0;
+      let seaChartToggles = 0;
 
       const hud = createCharterHud({
         root: dom.root,
@@ -325,6 +326,9 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
         },
         onUpgradesChanged() {
           upgradesChangedCalls++;
+        },
+        onToggleSeaChart() {
+          seaChartToggles++;
         },
         onToast() {},
       });
@@ -377,6 +381,15 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       expect(findByAttr(hud.topEl, 'data-charter-rate', 'provisions')).not.toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-rate', 'materials')).not.toBeNull();
       expect(findByAttr(hud.topEl, 'data-charter-rate', 'florins')).not.toBeNull();
+      const islandBtn = findByAttr(hud.topEl, 'data-charter-island', 'true') as {
+        getAttribute(k: string): string | null;
+        textContent: string;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(islandBtn).not.toBeNull();
+      expect(islandBtn?.getAttribute('data-charter-island-id')).toBe('ring-0-0');
+      islandBtn?.listeners.get('click')?.[0]?.({});
+      expect(seaChartToggles).toBe(1);
 
       // Clicking Population & Defense pills opens resource encyclopedia with zero innerHTML
       popBtn?.listeners.get('click')?.[0]?.({});

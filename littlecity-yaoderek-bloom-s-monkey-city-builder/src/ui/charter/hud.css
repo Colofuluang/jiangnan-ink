@@ -13,7 +13,7 @@
   justify-content: center;
   gap: 2px;
   padding: 2px 4px;
-  max-width: calc(100vw - 280px);
+  max-width: calc(100vw - 240px);
   scrollbar-width: none;
 }
 .lc-charter-top::-webkit-scrollbar {
@@ -24,11 +24,11 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 1.5px 4px;
+  padding: 1px 3.5px;
   border-radius: 10px 8px 11px 9px / 9px 11px 8px 10px;
   background: var(--lc-soft);
   white-space: nowrap;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
 }
 
@@ -43,7 +43,7 @@
 }
 
 .lc-charter-rate {
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 700;
   opacity: 0.78;
 }
@@ -82,8 +82,8 @@
 }
 
 .lc-charter-top .lc-charter-btn {
-  font-size: 9.5px;
-  padding: 1.5px 4px;
+  font-size: 9px;
+  padding: 1px 3.5px;
 }
 
 .lc-charter-btn:hover:not(:disabled) {
@@ -399,7 +399,7 @@
   border: 1px solid transparent;
   color: inherit;
   font: inherit;
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -415,7 +415,7 @@
 
 .lc-charter-res-card {
   position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 44px));
+  top: max(58px, calc(env(safe-area-inset-top) + 48px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
@@ -461,7 +461,7 @@
 .lc-charter-upgrades-card,
 .lc-charter-blessings-card {
   position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 44px));
+  top: max(58px, calc(env(safe-area-inset-top) + 48px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
@@ -1424,4 +1424,92 @@
 .lc-sea-explore-btn {
   padding: 6px 12px;
   font-size: 11.5px;
+}
+
+.lc-charter-island-pill {
+  background: rgba(255, 217, 110, 0.36);
+  border-color: var(--lc-ink);
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lc-sea-power-strip,
+.lc-sea-islands-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(255, 250, 236, 0.72);
+  border: 1.2px solid rgba(58, 42, 28, 0.35);
+}
+
+.lc-sea-power-badge {
+  background: rgba(229, 107, 88, 0.18);
+}
+
+.lc-sea-dip-badge {
+  background: rgba(120, 178, 214, 0.28);
+}
+
+.lc-sea-bonuses-text {
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.lc-sea-empire-total {
+  font-size: 11px;
+  font-weight: 800;
+  margin-right: 4px;
+}
+
+.lc-sea-island-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lc-sea-island-btn {
+  font-size: 10px;
+  padding: 2px 6px;
+}
+
+.lc-sea-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lc-sea-strategy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lc-sea-node-active-ring {
+  fill: none;
+  stroke: #246336;
+  stroke-width: 2.2;
+}
+
+.lc-sea-node.lc-status-pirate_cleared .lc-sea-node-seal {
+  fill: #c9d7c5;
+  opacity: 0.88;
+}
+
+.lc-sea-node.lc-status-vassal .lc-sea-node-seal {
+  fill: #e8b36b;
+}
+
+.lc-sea-node.lc-status-allied .lc-sea-node-seal {
+  fill: #7fc4e8;
+}
+
+.lc-sea-node.lc-status-colonized .lc-sea-node-seal {
+  fill: #72c484;
 }

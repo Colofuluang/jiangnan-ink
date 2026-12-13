@@ -18,7 +18,9 @@ import { raidsOf } from '@/life/raid/raids';
 import { createSignals } from '@/life/signals';
 import { RAID } from '@/style/raid';
 import { packRuin } from '@/world/damage';
+import { MOTHER_ISLAND_NODE_ID } from '@/world/empire';
 import { createInitialLedger } from '@/world/ledger';
+import { encodeTown } from '@/world/save';
 import { applyEdit } from '@/world/world';
 
 function makeFakeStage(): LifeStage {
@@ -1477,5 +1479,261 @@ describe('Sea Chart runtime exploration & sandbox isolation', () => {
     expect(bridge.getSeaChart!().maxGeneratedRing).toBe(1);
 
     economySystem.dispose?.(state, { stage, signals, seed: 303 });
+  });
+
+  test('executes pirate lair raids, city-state conquest/alliance dawn yields & escort defense, multi-island switching, and sandbox isolation', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(409);
+
+    // Mother Island with a marble keep, watchtower, 3x3 plaza + stalls, and houses
+    const motherBase = townOf((b) => {
+      for (let x = 12; x <= 14; x++) {
+        for (let z = 12; z <= 14; z++) b.plaza(x, z);
+      }
+      b.house(18, 15, { floors: 2 });
+      b.house(21, 15, { floors: 2 });
+      b.path(11, 15, 22, 15);
+    });
+    let motherWorld = motherBase.world;
+    for (const [x, y, z, kind] of [
+      [11, 1, 13, 'stall'],
+      [15, 1, 13, 'stall'],
+      [12, 1, 11, 'stall'],
+      [14, 1, 11, 'stall'],
+      [18, 1, 12, 'tower'],
+      [20, 1, 12, 'tower'],
+      [22, 1, 12, 'marble'],
+      [23, 1, 12, 'marble'],
+      [22, 1, 13, 'marble'],
+      [23, 1, 13, 'marble'],
+      [22, 2, 12, 'marble'],
+      [23, 2, 12, 'marble'],
+      [22, 2, 13, 'marble'],
+      [23, 2, 13, 'marble'],
+    ] as const) {
+      motherWorld = applyEdit(motherWorld, motherBase.terrain, {
+        type: 'placeBlock',
+        cell: key(x, y, z),
+        kind,
+        color: 0,
+        from: null,
+      });
+    }
+    const motherTown = resolved(motherWorld, motherBase.terrain);
+    const colonyBase = townOf((b) => {
+      for (let i = 0; i < 6; i++) {
+        b.put('tree', 15 + i, 15);
+      }
+      b.garden(15, 17);
+      b.garden(16, 17);
+      b.garden(17, 17);
+      b.garden(18, 17);
+    });
+
+    const state = economySystem.create({ stage, signals, seed: 409 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    // Sandbox rejects all Step 20 strategic & island actions silently
+    expect(bridge.raidPirateLair!('ring-1-0')).toEqual({ ok: false, reason: 'inactive' });
+    expect(bridge.conquerCityState!('ring-1-0')).toEqual({ ok: false, reason: 'inactive' });
+    expect(bridge.allyCityState!('ring-1-0')).toEqual({ ok: false, reason: 'inactive' });
+    expect(bridge.foundColony!('ring-1-0')).toEqual({ ok: false, reason: 'inactive' });
+    expect(bridge.switchIsland!(MOTHER_ISLAND_NODE_ID)).toEqual({ ok: false, reason: 'inactive' });
+    expect(notices).toEqual([]);
+
+    // Enter Charter mode & sync Mother Island
+    bridge.setMode('charter');
+    bridge.loadLedger({
+      ...createInitialLedger('charter', 60),
+      provisions: 60,
+      materials: 30,
+      florins: 200,
+      upgrades: { district: 1, workshop: 1, artillery: 2 },
+      blessings: ['twin_volley'],
+    });
+    economySystem.sync?.(state, { shape: motherTown.shape, dressing: motherTown.dressing }, null, {
+      stage,
+      signals,
+      seed: 409,
+    });
+
+    let activeIslandTownCode = encodeTown(motherTown.shape.world);
+    const loadedPayloads: Array<{ nodeId: string; isNew: boolean; seed: number }> = [];
+    bridge.connectWorldHooks({
+      exportCurrentIsland: () => ({ townCode: activeIslandTownCode }),
+      createColonyTownCode: () => encodeTown(colonyBase.world),
+      loadIslandWorld: (payload) => {
+        loadedPayloads.push({ nodeId: payload.nodeId, isNew: payload.isNew, seed: payload.seed });
+        if (payload.nodeId === MOTHER_ISLAND_NODE_ID) {
+          activeIslandTownCode = encodeTown(motherTown.shape.world);
+          economySystem.sync?.(
+            state,
+            { shape: motherTown.shape, dressing: motherTown.dressing },
+            null,
+            { stage, signals, seed: 409 },
+          );
+        } else {
+          activeIslandTownCode = encodeTown(colonyBase.world);
+          economySystem.sync?.(
+            state,
+            { shape: colonyBase.shape, dressing: colonyBase.dressing },
+            null,
+            { stage, signals, seed: payload.seed },
+          );
+        }
+        return true;
+      },
+    });
+
+    // Explore all Ring 1 nodes & find one of each kind
+    const chart0 = bridge.getSeaChart!();
+    for (const n of chart0.nodes.filter((x) => x.ring === 1)) {
+      expect(bridge.exploreSeaNode!(n.id).ok).toBe(true);
+    }
+    const exploredNodes = bridge.getSeaChart!().nodes.filter((n) => n.ring === 1);
+    const pirateNode = exploredNodes.find((n) => n.kind === 'pirate_lair')!;
+    const cityNode = exploredNodes.find((n) => n.kind === 'city_state')!;
+    const fertileNode = exploredNodes.find((n) => n.kind === 'fertile_island')!;
+
+    const powerBefore = bridge.getEmpirePower!();
+    expect(powerBefore.fleetPower).toBeGreaterThanOrEqual(45);
+    expect(powerBefore.diplomacy).toBeGreaterThanOrEqual(15);
+
+    // 1. Raid Pirate Lair -> gains loot & enables raid suppression
+    const matBeforeRaid = bridge.getState().materials;
+    const flBeforeRaid = bridge.getState().florins;
+    const raidLairRes = bridge.raidPirateLair!(pirateNode.id);
+    expect(raidLairRes.ok).toBe(true);
+    if (!raidLairRes.ok) return;
+    expect(bridge.getState().florins).toBe(
+      flBeforeRaid - raidLairRes.req.cost.florins + raidLairRes.req.loot.florins,
+    );
+    expect(bridge.getState().materials).toBeGreaterThan(matBeforeRaid);
+    expect(bridge.getEmpirePower!().raidSuppression).toBeGreaterThan(0);
+    expect(notices.some((n) => n.kind === 'pirate_lair_cleared')).toBe(true);
+
+    // Suppression reduces incoming wave raider count
+    const raids = raidsOf(stage);
+    raids.dressing = motherTown.dressing;
+    let spawnedRaiders = 0;
+    raids.start = () => {
+      raids.current = {
+        n: 1,
+        beat: 'ashore',
+        t: 0,
+        burnWant: 10,
+        burnt: 0,
+        lead: { x: 4, z: 24 },
+        focus: () => ({ x: 4, y: 0.4, z: 24 }),
+        applyWaveConfig(opts: { raiderCount: number }) {
+          spawnedRaiders = opts.raiderCount;
+        },
+      } as unknown as Raid;
+      return null;
+    };
+
+    // 2. Ally with City-State -> activates ally escort & high-margin trade
+    bridge.loadLedger({ ...bridge.getState(), florins: 100, provisions: 40 });
+    const allyRes = bridge.allyCityState!(cityNode.id);
+    expect(allyRes.ok).toBe(true);
+    expect(bridge.getEmpirePower!().allyEscortReduction).toBeGreaterThan(0);
+    expect(notices.some((n) => n.kind === 'city_state_allied')).toBe(true);
+
+    // Launching raid wave applies pirate suppression (fewer than base 6 raiders) & ally escort arson protection
+    expect(bridge.ringRaidBell!()).toBe(true);
+    expect(spawnedRaiders).toBeLessThan(6);
+    economySystem.update(state, 0.2, signals, { stage, signals, seed: 409 });
+    expect(raids.current!.burnt).toBeGreaterThan(0);
+    expect(raids.current!.t).toBeGreaterThan(0);
+    raids.current = null;
+
+    // 3. Found Colony & switch to Colony 2 -> shared treasury & blessings preserved, colony zones isolated, power preserved!
+    bridge.loadLedger({ ...bridge.getState(), florins: 100, provisions: 40, materials: 40 });
+    expect(bridge.paintZones([columnIndex(12, 12)], 'residential')).toBe(true);
+    const foundRes = bridge.foundColony!(fertileNode.id);
+    expect(foundRes.ok).toBe(true);
+    expect(notices.some((n) => n.kind === 'colony_founded')).toBe(true);
+
+    const switchToColony = bridge.switchIsland!(fertileNode.id);
+    expect(switchToColony).toEqual({ ok: true, nodeId: fertileNode.id, alreadyActive: false });
+    expect(loadedPayloads[0]?.nodeId).toBe(fertileNode.id);
+    expect(bridge.getState().blessings).toEqual(['twin_volley']);
+    // Colony starts with empty zones while Mother Island's residential zone is preserved
+    expect(bridge.getZones()).toEqual({ residential: [], agro: [] });
+    // Fleet Power & Diplomacy do NOT drop while visiting an unfortified resource colony
+    const powerOnColony = bridge.getEmpirePower!();
+    expect(powerOnColony.fleetPower).toBe(powerBefore.fleetPower);
+    expect(powerOnColony.diplomacy).toBeGreaterThanOrEqual(powerBefore.diplomacy);
+
+    // Visiting an empty frontier colony must NOT trigger defeat_depopulated when another island has citizens
+    const prevEmpireSnap = bridge.getEmpireState!();
+    bridge.loadLedger({ ...bridge.getState(), peakedPopulation: 20 });
+    bridge.loadEmpireState!({
+      ...prevEmpireSnap,
+      islands: {
+        ...prevEmpireSnap.islands,
+        [MOTHER_ISLAND_NODE_ID]: { ...prevEmpireSnap.islands[MOTHER_ISLAND_NODE_ID]!, population: 12 },
+      },
+    });
+    expect(bridge.getOutcome()).toBe('playing');
+    bridge.loadEmpireState!(prevEmpireSnap);
+    bridge.loadLedger({ ...bridge.getState(), peakedPopulation: 0 });
+
+    // Paint agro zone on colony, then switch back to Mother Island -> Mother zones restored, Colony snapshot kept
+    expect(bridge.paintZones([columnIndex(15, 17)], 'agro')).toBe(true);
+    const switchHome = bridge.switchIsland!(MOTHER_ISLAND_NODE_ID);
+    expect(switchHome).toEqual({ ok: true, nodeId: MOTHER_ISLAND_NODE_ID, alreadyActive: false });
+    expect(bridge.getZones()).toEqual({ residential: [columnIndex(12, 12)], agro: [] });
+
+    // Cross-island summary aggregates Mother Island + Colony 2 local net + ally trade once (no double global supply/upkeep)
+    const empireSummary = bridge.getEmpireSummary!();
+    expect(empireSummary.islandCount).toBe(2);
+    expect(empireSummary.islands.find((i) => i.nodeId === fertileNode.id)?.dailyNet).toEqual({
+      foodNet: 2, // 4 gardens -> +2 food
+      timberNet: 2, // 6 trees -> +2 timber
+      florinsNet: 0,
+    });
+    expect(empireSummary.empireTotalNet.foodNet).toBe(
+      empireSummary.islandNetSum.foodNet + powerOnColony.dailyAllianceTrade.provisions,
+    );
+
+    // Dawn settles off-screen Colony 2 yields (+2 food, +2 timber) + Allied City-State trade route yields!
+    bridge.loadLedger({ ...bridge.getState(), provisions: 20, materials: 20, florins: 40 });
+    const flBeforeDawn = bridge.getState().florins;
+    const foodBeforeDawn = bridge.getState().provisions;
+    const matBeforeDawn = bridge.getState().materials;
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 409 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 409 });
+
+    // Off-screen colony (+2 food) + allied trade (+provisions) added before dawn consumption
+    expect(bridge.getState().provisions).toBeGreaterThan(foodBeforeDawn);
+    expect(bridge.getState().materials).toBeGreaterThanOrEqual(matBeforeDawn + 2);
+    expect(bridge.getState().florins).toBeGreaterThan(flBeforeDawn);
+    expect(notices.some((n) => n.kind === 'empire_tribute')).toBe(true);
+
+    // 4. Test conquering a second Ring 2 City-State (vassal daily tribute)
+    const ring2City = bridge
+      .getSeaChart!()
+      .nodes.find((n) => n.ring === 2 && n.kind === 'city_state')!;
+    expect(bridge.exploreSeaNode!(ring2City.id).ok).toBe(true);
+    bridge.loadLedger({
+      ...bridge.getState(),
+      florins: 200,
+      provisions: 200,
+      upgrades: { district: 1, workshop: 1, artillery: 3 },
+    });
+    const conqRes = bridge.conquerCityState!(ring2City.id);
+    expect(conqRes).toMatchObject({ ok: true });
+    expect(bridge.getEmpirePower!().vassalCityStates).toBe(1);
+    expect(bridge.getEmpirePower!().dailyTribute.florins).toBeGreaterThan(0);
+    expect(notices.some((n) => n.kind === 'city_state_conquered')).toBe(true);
+
+    economySystem.dispose?.(state, { stage, signals, seed: 409 });
   });
 });
