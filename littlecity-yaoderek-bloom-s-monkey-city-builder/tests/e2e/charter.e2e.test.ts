@@ -417,23 +417,29 @@ describe('Little Harbor Charter E2E', () => {
     await page.waitForSelector('[data-charter-res="defense"]', { state: 'visible' });
     expect(await page.getAttribute('[data-charter-res="defense"]', 'data-charter-defense-level')).toBe('none');
 
-    // Verify top Charter bar does not overlap top-left or top-right corner buttons at 1280px,
-    // the Old-Town Upgrades button is not clipped horizontally, and the menu sits above the zone bar
+    // Verify single-row top Charter bar does not overlap corner buttons at 1280px,
+    // the ring-bell button is not clipped horizontally, the menu sits above the zone bar,
+    // and bottom zone bar sits cleanly above the build tray
     const overlap = await page.evaluate(() => {
       const top = document.querySelector('[data-ui="charter-top"]')?.getBoundingClientRect();
       const left = document.querySelector('.lc-corner-left')?.getBoundingClientRect();
       const right = document.querySelector('.lc-corner-right')?.getBoundingClientRect();
-      const upgrades = document.querySelector('[data-charter-upgrades="true"]')?.getBoundingClientRect();
+      const bell = document.querySelector('[data-charter-ring-bell="true"]')?.getBoundingClientRect();
+      const affairs = document.querySelector('[data-charter-affairs="true"]')?.getBoundingClientRect();
       const menu = document.querySelector('[data-ui="menu"]');
       const zones = document.querySelector('[data-ui="charter-zones"]');
-      if (!top || !left || !right || !upgrades || !menu || !zones) return true;
+      const zonesRect = zones?.getBoundingClientRect();
+      const trayRect = document.querySelector('.lc-tray')?.getBoundingClientRect();
+      if (!top || !left || !right || !bell || !affairs || !menu || !zones || !zonesRect || !trayRect) return true;
       const menuZ = Number(getComputedStyle(menu).zIndex) || 0;
       const zonesZ = Number(getComputedStyle(zones).zIndex) || 0;
       return (
+        top.height > 46 ||
         top.left < left.right ||
         top.right > right.left ||
-        upgrades.right > top.right + 1 ||
-        zonesZ >= menuZ
+        bell.right > top.right + 1 ||
+        zonesZ >= menuZ ||
+        zonesRect.bottom > trayRect.top + 1
       );
     });
     expect(overlap).toBe(false);
@@ -545,7 +551,8 @@ describe('Little Harbor Charter E2E', () => {
       () => (window as unknown as CharterWindow).__lcCharter!.getState(),
     );
 
-    await page.click('[data-charter-decrees="true"]');
+    await page.click('[data-charter-affairs="true"]');
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'visible' });
     await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'visible' });
 
     // Timber Ship: 10 florins -> +16 timber (20 -> 10 florins, 45 -> 61 timber)
@@ -574,8 +581,9 @@ describe('Little Harbor Charter E2E', () => {
     }, initial.prosperity);
     expect(await page.isDisabled('[data-charter-decree="festival"]')).toBe(true);
 
-    // Esc closes Trade & Decrees popover first
+    // Esc closes Lord's Affairs drawer first
     await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'hidden' });
     await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'hidden' });
     expect(errors).toEqual([]);
   });
@@ -625,8 +633,9 @@ describe('Little Harbor Charter E2E', () => {
     const overlapCards = await page.evaluate(() => {
       const piece = document.querySelector('[data-ui="charter-piece-card"]')?.getBoundingClientRect();
       const draft = document.querySelector('[data-ui="charter-draft"]')?.getBoundingClientRect();
-      if (!piece || !draft) return true;
-      return piece.bottom > draft.top;
+      const zones = document.querySelector('[data-ui="charter-zones"]')?.getBoundingClientRect();
+      if (!piece || !draft || !zones) return true;
+      return piece.bottom > draft.top || draft.bottom > zones.top;
     });
     expect(overlapCards).toBe(false);
 
@@ -646,10 +655,11 @@ describe('Little Harbor Charter E2E', () => {
       c.loadLedger({ ...c.getState(), chapter: 2 });
     });
 
-    // Open Steward card & verify mutually exclusive with Trade & Decrees
-    await page.click('[data-charter-decrees="true"]');
+    // Open Lord's Affairs drawer & switch between Decrees and Steward tabs cleanly
+    await page.click('[data-charter-affairs="true"]');
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'visible' });
     await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'visible' });
-    await page.click('[data-charter-steward="true"]');
+    await page.click('[data-charter-affairs-tab="steward"]');
     await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'visible' });
     await page.waitForSelector('[data-ui="charter-decrees-card"]', { state: 'hidden' });
 
@@ -668,26 +678,28 @@ describe('Little Harbor Charter E2E', () => {
       return Boolean(st?.config.autoFeed && st.config.autoRepel);
     });
 
-    // Reopen Steward card, click Morning Report Locate & Build -> triggers CharterGuide
-    await page.click('[data-charter-steward="true"]');
+    // Reopen Steward tab, click Morning Report Locate & Build -> triggers CharterGuide
+    await page.click('[data-charter-affairs="true"]');
+    await page.click('[data-charter-affairs-tab="steward"]');
     await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'visible' });
     await page.click('[data-charter-steward-guide="true"]');
-    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'hidden' });
     await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'visible' });
 
-    // Reopen Steward card & press Escape -> closes Steward popover cleanly
+    // Reopen drawer & press Escape -> closes Lord's Affairs drawer cleanly
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
-    await page.click('[data-charter-steward="true"]');
-    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'visible' });
+    await page.click('[data-charter-affairs="true"]');
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'visible' });
     await page.keyboard.press('Escape');
-    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'hidden' });
 
     // Switch to Sandbox -> Steward controls completely hidden
     await page.click('[data-ui="menu-button"]');
     await page.click('[data-menu="charter-mode"]');
     await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
-    await page.waitForSelector('[data-ui="charter-steward-card"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-affairs-bar"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'hidden' });
     expect(errors).toEqual([]);
   });
 
@@ -1138,8 +1150,9 @@ describe('Little Harbor Charter E2E', () => {
     });
     expect(housesAfterDawn).toBe(housesBeforeDawn);
 
-    // Open Old-Town Upgrades card, check monument multiplier text, upgrade Workshop Lv.0->1, Esc closes, reload persists
-    await page.click('[data-charter-upgrades="true"]');
+    // Open Old-Town Upgrades tab inside Lord's Affairs drawer, check monument multiplier text, upgrade Workshop Lv.0->1, Esc closes, reload persists
+    await page.click('[data-charter-affairs="true"]');
+    await page.click('[data-charter-affairs-tab="upgrades"]');
     await page.waitForSelector('[data-ui="charter-upgrades-card"]', { state: 'visible' });
     const marketText = await page.textContent('[data-charter-monument="market"]');
     expect(marketText).toContain(String(tierSnapshot.monuments.market.multiplier));
@@ -1237,7 +1250,8 @@ describe('Little Harbor Charter E2E', () => {
     expect(built).toBe(true);
 
     // Upgrade Heavy Artillery Lv.1 so watchtowers also launch heavy cannonballs
-    await page.click('[data-charter-upgrades="true"]');
+    await page.click('[data-charter-affairs="true"]');
+    await page.click('[data-charter-affairs-tab="upgrades"]');
     await page.waitForSelector('[data-ui="charter-upgrades-card"]', { state: 'visible' });
     await page.click('[data-charter-upgrade="artillery"]');
     await page.waitForFunction(
@@ -1389,26 +1403,27 @@ describe('Little Harbor Charter E2E', () => {
     );
     expect(t1).toBe(t0);
 
-    // Esc closes the blessing modal first and reveals the pending blessing pill in top HUD
+    // Esc closes the blessing modal first and reveals the todo badge on Lord's Affairs entry
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
-    await page.waitForSelector('[data-charter-blessing-pending="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-affairs-badge="true"]', { state: 'visible' });
 
-    // Clicking the pending blessing pill reopens the modal
+    // Opening Lord's Affairs -> Relics tab and clicking pending blessing pill reopens the modal
+    await page.click('[data-charter-affairs="true"]');
+    await page.click('[data-charter-affairs-tab="blessings"]');
+    await page.waitForSelector('[data-charter-blessing-pending="true"]', { state: 'visible' });
     await page.click('[data-charter-blessing-pending="true"]');
     await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'visible' });
 
-    // Pick first blessing card -> modal hides, relic badge appears in top HUD
+    // Pick first blessing card -> modal hides, relic appears in Lord's Affairs Relics tab
     const firstPick = cardIds[0]!;
     await page.click(`[data-charter-blessing-pick="${firstPick}"]`);
     await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
+    await page.click('[data-charter-affairs="true"]');
+    await page.click('[data-charter-affairs-tab="blessings"]');
     await page.waitForSelector(`[data-charter-relic="${firstPick}"]`, { state: 'visible' });
-
-    // Click relic badge -> opens Active Relics popover; Esc closes it cleanly
-    await page.click(`[data-charter-relic="${firstPick}"]`);
-    await page.waitForSelector('[data-ui="charter-blessings-card"]', { state: 'visible' });
     await page.keyboard.press('Escape');
-    await page.waitForSelector('[data-ui="charter-blessings-card"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'hidden' });
 
     // Reload page and confirm owned relic & triggered Tier 2 record persist
     await page.reload();
@@ -1416,7 +1431,11 @@ describe('Little Harbor Charter E2E', () => {
       const w = window as unknown as CharterWindow;
       return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
     });
+    await page.click('[data-charter-affairs="true"]');
+    await page.click('[data-charter-affairs-tab="blessings"]');
     await page.waitForSelector(`[data-charter-relic="${firstPick}"]`, { state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-affairs-drawer"]', { state: 'hidden' });
     const afterReload = await page.evaluate(
       () => (window as unknown as CharterWindow).__lcCharter!.getBlessingsStatus!(),
     );
@@ -1453,7 +1472,10 @@ describe('Little Harbor Charter E2E', () => {
     const secondPick = waveCardIds[0]!;
     await page.click(`[data-charter-blessing-pick="${secondPick}"]`);
     await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
+    await page.click('[data-charter-affairs="true"]');
+    await page.click('[data-charter-affairs-tab="blessings"]');
     await page.waitForSelector(`[data-charter-relic="${secondPick}"]`, { state: 'visible' });
+    await page.keyboard.press('Escape');
 
     const loopState = await page.evaluate(() => {
       const c = (window as unknown as CharterWindow).__lcCharter!;
@@ -1493,7 +1515,7 @@ describe('Little Harbor Charter E2E', () => {
   test('infinite fog Sea Chart opens via HUD button or KeyM, reveals outer rings, yields Esc before camera recentre, persists on reload, and hides in Sandbox', async () => {
     const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
 
-    await page.waitForSelector('[data-charter-sea-chart="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-island="true"]', { state: 'visible' });
 
     // Move camera away from home pose to verify Esc closes Sea Chart first without recentring
     const shiftedYaw = await page.evaluate(() => {
@@ -1523,7 +1545,9 @@ describe('Little Harbor Charter E2E', () => {
     expect(camAfterEsc.recentring).toBe(false);
     expect(camAfterEsc.yaw).toBeCloseTo(shiftedYaw, 4);
 
-    // Click top [Sea Chart] button -> opens modal again
+    // Click [Sea Chart] button inside Lord's Affairs drawer -> opens modal again
+    await page.click('[data-charter-affairs="true"]');
+    await page.waitForSelector('[data-charter-sea-chart="true"]', { state: 'visible' });
     await page.click('[data-charter-sea-chart="true"]');
     await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'visible' });
 

@@ -1,0 +1,8 @@
+{
+  "stepId": "step-25",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "PASS",
+  "visualNotes": "构建与测试全通过：npm run typecheck、npm run lint（eslint . --max-warnings 0）、npm run build（1141 modules transformed）、npm test（199 files，2511 passed | 6 skipped）与 E2E（tests/e2e/charter.e2e.test.ts 16/16、phone-start.e2e.test.ts 8/8、length-hint.e2e.test.ts 3/3，共 27/27 passed）均在本轮实测通过。通过 Playwright 无头 Chromium 对 vite preview（http://127.0.0.1:4179）进行桌面端 1280×800（zh/en）、移动端 390×844（zh/en）与自由沙盒模式实机核验及截图审查（consoleErrors 与 networkErrors 均为 []）：1）极简顶栏 [data-ui=\"charter-top\"] 仅保留岛屿徽章、季节天数、4 档倍速与波次摇铃（资源与内政入口数量均已清零），桌面端单行 26px、移动端双行居中均无水平截断（topClip: false）且不碰撞角标、左栏与卷轴；2）左上停靠栏 [data-ui=\"charter-left-dock\"] 与四合一【领主内政】抽屉 [data-ui=\"charter-affairs-drawer\"] 单入口及待办角标正常，4 个页签面板严格互斥切换，海图入口直达且 Esc 优先关闭；3）划区条 [data-ui=\"charter-zones\"] 整合至底部托盘上方，建筑百科浮卡 [data-ui=\"charter-piece-card\"] 与草稿条、引导确认条、颜色/风格弹层及步进器错位避让，全态 0 重叠；4）桌面端与移动端 390×844（zh/en）并发态（charter-raid-alert + pop/fishing 引导条含配方解锁徽章 + 真实海盗场景 banner + toast + tower 步进器）实机几何测量与截图核验均为 0 重叠、0 越界、0 按钮点击遮挡（elementFromPoint 全命中），且 .lc-charter-raid-fx（z-index: 1）位于顶栏与角标之下不压盖按钮；5）沙盒模式（desktop/mobile）下全部 Charter HUD 保持隐藏（charterVisible: []），0 重叠。"
+}

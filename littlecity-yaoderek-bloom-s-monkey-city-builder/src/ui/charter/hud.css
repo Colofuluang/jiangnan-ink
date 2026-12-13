@@ -8,12 +8,13 @@
   z-index: 12;
   box-sizing: border-box;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 2px 4px;
+  gap: 5px;
+  padding: 3px 8px;
   max-width: calc(100vw - 240px);
+  overflow-x: auto;
   scrollbar-width: none;
 }
 .lc-charter-top::-webkit-scrollbar {
@@ -24,12 +25,12 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 1px 3.5px;
+  padding: 2px 6px;
   border-radius: 10px 8px 11px 9px / 9px 11px 8px 10px;
   background: var(--lc-soft);
   white-space: nowrap;
-  font-size: 9px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
 }
 
 .lc-charter-pill.lc-warn {
@@ -58,11 +59,12 @@
   opacity: 1;
 }
 
-.lc-charter-speeds {
+.lc-charter-speeds,
+.lc-charter-wave-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding-left: 3px;
+  gap: 3px;
+  padding-left: 5px;
   border-left: 1px solid var(--lc-soft);
 }
 
@@ -82,8 +84,8 @@
 }
 
 .lc-charter-top .lc-charter-btn {
-  font-size: 9px;
-  padding: 1px 3.5px;
+  font-size: 10px;
+  padding: 2px 5px;
 }
 
 .lc-charter-btn:hover:not(:disabled) {
@@ -105,7 +107,7 @@
 
 .lc-charter-draft {
   position: fixed;
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px);
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 148px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
@@ -162,20 +164,26 @@
 
 .lc-charter-piece-card {
   position: fixed;
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px);
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 148px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 11;
-  width: min(440px, calc(100vw - 24px));
-  padding: 7px 11px;
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 24px));
+  padding: 5px 10px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   pointer-events: none;
 }
 
-.lc-charter-piece-card.lc-above-draft {
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 220px);
+.lc-charter-piece-card.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 148px);
+}
+
+.lc-charter-piece-card.lc-above-draft,
+.lc-charter-piece-card.lc-above-draft.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 262px);
 }
 
 .lc-charter-piece-head {
@@ -186,12 +194,12 @@
 }
 
 .lc-charter-piece-title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
 }
 
 .lc-charter-piece-cost {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 7px;
@@ -201,15 +209,28 @@
 }
 
 .lc-charter-piece-role {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .lc-charter-piece-recipe {
-  font-size: 10.5px;
-  line-height: 1.3;
+  font-size: 10px;
+  line-height: 1.25;
   opacity: 0.8;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.lc-charter-piece-card.lc-compact .lc-charter-piece-role,
+.lc-charter-piece-card.lc-compact .lc-charter-piece-recipe {
+  -webkit-line-clamp: 1;
 }
 
 .lc-charter-recipe {
@@ -229,7 +250,9 @@
 }
 
 .lc-flying .lc-charter-top,
+.lc-flying .lc-charter-left-dock,
 .lc-flying .lc-charter-currency,
+.lc-flying .lc-charter-affairs-bar,
 .lc-flying .lc-charter-draft,
 .lc-flying .lc-charter-scroll {
   display: none;
@@ -423,7 +446,7 @@
   z-index: 26;
 }
 
-.lc-charter-currency {
+.lc-charter-left-dock {
   position: fixed;
   top: max(58px, calc(env(safe-area-inset-top) + 58px));
   left: max(10px, calc(env(safe-area-inset-left) + 10px));
@@ -431,10 +454,62 @@
   box-sizing: border-box;
   width: 242px;
   max-width: calc(100vw - 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lc-charter-currency {
+  box-sizing: border-box;
+  width: 100%;
   padding: 6px 7px;
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.lc-charter-cur-defense {
+  font-size: 11.5px;
+  padding: 2.5px 7px;
+}
+
+.lc-charter-cur-defense.lc-alert {
+  background: rgba(255, 217, 110, 0.55);
+  border-color: var(--lc-ink);
+}
+
+.lc-charter-affairs-bar {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 6px;
+  display: flex;
+}
+
+.lc-charter-affairs-entry {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.lc-charter-affairs-entry.lc-has-todo {
+  border-color: var(--lc-ink);
+  background: rgba(255, 217, 110, 0.24);
+}
+
+.lc-charter-affairs-badge {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--lc-refuse);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: center;
 }
 
 .lc-charter-cur-btn {
@@ -579,22 +654,71 @@
   padding-top: 2px;
 }
 
-.lc-charter-decrees-card,
-.lc-charter-steward-card,
-.lc-charter-upgrades-card,
-.lc-charter-blessings-card {
+.lc-charter-affairs-drawer {
   position: fixed;
-  top: max(58px, calc(env(safe-area-inset-top) + 48px));
-  left: 50%;
-  transform: translateX(-50%);
+  top: max(58px, calc(env(safe-area-inset-top) + 58px));
+  left: max(262px, calc(env(safe-area-inset-left) + 262px));
   z-index: 25;
-  width: min(430px, calc(100vw - 24px));
-  max-height: calc(100vh - 120px);
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 274px));
+  max-height: calc(100vh - 140px);
   overflow-y: auto;
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.lc-charter-affairs-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lc-charter-affairs-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.lc-charter-affairs-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 5px;
+  font-size: 10.5px;
+}
+
+.lc-charter-affairs-tab[aria-selected='true'] {
+  background: var(--lc-pick);
+}
+
+.lc-charter-tab-badge {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--lc-refuse);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.lc-charter-affairs-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.lc-charter-affairs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lc-charter-panel-sub {
+  font-size: 11.5px;
+  font-weight: 800;
+  opacity: 0.78;
 }
 
 .lc-charter-upgrades-upkeep {
@@ -980,11 +1104,30 @@
   gap: 6px;
 }
 
+.lc-ui:has([data-ui='charter-raid-alert']:not([hidden])) .lc-charter-guide-banner {
+  top: max(92px, calc(env(safe-area-inset-top) + 82px));
+}
+
+/* Charter mode feedback toasts & scene banners: stay clear of the top pill, raid alert, and guide bar. */
+.lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-toasts {
+  top: max(46px, calc(env(safe-area-inset-top) + 46px));
+  z-index: 15;
+}
+
+.lc-ui:has([data-ui='charter-top']:not([hidden])):has([data-ui='charter-raid-alert']:not([hidden])) .lc-toasts {
+  top: max(92px, calc(env(safe-area-inset-top) + 92px));
+}
+
+.lc-ui:has([data-ui='charter-top']:not([hidden])):has([data-ui='charter-guide-banner']:not([hidden])) .lc-toasts {
+  top: max(154px, calc(env(safe-area-inset-top) + 154px));
+}
+
+.lc-ui:has([data-ui='charter-top']:not([hidden])):has([data-ui='charter-raid-alert']:not([hidden])):has([data-ui='charter-guide-banner']:not([hidden])) .lc-toasts {
+  top: max(194px, calc(env(safe-area-inset-top) + 194px));
+}
+
 .lc-flying .lc-charter-res-card,
-.lc-flying .lc-charter-decrees-card,
-.lc-flying .lc-charter-steward-card,
-.lc-flying .lc-charter-upgrades-card,
-.lc-flying .lc-charter-blessings-card,
+.lc-flying .lc-charter-affairs-drawer,
 .lc-flying .lc-charter-sea-chart-backdrop,
 .lc-flying .lc-charter-piece-card,
 .lc-flying .lc-charter-raid-alert,
@@ -1005,7 +1148,7 @@
 .lc-charter-raid-fx {
   position: fixed;
   inset: 0;
-  z-index: 13;
+  z-index: 1;
   pointer-events: none;
   overflow: hidden;
 }
@@ -1107,14 +1250,77 @@
 
 .lc-charter-zones {
   position: fixed;
-  top: max(230px, calc(env(safe-area-inset-top) + 230px));
-  left: max(10px, env(safe-area-inset-left));
-  z-index: 3;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  padding: 6px 7px;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+}
+
+.lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-tray {
+  z-index: 2;
+}
+.lc-charter-zones::-webkit-scrollbar {
+  display: none;
+}
+
+/* Charter tray popups & floating bars: clear the bottom zone bar and avoid overlapping each other. */
+.lc-ui:has([data-ui='charter-zones']:not([hidden])) .lc-step-hint {
+  bottom: calc(100% + 40px);
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])) .lc-swatches {
+  bottom: calc(100% + 44px);
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])) .lc-styles {
+  bottom: 142px !important;
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden]), .lc-styles:not([hidden])) .lc-step-hint {
+  display: none;
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-draft,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 188px);
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card.lc-above-draft,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 302px);
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-draft,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 206px);
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card.lc-above-draft,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 320px);
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-draft,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 230px);
+}
+
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card.lc-above-draft,
+.lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 344px);
 }
 
 .lc-charter-zone-title {
@@ -1162,75 +1368,320 @@
     left: calc(70px + env(safe-area-inset-left));
   }
   .lc-charter-top {
-    top: max(68px, calc(env(safe-area-inset-top) + 68px));
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
+    top: max(66px, calc(env(safe-area-inset-top) + 66px));
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow-x: visible;
+    width: max-content;
     max-width: calc(100vw - 16px);
-    padding: 4px 8px;
-    gap: 6px;
+    padding: 2px 6px;
+    gap: 2px 5px;
   }
-  .lc-charter-currency {
-    top: max(104px, calc(env(safe-area-inset-top) + 104px));
+  .lc-charter-top .lc-charter-pill {
+    padding: 1.5px 5px;
+    font-size: 10px;
+  }
+  .lc-charter-top .lc-charter-btn {
+    padding: 1.5px 4px;
+    font-size: 9.5px;
+  }
+  .lc-charter-top > * {
+    flex-shrink: 0;
+  }
+  .lc-charter-top .lc-charter-island-pill {
+    max-width: 112px;
+  }
+  .lc-charter-top .lc-charter-speeds,
+  .lc-charter-top .lc-charter-wave-group {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .lc-charter-left-dock {
+    top: max(112px, calc(env(safe-area-inset-top) + 112px));
     left: max(8px, env(safe-area-inset-left));
-    width: min(228px, calc(100vw - 16px));
-    padding: 4px 6px;
+    width: min(176px, calc(50vw - 12px));
     gap: 2px;
   }
+  .lc-charter-currency {
+    padding: 2.5px 4px;
+    gap: 1.5px;
+  }
+  .lc-charter-res-icon {
+    width: 14px;
+    height: 14px;
+  }
   .lc-charter-cur-btn {
-    padding: 2px 5px;
+    padding: 2px 4px;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+  .lc-charter-cur-name {
+    font-size: 10px;
+  }
+  .lc-charter-cur-val {
+    font-size: 11px;
+  }
+  .lc-charter-currency .lc-charter-rate {
+    font-size: 9.5px;
+  }
+  .lc-charter-cur-defense {
+    font-size: 10px;
+    padding: 2px 4px;
   }
   .lc-charter-cur-tier {
-    padding: 2px 6px;
+    padding: 2px 5px;
+    font-size: 10px;
+  }
+  .lc-charter-affairs-bar {
+    padding: 3px 4px;
+  }
+  .lc-charter-affairs-entry {
+    padding: 3.5px 6px;
+    font-size: 10.5px;
   }
   .lc-charter-res-card {
     top: auto;
-    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 132px);
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 168px);
     left: max(8px, env(safe-area-inset-left));
     width: calc(100vw - 16px);
-    max-height: min(222px, calc(100dvh - 410px));
+    max-height: min(240px, calc(100dvh - 480px));
     padding: 8px 10px;
     gap: 5px;
   }
-  .lc-charter-decrees-card,
-  .lc-charter-steward-card,
-  .lc-charter-upgrades-card,
-  .lc-charter-blessings-card {
-    top: max(104px, calc(env(safe-area-inset-top) + 104px));
+  .lc-charter-affairs-drawer {
+    top: auto;
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 168px);
+    left: max(8px, env(safe-area-inset-left));
+    width: calc(100vw - 16px);
+    max-height: min(300px, calc(100dvh - 480px));
+    padding: 8px 10px;
+  }
+  .lc-ui:has([data-ui='charter-affairs-drawer']:not([hidden]), [data-ui='charter-resource-card']:not([hidden])) :is(.lc-charter-piece-card, .lc-charter-draft, .lc-charter-guide-banner, .lc-charter-raid-alert, .lc-step-hint) {
+    display: none;
+  }
+  .lc-ui:has([data-ui='charter-affairs-drawer']:not([hidden]), [data-ui='charter-resource-card']:not([hidden])):has(.lc-stepper:not([hidden])) :is(.lc-charter-affairs-drawer, .lc-charter-res-card) {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 232px);
+    max-height: min(290px, calc(100dvh - 548px));
+  }
+  .lc-charter-affairs-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .lc-charter-blessing-cards {
     grid-template-columns: 1fr;
   }
   .lc-charter-raid-alert {
-    top: max(104px, calc(env(safe-area-inset-top) + 104px));
+    top: max(282px, calc(env(safe-area-inset-top) + 282px));
+    box-sizing: border-box;
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    padding: 3px 7px;
+    gap: 3px 5px;
+  }
+  .lc-charter-raid-alert .lc-charter-raid-text {
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+  .lc-charter-raid-alert .lc-charter-btn {
+    font-size: 9.5px;
+    padding: 1.5px 5px;
   }
   .lc-charter-guide-banner {
-    top: max(104px, calc(env(safe-area-inset-top) + 104px));
+    top: max(282px, calc(env(safe-area-inset-top) + 282px));
+    box-sizing: border-box;
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    padding: 4px 7px;
+    gap: 2px;
+    font-size: 10.5px;
+  }
+  .lc-charter-guide-banner .lc-charter-guide-row {
+    gap: 3px 5px;
+  }
+  .lc-charter-guide-banner .lc-charter-guide-text {
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+  .lc-charter-guide-banner .lc-charter-guide-actions {
+    gap: 4px;
+  }
+  .lc-charter-guide-banner .lc-charter-guide-actions .lc-charter-btn {
+    font-size: 9.5px;
+    padding: 1.5px 5px;
+  }
+  .lc-charter-guide-banner .lc-charter-guide-metrics {
+    padding-top: 2px;
+    gap: 3px;
+  }
+  .lc-charter-guide-banner .lc-charter-guide-cost,
+  .lc-charter-guide-banner .lc-charter-projected-badge {
+    font-size: 9.5px;
+    padding: 1px 4px;
+  }
+  .lc-charter-guide-banner .lc-charter-guide-tip {
+    font-size: 9.5px;
+    line-height: 1.2;
+  }
+  .lc-ui:has([data-ui='charter-raid-alert']:not([hidden])) .lc-charter-guide-banner {
+    top: max(328px, calc(env(safe-area-inset-top) + 328px));
+  }
+  .lc-ui:is(:has([data-ui='charter-raid-alert']:not([hidden])), :has(.lc-toasts [data-ui])) .lc-charter-guide-banner .lc-charter-guide-tip {
+    display: none;
+  }
+  .lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-toasts {
+    top: max(282px, calc(env(safe-area-inset-top) + 282px));
+    max-width: calc(100vw - 16px);
+    gap: 4px;
+  }
+  .lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-toast {
+    padding: 4px 10px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  .lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-banner {
+    padding: 4px 9px;
+    gap: 4px 7px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  .lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-banner .lc-text-btn {
+    min-height: 30px;
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  .lc-ui:has([data-ui='charter-top']:not([hidden])):has([data-ui='charter-raid-alert']:not([hidden])) .lc-toasts {
+    top: max(328px, calc(env(safe-area-inset-top) + 328px));
+  }
+  .lc-ui:has([data-ui='charter-top']:not([hidden])):has([data-ui='charter-guide-banner']:not([hidden])) .lc-toasts {
+    top: max(420px, calc(env(safe-area-inset-top) + 420px));
+  }
+  .lc-ui:has([data-ui='charter-top']:not([hidden])):has([data-ui='charter-raid-alert']:not([hidden])):has([data-ui='charter-guide-banner']:not([hidden])) .lc-toasts {
+    top: max(446px, calc(env(safe-area-inset-top) + 446px));
+  }
+  .lc-ui:has([data-ui='charter-guide-banner']:not([hidden])):has(.lc-toasts [data-ui]) :is(.lc-step-hint, .lc-charter-piece-card) {
+    display: none;
+  }
+  .lc-charter-zones {
+    top: auto;
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 132px);
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 16px);
+    padding: 3px 7px;
+    gap: 4px;
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])) .lc-stepper {
+    bottom: calc(100% + 44px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])) .lc-step-hint {
+    bottom: calc(100% + 9px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])) .lc-swatches {
+    bottom: calc(100% + 44px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])) .lc-swatches {
+    bottom: calc(100% + 100px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])) .lc-styles {
+    bottom: 168px !important;
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])) .lc-styles {
+    bottom: 226px !important;
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden]), .lc-styles:not([hidden])) .lc-charter-piece-card {
+    display: none;
   }
   .lc-charter-draft {
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 124px);
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 170px);
   }
   .lc-charter-piece-card {
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 124px);
+    width: min(460px, calc(100vw - 16px));
+    padding: 4px 8px;
   }
-  .lc-charter-piece-card.lc-above-draft {
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 246px);
+  .lc-charter-piece-card .lc-charter-piece-role,
+  .lc-charter-piece-card .lc-charter-piece-recipe {
+    -webkit-line-clamp: 1;
+  }
+  .lc-charter-piece-card,
+  .lc-charter-piece-card.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 170px);
+  }
+  .lc-charter-piece-card.lc-above-draft,
+  .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 284px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])) .lc-charter-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])) .lc-charter-piece-card,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 228px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])) .lc-charter-piece-card.lc-above-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])) .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 342px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 266px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card.lc-above-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-step-hint:not([hidden])) .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 380px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 290px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-draft {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 346px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card.lc-above-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-swatches:not([hidden])) .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 404px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 322px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card.lc-above-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card.lc-above-draft.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 436px);
+  }
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-draft,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card,
+  .lc-ui:has([data-ui='charter-zones']:not([hidden])):has(.lc-stepper:not([hidden])):has(.lc-styles:not([hidden])) .lc-charter-piece-card.lc-above-guide {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 380px);
   }
   .lc-charter-scroll {
     box-sizing: border-box;
-    top: max(248px, calc(env(safe-area-inset-top) + 248px));
+    top: max(112px, calc(env(safe-area-inset-top) + 112px));
     right: max(8px, env(safe-area-inset-right));
-    width: min(236px, calc(100vw - 144px));
-    max-height: 228px;
+    width: min(192px, calc(100vw - 196px));
+    max-height: min(162px, calc(100dvh - 660px));
+    padding: 4px 7px;
+    gap: 4px;
+    overflow: hidden;
+  }
+  .lc-charter-scroll-body {
+    max-height: min(126px, calc(100dvh - 696px));
     overflow-y: auto;
   }
-  .lc-charter-goals {
-    gap: 4px;
+  .lc-charter-scroll-toggle {
     font-size: 11px;
+    gap: 4px;
   }
-  .lc-charter-zones {
-    top: max(248px, calc(env(safe-area-inset-top) + 248px));
-    left: max(8px, env(safe-area-inset-left));
+  .lc-charter-scroll-badge {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+  .lc-charter-goals {
+    gap: 3px;
+    font-size: 10.5px;
+  }
+  .lc-charter-goal-tip {
+    font-size: 9.5px;
+    padding-left: 10px;
   }
 }
 
@@ -1686,6 +2137,7 @@
 }
 
 .lc-charter-island-pill {
+  flex-shrink: 0;
   background: rgba(255, 217, 110, 0.36);
   border-color: var(--lc-ink);
   max-width: 96px;

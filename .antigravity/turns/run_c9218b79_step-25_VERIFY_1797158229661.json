@@ -1,0 +1,8 @@
+{
+  "stepId": "step-25",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "FAIL",
+  "visualNotes": "构建与基础门禁全部通过（npm run typecheck、eslint . --max-warnings 0、vitest --project unit 199 files / 2511 passed | 6 skipped、vite build 1141 modules、tests/e2e/charter.e2e.test.ts 16/16 均通过）。Playwright 无头 Chromium 对 vite preview（http://127.0.0.1:4173）桌面端 1280×800、移动端 390×844（zh/en）与自由沙盒模式实机核验全程 consoleErrors 与 networkErrors 均为 0。其中：桌面端极简顶栏（高 26px，仅含岛屿·季节天数、⏸/1×/2×/4× 倍速与波次摇铃，无资源或分散内政按钮）、左上【领主内政】单入口及四合一多标签抽屉（待办角标、4 页签互斥、海图直达、Esc 关闭优先）、底部划区栏与托盘弹出层/草稿条/百科浮卡（lc-compact/lc-above-draft/lc-above-guide）错位避让、移动端顶栏折行与岛屿/摇铃完整展示、左栏与卷轴并排无压盖、打开内政抽屉/资源卡时被动浮层隐藏及自由沙盒模式零污染均已核验通过；但实机截图与几何核验仍发现 3 项重叠/遮挡缺陷：1) 桌面端 1280×800 当海防突袭横幅 [data-ui=\"charter-raid-alert\"]（x:444.3..835.7, y:50..82, z:16）与自动营建确认条 [data-ui=\"charter-guide-banner\"]（x:416.9..863.1, y:52..129.8, z:14）同时显示时正面重叠 391.4×30px，完全遮挡确认自动营建/取消按钮（hud.css 仅在 @media (max-width: 640px) 为突袭态下移了 guide-banner，桌面端缺失对应规则）；2) 移动端 390×844 英文（lang=en）下同时出现 [data-ui=\"charter-raid-alert\"]（y:306..360.4）、[data-ui=\"charter-guide-banner\"]（top:366px，well 规划 y:366..518.4）且底部选中带 .lc-step-hint 的方块（如 tower）时，上移后的 [data-ui=\"charter-piece-card\"].lc-above-guide（x:8..382, y:513.8..570, z:11）与 [data-ui=\"charter-guide-banner\"]（y:366..518.4, z:14）发生 374×4.6px 重叠；3) 特许经营模式下反馈浮层 .lc-toasts（ui.css L798/L1357 z-index:9）未避让 Charter HUD：桌面端 1280×800 政令/操作提示 [data-ui=\"toast\"]（x:545.2..734.8, y:14..45.6）被极简顶栏 [data-ui=\"charter-top\"]（y:10..36, z:12）遮盖 189.6×22px；移动端 390×844 海盗/婚礼场景横幅 [data-ui=\"banner\"]（top:72px, z:9）既被顶栏（y:68..115, z:12）与任务卷轴（y:124..300, z:12）压盖，又直接遮挡左上货币停靠区 [data-ui=\"charter-left-dock\"]（y:124..295, z:3）并拦截货币按钮点击。"
+}

@@ -1,0 +1,6 @@
+{
+  "summary": "定位并最小化修复 Step 25 移动端实机验收的并发遮挡与层级压盖缺陷（仅修改 littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css，自由沙盒模式保持零改动）：1）在 @media (max-width: 640px) 中收紧极简顶栏（top: 66px）、左侧货币坞与右侧任务卷轴（top: 112px，并将卷轴滚动限高移至 .lc-charter-scroll-body）、海防突袭条（top: 282px）及自动营建确认条（无突袭 282px / 并发突袭 328px，并发态隐藏底部的石阶提示 .lc-charter-guide-tip 并收敛字号与内边距），同时收紧 Charter 移动端 .lc-toast/.lc-banner 间距与字号，将并发态 .lc-toasts 顺移至 top: 446px，并在同时存在 guide-banner 与 .lc-toasts 提示/横幅时隐藏被动 .lc-step-hint 与 .lc-charter-piece-card，彻底消除 390×844 en/zh 下引导条、场景横幅/toast、步进提示与步进器之间的纵向重叠；2）将 .lc-charter-raid-fx 的 z-index 从 13 降至 1（同时保持 .lc-charter-zones 与 Charter 态 .lc-tray 为 z-index: 2，严格低于菜单 z-index: 3 与顶栏/卷轴 z-index: 12），避免沿海登陆预警浮标压盖顶栏或任务卷轴。已通过 dot_clean、npm run typecheck、npm run lint（--max-warnings 0）、npm test（199/199 文件，2511 passed | 6 skipped）、npm run build（1141 modules）、charter/phone-start/length-hint E2E（27/27 passed）及 Playwright 9 场景几何与点击命中核验（0 重叠、0 点击遮挡）。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css"
+  ]
+}

@@ -232,6 +232,7 @@ export interface CharterPieceCardOptions {
   readonly tray: Tray;
   readonly isCharter: () => boolean;
   readonly isDraftOpen: () => boolean;
+  readonly isGuideOpen?: () => boolean;
 }
 
 export interface CharterPieceCard {
@@ -269,8 +270,12 @@ export function createCharterPieceCard(opts: CharterPieceCardOptions): CharterPi
       return;
     }
 
+    const draftOpen = opts.isDraftOpen();
+    const guideOpen = opts.isGuideOpen?.() ?? false;
     cardEl.removeAttribute('hidden');
-    cardEl.classList.toggle('lc-above-draft', opts.isDraftOpen());
+    cardEl.classList.toggle('lc-above-draft', draftOpen);
+    cardEl.classList.toggle('lc-above-guide', guideOpen);
+    cardEl.classList.toggle('lc-compact', draftOpen || guideOpen);
 
     const key = item;
     if (lastKey === key) return;

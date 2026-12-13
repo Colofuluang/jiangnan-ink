@@ -1,0 +1,36 @@
+{
+  "stepId": "step-25",
+  "summarySentences": [
+    "极简顶栏收口（src/ui/charter/hud.ts、hud.css）：拆解原 20+ 项堆叠顶栏，顶部居中仅保留单行胶囊条［岛屿·季节天数 + ⏸/1×/2×/4× 倍速 + 波次与摇铃］，释放上方海岛视野并避免窄屏换行遮挡。",
+    "四合一【领主内政】抽屉整合（src/ui/charter/hud.ts、hud.css）：将散落的［贸易政令］［城主管家］［旧城改造］［领主圣物］4 个按钮与 4 套重叠弹窗整合为单入口多标签【领主内政】抽屉，附待办角标（待选圣物/缺粮预警等）与海图直达入口，并保留 Esc 优先关闭与纯 el()+textContent 安全构建。",
+    "底部建造坞整合与浮卡避让（src/ui/charter/{hud.ts,hud.css,piece-card.ts}）：将左上角孤立划区小条并入底部建造托盘上方切换栏统一切换，并收敛建筑百科浮卡高度使其与草稿动工条及自动营建确认条错位避让。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "收口顶部居中单行胶囊（岛屿·季节天数 + 倍速 + 波次摇铃），整合四合一【领主内政】多标签抽屉（含待办角标与海图入口），并将划区工具条并入底部建造坞上方切换栏。"
+    },
+    {
+      "path": "src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "重构极简顶栏、四合一多标签抽屉、底部建造坞划区切换栏样式，并调整建筑百科浮卡与自动营建确认条/草稿条的垂直错位层级与响应式布局。"
+    },
+    {
+      "path": "src/ui/charter/piece-card.ts",
+      "action": "modify",
+      "reason": "收敛建筑功能百科浮卡内容排版与高度，配合草稿动工条及自动营建确认条状态执行错位避让。"
+    },
+    {
+      "path": "src/ui/charter/hud.test.ts",
+      "action": "modify",
+      "reason": "同步更新极简顶栏、四合一【领主内政】多标签抽屉与底部划区整合栏的 DOM 断言，确保 npm run check 单元测试全绿。"
+    },
+    {
+      "path": "src/ui/charter/piece-card.test.ts",
+      "action": "modify",
+      "reason": "补充建筑百科浮卡收敛高度与避让状态类名断言。"
+    }
+  ],
+  "selfCheckPlan": "在 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 执行 dot_clean -m . && npm run check && npm run build 校验 typecheck、eslint（含 8 层依赖与 i18n AST 门禁）、vitest 单测及打包零报错；随后启动开发服访问 ?mode=charter 实机核验 1280×800 下顶部单行极简栏、领主内政四合一抽屉页签切换/待办角标/海图入口、底部划区切换栏与百科浮卡错位避让（确保无重叠、Esc 优先关抽屉、沙盒模式零污染）。"
+}

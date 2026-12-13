@@ -1,0 +1,8 @@
+{
+  "stepId": "step-25",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "FAIL",
+  "visualNotes": "构建与基础门禁通过（typecheck、eslint、unit 199 files / 2511 passed、vite build 均通过；charter.e2e.test.ts 首轮第 14 条曾偶发超时，复跑及整套复测 16/16 通过），实机控制台与网络错误均为 0。1280×800 桌面端单行极简顶栏（高 26px，仅含岛屿·季节天数 + 倍速 + 波次摇铃）、左上【领主内政】单入口四合一多标签抽屉（含角标与海图入口）、建筑百科浮卡收敛高度并错位避让草稿条/自动营建确认条及切回沙盒隐藏均正常；但实机截图核验发现以下需修复的界面重叠缺陷：1) 桌面端 1280×800 底部划区条 [data-ui=\"charter-zones\"]（x:465.1..814.9, y:654..680, z-index:2）与建造托盘弹出层直接碰撞：选中带高度/长度的方块（如 tower）时 .lc-step-hint（x:724.0..947.9, y:647.5..674.5）被划区条遮挡截断；悬停/点击 house 时 .lc-styles（z-index:4）覆盖划区条左侧按钮；点击颜色按钮时 .lc-swatches（x:630.5..960.5, y:665.2..713.2）同样与划区条重叠。2) 移动端 390×844（hud.css @media (max-width: 640px)）存在严重遮挡：.lc-charter-left-dock 因合入海防与领主内政入口增高至 y:104..300.2，但 .lc-charter-scroll 仍固定于 top:248px（x:146..382, y:248..476），直接压盖住【领主内政】入口按钮；同时 .lc-charter-zones（y:680..712）与 .lc-tray（y:710.6..836）重叠，且选中 tower 出现 .lc-stepper（y:654.6..704.6）与 .lc-step-hint（y:618.7..647.5）时，.lc-stepper 与划区条互相压盖，.lc-charter-piece-card（y:613.8..672）亦压盖住 .lc-step-hint 及 .lc-stepper/.lc-styles 上半部分。"
+}

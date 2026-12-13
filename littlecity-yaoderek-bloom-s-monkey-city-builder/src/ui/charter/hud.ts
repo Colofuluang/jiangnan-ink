@@ -294,16 +294,23 @@ export interface CharterHudOptions {
   readonly handleEscapeInHost?: boolean;
 }
 
+export type CharterAffairsTab = 'decrees' | 'steward' | 'upgrades' | 'blessings';
+
 export interface CharterHud {
   readonly topEl: HTMLElement;
   readonly currencyEl: HTMLElement;
+  readonly affairsBarEl: HTMLElement;
+  readonly affairsCardEl: HTMLElement;
   readonly draftEl: HTMLElement;
   readonly zoneBarEl: HTMLElement;
   readonly resCardEl: HTMLElement;
   readonly decreesCardEl: HTMLElement;
   readonly stewardCardEl: HTMLElement;
   readonly upgradesCardEl: HTMLElement;
+  readonly blessingsCardEl: HTMLElement;
   readonly raidAlertEl: HTMLElement;
+  getAffairsTab(): CharterAffairsTab;
+  openAffairs(tab?: CharterAffairsTab): void;
   getZoneBrush(): ZoneBrush | null;
   setZoneBrush(brush: ZoneBrush | null): void;
   clearZoneBrush(): boolean;
@@ -495,17 +502,14 @@ function makeCurrencyIcon(kind: CurrencyIconKind): SVGSVGElement {
 export function createCharterHud(opts: CharterHudOptions): CharterHud {
   let lastRunning: CharterSpeed = 1;
   let openResource: CharterResourceKind | null = null;
-  let decreesOpen = false;
-  let stewardOpen = false;
-  let upgradesOpen = false;
-  let blessingsOpen = false;
+  let affairsOpen = false;
+  let activeAffairsTab: CharterAffairsTab = 'decrees';
   let activeZoneBrush: ZoneBrush | null = null;
   let subscribedBridge: CharterBridge | null = null;
   let unsubNotice: (() => void) | null = null;
   let renderedSignature: string | null = null;
   let stewardSignature: string | null = null;
   let upgradesSignature: string | null = null;
-  let relicsSignature: string | null = null;
   let blessingsCardSignature: string | null = null;
   let activeAdviceGoal: CharterGoalId | null = null;
 
@@ -529,47 +533,21 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   };
 
   const toggleResource = (kind: CharterResourceKind): void => {
-    decreesOpen = false;
-    stewardOpen = false;
-    upgradesOpen = false;
-    blessingsOpen = false;
+    affairsOpen = false;
     openResource = openResource === kind ? null : kind;
     api.update();
   };
 
-  const toggleDecrees = (): void => {
+  const toggleAffairs = (): void => {
     openResource = null;
-    stewardOpen = false;
-    upgradesOpen = false;
-    blessingsOpen = false;
-    decreesOpen = !decreesOpen;
+    affairsOpen = !affairsOpen;
     api.update();
   };
 
-  const toggleSteward = (): void => {
+  const openAffairsTab = (tab?: CharterAffairsTab): void => {
     openResource = null;
-    decreesOpen = false;
-    upgradesOpen = false;
-    blessingsOpen = false;
-    stewardOpen = !stewardOpen;
-    api.update();
-  };
-
-  const toggleUpgrades = (): void => {
-    openResource = null;
-    decreesOpen = false;
-    stewardOpen = false;
-    blessingsOpen = false;
-    upgradesOpen = !upgradesOpen;
-    api.update();
-  };
-
-  const toggleBlessings = (): void => {
-    openResource = null;
-    decreesOpen = false;
-    stewardOpen = false;
-    upgradesOpen = false;
-    blessingsOpen = !blessingsOpen;
+    affairsOpen = true;
+    if (tab) activeAffairsTab = tab;
     api.update();
   };
 
@@ -687,6 +665,16 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       moraleValueEl,
     ],
   );
+  const defensePill = el('button', {
+    class: 'lc-charter-cur-btn lc-charter-cur-defense',
+    attrs: {
+      type: 'button',
+      'data-charter-res': 'defense',
+      'data-charter-defense-level': 'none',
+      'aria-expanded': 'false',
+    },
+    on: { click: () => toggleResource('defense') },
+  });
   const currencyEl = el(
     'div',
     {
@@ -698,18 +686,42 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         hidden: '',
       },
     },
-    [florinPill, timberPill, foodPill, moralePill, popTierRowEl],
+    [florinPill, timberPill, foodPill, moralePill, popTierRowEl, defensePill],
   );
-  const defensePill = el('button', {
-    class: 'lc-charter-pill lc-charter-pill-btn',
-    attrs: {
-      type: 'button',
-      'data-charter-res': 'defense',
-      'data-charter-defense-level': 'none',
-      'aria-expanded': 'false',
-    },
-    on: { click: () => toggleResource('defense') },
+  const affairsBadgeEl = el('span', {
+    class: 'lc-charter-affairs-badge',
+    attrs: { 'data-charter-affairs-badge': 'true', hidden: '' },
   });
+  const affairsBtn = el(
+    'button',
+    {
+      class: 'lc-charter-btn lc-charter-affairs-entry',
+      title: t("Open Lord's Affairs (Trade, Steward, Upgrades, Relics & Sea Chart)"),
+      attrs: {
+        type: 'button',
+        'data-charter-affairs': 'true',
+        'aria-expanded': 'false',
+      },
+      on: { click: toggleAffairs },
+    },
+    [el('span', { class: 'lc-charter-affairs-label', text: t("Lord's Affairs") }), affairsBadgeEl],
+  );
+  const affairsBarEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-affairs-bar',
+      attrs: { 'data-ui': 'charter-affairs-bar', hidden: '' },
+    },
+    [affairsBtn],
+  );
+  const leftDockEl = el(
+    'div',
+    {
+      class: 'lc-charter-left-dock',
+      attrs: { 'data-ui': 'charter-left-dock', hidden: '' },
+    },
+    [currencyEl, affairsBarEl],
+  );
   const wavePill = el('span', {
     class: 'lc-charter-pill',
     attrs: { 'data-charter-wave': 'true' },
@@ -848,41 +860,102 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     },
   });
 
-  const decreesBtn = el('button', {
-    class: 'lc-charter-btn',
-    text: t('Trade & Decrees'),
-    title: t('Harbor trade and royal decrees'),
-    attrs: { type: 'button', 'data-charter-decrees': 'true', 'aria-expanded': 'false' },
-    on: { click: toggleDecrees },
-  });
-
-  const stewardBtn = el('button', {
-    class: 'lc-charter-btn',
-    text: t('Steward'),
-    title: t('Town Steward automation and morning report'),
-    attrs: { type: 'button', 'data-charter-steward': 'true', 'aria-expanded': 'false' },
-    on: { click: toggleSteward },
-  });
-
-  const upgradesBtn = el('button', {
-    class: 'lc-charter-btn',
-    text: t('Upgrades'),
-    title: t('Old-town upgrades and modular monument multipliers'),
-    attrs: { type: 'button', 'data-charter-upgrades': 'true', 'aria-expanded': 'false' },
-    on: { click: toggleUpgrades },
-  });
-
-  const decreesCloseBtn = el('button', {
+  const affairsCloseBtn = el('button', {
     class: 'lc-charter-guide-close',
     text: '×',
-    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-decrees-close': 'true' },
+    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-affairs-close': 'true' },
     on: {
       click: () => {
-        decreesOpen = false;
+        affairsOpen = false;
         api.update();
       },
     },
   });
+
+  const makeTabBadge = () =>
+    el('span', {
+      class: 'lc-charter-tab-badge',
+      attrs: { hidden: '' },
+    });
+  const decreesTabBadge = makeTabBadge();
+  const stewardTabBadge = makeTabBadge();
+  const upgradesTabBadge = makeTabBadge();
+  const blessingsTabBadge = makeTabBadge();
+
+  const decreesTabBtn = el(
+    'button',
+    {
+      class: 'lc-charter-btn lc-charter-affairs-tab',
+      title: t('Harbor trade and royal decrees'),
+      attrs: {
+        type: 'button',
+        role: 'tab',
+        'data-charter-affairs-tab': 'decrees',
+        'data-charter-decrees': 'true',
+        'aria-selected': 'true',
+      },
+      on: { click: () => openAffairsTab('decrees') },
+    },
+    [el('span', { text: t('Trade & Decrees') }), decreesTabBadge],
+  );
+
+  const stewardTabBtn = el(
+    'button',
+    {
+      class: 'lc-charter-btn lc-charter-affairs-tab',
+      title: t('Town Steward automation and morning report'),
+      attrs: {
+        type: 'button',
+        role: 'tab',
+        'data-charter-affairs-tab': 'steward',
+        'data-charter-steward': 'true',
+        'aria-selected': 'false',
+      },
+      on: { click: () => openAffairsTab('steward') },
+    },
+    [el('span', { text: t('Steward') }), stewardTabBadge],
+  );
+
+  const upgradesTabBtn = el(
+    'button',
+    {
+      class: 'lc-charter-btn lc-charter-affairs-tab',
+      title: t('Old-town upgrades and modular monument multipliers'),
+      attrs: {
+        type: 'button',
+        role: 'tab',
+        'data-charter-affairs-tab': 'upgrades',
+        'data-charter-upgrades': 'true',
+        'aria-selected': 'false',
+      },
+      on: { click: () => openAffairsTab('upgrades') },
+    },
+    [el('span', { text: t('Upgrades') }), upgradesTabBadge],
+  );
+
+  const blessingsTabBtn = el(
+    'button',
+    {
+      class: 'lc-charter-btn lc-charter-affairs-tab',
+      title: t("Owned relics and Lord's Blessings"),
+      attrs: {
+        type: 'button',
+        role: 'tab',
+        'data-charter-affairs-tab': 'blessings',
+        'data-charter-blessings': 'true',
+        'aria-selected': 'false',
+      },
+      on: { click: () => openAffairsTab('blessings') },
+    },
+    [el('span', { text: t('Relics') }), blessingsTabBadge],
+  );
+
+  const affairsTabs: ReadonlyArray<readonly [CharterAffairsTab, HTMLButtonElement]> = [
+    ['decrees', decreesTabBtn],
+    ['steward', stewardTabBtn],
+    ['upgrades', upgradesTabBtn],
+    ['blessings', blessingsTabBtn],
+  ];
 
   const timberDecreeBtn = el('button', {
     class: 'lc-charter-btn lc-primary',
@@ -923,14 +996,11 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const decreesCardEl = el(
     'div',
     {
-      class: 'lc-card lc-charter-decrees-card',
-      attrs: { 'data-ui': 'charter-decrees-card', role: 'dialog', hidden: '' },
+      class: 'lc-charter-affairs-panel',
+      attrs: { 'data-ui': 'charter-decrees-card', role: 'tabpanel', hidden: '' },
     },
     [
-      el('div', { class: 'lc-charter-res-head' }, [
-        el('h3', { class: 'lc-charter-res-title', text: t('Harbor Trade & Royal Decrees') }),
-        decreesCloseBtn,
-      ]),
+      el('div', { class: 'lc-charter-panel-sub', text: t('Harbor Trade & Royal Decrees') }),
       el('div', { class: 'lc-charter-decree-list' }, [
         el('div', { class: 'lc-charter-decree-row' }, [
           timberDecreeBtn,
@@ -966,17 +1036,6 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     ],
   );
 
-  const stewardCloseBtn = el('button', {
-    class: 'lc-charter-guide-close',
-    text: '×',
-    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-steward-close': 'true' },
-    on: {
-      click: () => {
-        stewardOpen = false;
-        api.update();
-      },
-    },
-  });
   const stewardAdviceTextEl = el('p', {
     class: 'lc-charter-steward-advice-text',
     attrs: { 'data-charter-steward-advice': 'true' },
@@ -989,7 +1048,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       click: () => {
         if (!activeAdviceGoal) return;
         const goal = activeAdviceGoal;
-        stewardOpen = false;
+        affairsOpen = false;
         api.update();
         opts.onGuideGoal?.(goal);
       },
@@ -1048,14 +1107,11 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const stewardCardEl = el(
     'div',
     {
-      class: 'lc-card lc-charter-steward-card',
-      attrs: { 'data-ui': 'charter-steward-card', role: 'dialog', hidden: '' },
+      class: 'lc-charter-affairs-panel',
+      attrs: { 'data-ui': 'charter-steward-card', role: 'tabpanel', hidden: '' },
     },
     [
-      el('div', { class: 'lc-charter-res-head' }, [
-        el('h3', { class: 'lc-charter-res-title', text: t('Town Steward') }),
-        stewardCloseBtn,
-      ]),
+      el('div', { class: 'lc-charter-panel-sub', text: t('Town Steward') }),
       el('div', { class: 'lc-charter-steward-advice' }, [stewardAdviceTextEl, stewardGuideBtn]),
       stewardLockEl,
       el('div', { class: 'lc-charter-decree-list' }, [
@@ -1139,18 +1195,6 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     }
   };
 
-  const upgradesCloseBtn = el('button', {
-    class: 'lc-charter-guide-close',
-    text: '×',
-    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-upgrades-close': 'true' },
-    on: {
-      click: () => {
-        upgradesOpen = false;
-        api.update();
-      },
-    },
-  });
-
   const upgradesUpkeepEl = el('div', {
     class: 'lc-charter-upgrades-upkeep',
     attrs: { 'data-charter-upgrades-upkeep': 'true' },
@@ -1213,14 +1257,11 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const upgradesCardEl = el(
     'div',
     {
-      class: 'lc-card lc-charter-upgrades-card',
-      attrs: { 'data-ui': 'charter-upgrades-card', role: 'dialog', hidden: '' },
+      class: 'lc-charter-affairs-panel',
+      attrs: { 'data-ui': 'charter-upgrades-card', role: 'tabpanel', hidden: '' },
     },
     [
-      el('div', { class: 'lc-charter-res-head' }, [
-        el('h3', { class: 'lc-charter-res-title', text: t('Old-Town Upgrades & Monuments') }),
-        upgradesCloseBtn,
-      ]),
+      el('div', { class: 'lc-charter-panel-sub', text: t('Old-Town Upgrades & Monuments') }),
       upgradesUpkeepEl,
       el('div', { class: 'lc-charter-decree-list' }, [
         upgradeRowControls.district.row,
@@ -1356,7 +1397,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     class: 'lc-charter-btn lc-primary',
     text: t('Trade & Decrees'),
     attrs: { type: 'button', 'data-charter-card-decrees': 'true' },
-    on: { click: toggleDecrees },
+    on: { click: () => openAffairsTab('decrees') },
   });
   const cardFestivalBtn = el('button', {
     class: 'lc-charter-btn lc-primary',
@@ -1719,14 +1760,15 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     [raidAlertText, el('div', { class: 'lc-charter-raid-actions' }, [repelBtn, locateRaidBtn])],
   );
 
-  const blessingsCloseBtn = el('button', {
-    class: 'lc-charter-guide-close',
-    text: '×',
-    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-blessings-close': 'true' },
+  const pendingBlessingBtn = el('button', {
+    class: 'lc-charter-btn lc-charter-blessing-pending',
+    title: t("Open pending Lord's Blessing selection"),
+    attrs: { type: 'button', 'data-charter-blessing-pending': 'true', hidden: '' },
     on: {
       click: () => {
-        blessingsOpen = false;
+        affairsOpen = false;
         api.update();
+        opts.onOpenPendingBlessing?.();
       },
     },
   });
@@ -1741,14 +1783,12 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const blessingsCardEl = el(
     'div',
     {
-      class: 'lc-card lc-charter-blessings-card',
-      attrs: { 'data-ui': 'charter-blessings-card', role: 'dialog', hidden: '' },
+      class: 'lc-charter-affairs-panel',
+      attrs: { 'data-ui': 'charter-blessings-card', role: 'tabpanel', hidden: '' },
     },
     [
-      el('div', { class: 'lc-charter-res-head' }, [
-        el('h3', { class: 'lc-charter-res-title', text: t('Active Relics & Synergies') }),
-        blessingsCloseBtn,
-      ]),
+      el('div', { class: 'lc-charter-panel-sub', text: t('Active Relics & Synergies') }),
+      pendingBlessingBtn,
       blessingsSummaryEl,
       blessingsListEl,
     ],
@@ -1757,10 +1797,18 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const renderBlessingsCard = (
     owned: readonly ReturnType<typeof getBlessingDef>['id'][],
     effects: BlessingEffects,
+    pendingCount: number,
   ): void => {
-    const sig = owned.join(',');
+    const sig = `${owned.join(',')}|${pendingCount}`;
     if (blessingsCardSignature === sig) return;
     blessingsCardSignature = sig;
+
+    if (pendingCount > 0) {
+      pendingBlessingBtn.textContent = t('Blessing ({n})', { n: pendingCount });
+      pendingBlessingBtn.removeAttribute('hidden');
+    } else {
+      pendingBlessingBtn.setAttribute('hidden', '');
+    }
 
     blessingsSummaryEl.textContent = t(
       'Relics: {n}/12 · Volley {v} · Gold & Cannon {g} · Sacred {s}',
@@ -1783,24 +1831,55 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     blessingsListEl.replaceChildren(
       ...owned.map((id) => {
         const def = getBlessingDef(id);
-        return el('div', { class: `lc-charter-decree-row lc-school-${def.school}` }, [
-          el('div', { class: 'lc-charter-upgrade-head' }, [
-            el('strong', {
-              class: 'lc-charter-upgrade-name',
-              text: t('{icon} {name}', { icon: def.icon, name: blessingTitle(id) }),
-            }),
-            el('span', { class: 'lc-charter-upgrade-lv', text: blessingSchoolLabel(def.school) }),
-          ]),
-          el('span', { class: 'lc-charter-decree-desc', text: blessingDesc(id) }),
-        ]);
+        return el(
+          'div',
+          {
+            class: `lc-charter-decree-row lc-school-${def.school}`,
+            attrs: { 'data-charter-relic': id },
+            title: t('{name}: {desc}', { name: blessingTitle(id), desc: blessingDesc(id) }),
+          },
+          [
+            el('div', { class: 'lc-charter-upgrade-head' }, [
+              el('strong', {
+                class: 'lc-charter-upgrade-name',
+                text: t('{icon} {name}', { icon: def.icon, name: blessingTitle(id) }),
+              }),
+              el('span', { class: 'lc-charter-upgrade-lv', text: blessingSchoolLabel(def.school) }),
+            ]),
+            el('span', { class: 'lc-charter-decree-desc', text: blessingDesc(id) }),
+          ],
+        );
       }),
     );
   };
 
-  const relicsBarEl = el('div', {
-    class: 'lc-charter-relics',
-    attrs: { 'data-charter-relics': 'true', hidden: '' },
-  });
+  const affairsCardEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-affairs-drawer',
+      attrs: { 'data-ui': 'charter-affairs-drawer', role: 'dialog', hidden: '' },
+    },
+    [
+      el('div', { class: 'lc-charter-res-head' }, [
+        el('h3', { class: 'lc-charter-res-title', text: t("Lord's Affairs") }),
+        el('div', { class: 'lc-charter-affairs-head-actions' }, [seaChartBtn, affairsCloseBtn]),
+      ]),
+      el(
+        'div',
+        {
+          class: 'lc-charter-affairs-tabs',
+          attrs: { role: 'tablist', 'aria-label': t("Lord's Affairs") },
+        },
+        [decreesTabBtn, stewardTabBtn, upgradesTabBtn, blessingsTabBtn],
+      ),
+      el('div', { class: 'lc-charter-affairs-body' }, [
+        decreesCardEl,
+        stewardCardEl,
+        upgradesCardEl,
+        blessingsCardEl,
+      ]),
+    ],
+  );
 
   const topEl = el(
     'div',
@@ -1809,22 +1888,10 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       attrs: { 'data-ui': 'charter-top', role: 'region', 'aria-label': t('Charter HUD'), hidden: '' },
     },
     [
-      calendarPill,
       islandPill,
-      defensePill,
-      wavePill,
-      ringBellBtn,
-      relicsBarEl,
-      el('div', { class: 'lc-charter-speeds' }, [
-        pauseBtn,
-        s1Btn,
-        s2Btn,
-        s4Btn,
-        seaChartBtn,
-        decreesBtn,
-        stewardBtn,
-        upgradesBtn,
-      ]),
+      calendarPill,
+      el('div', { class: 'lc-charter-speeds' }, [pauseBtn, s1Btn, s2Btn, s4Btn]),
+      el('div', { class: 'lc-charter-wave-group' }, [wavePill, ringBellBtn]),
     ],
   );
 
@@ -1962,13 +2029,10 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
 
   opts.root.append(
     topEl,
-    currencyEl,
+    leftDockEl,
     zoneBarEl,
     resCardEl,
-    decreesCardEl,
-    stewardCardEl,
-    upgradesCardEl,
-    blessingsCardEl,
+    affairsCardEl,
     raidAlertEl,
     draftEl,
   );
@@ -2008,13 +2072,20 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const api: CharterHud = {
     topEl,
     currencyEl,
+    affairsBarEl,
+    affairsCardEl,
     draftEl,
     zoneBarEl,
     resCardEl,
     decreesCardEl,
     stewardCardEl,
     upgradesCardEl,
+    blessingsCardEl,
     raidAlertEl,
+    getAffairsTab: () => activeAffairsTab,
+    openAffairs(tab) {
+      openAffairsTab(tab);
+    },
     getZoneBrush: () => activeZoneBrush,
     setZoneBrush(brush) {
       if (activeZoneBrush === brush) return;
@@ -2029,23 +2100,13 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       api.update();
       return true;
     },
-    hasOpenPopover: () =>
-      openResource !== null || decreesOpen || stewardOpen || upgradesOpen || blessingsOpen,
+    hasOpenPopover: () => openResource !== null || affairsOpen,
     closePopover() {
-      if (
-        openResource === null &&
-        !decreesOpen &&
-        !stewardOpen &&
-        !upgradesOpen &&
-        !blessingsOpen
-      ) {
+      if (openResource === null && !affairsOpen) {
         return false;
       }
       openResource = null;
-      decreesOpen = false;
-      stewardOpen = false;
-      upgradesOpen = false;
-      blessingsOpen = false;
+      affairsOpen = false;
       api.update();
       return true;
     },
@@ -2055,17 +2116,16 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       if (!bridge || bridge.getState().mode !== 'charter') {
         activeZoneBrush = null;
         openResource = null;
-        decreesOpen = false;
-        stewardOpen = false;
-        upgradesOpen = false;
-        blessingsOpen = false;
+        affairsOpen = false;
         renderedSignature = null;
         stewardSignature = null;
         upgradesSignature = null;
-        relicsSignature = null;
         blessingsCardSignature = null;
         topEl.setAttribute('hidden', '');
+        leftDockEl.setAttribute('hidden', '');
         currencyEl.setAttribute('hidden', '');
+        affairsBarEl.setAttribute('hidden', '');
+        affairsCardEl.setAttribute('hidden', '');
         zoneBarEl.setAttribute('hidden', '');
         draftEl.setAttribute('hidden', '');
         resCardEl.setAttribute('hidden', '');
@@ -2077,7 +2137,9 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         return;
       }
       topEl.removeAttribute('hidden');
+      leftDockEl.removeAttribute('hidden');
       currencyEl.removeAttribute('hidden');
+      affairsBarEl.removeAttribute('hidden');
       zoneBarEl.removeAttribute('hidden');
 
       const zones = bridge.getZones();
@@ -2194,96 +2256,85 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       cardImportBtn.disabled = !canImport;
       cardFoodImportBtn.disabled = !decree.canImportProvisions;
       cardFestivalBtn.disabled = !decree.canEnactFestival;
-      decreesBtn.setAttribute('aria-expanded', String(decreesOpen));
+      affairsBtn.setAttribute('aria-expanded', String(affairsOpen));
       seaChartBtn.setAttribute('aria-expanded', String(Boolean(opts.isSeaChartOpen?.())));
-      stewardBtn.setAttribute('aria-expanded', String(stewardOpen));
-      upgradesBtn.setAttribute('aria-expanded', String(upgradesOpen));
       timberDecreeBtn.disabled = !decree.canImportMaterials;
       foodDecreeBtn.disabled = !decree.canImportProvisions;
       festivalDecreeBtn.disabled = !decree.canEnactFestival;
       buildersDecreeBtn.disabled = !decree.canEnactRoyalBuilders;
 
-      if (decreesOpen) decreesCardEl.removeAttribute('hidden');
-      else decreesCardEl.setAttribute('hidden', '');
+      const stewardStatus = bridge.getStewardStatus();
+      const blessingsStatus = bridge.getBlessingsStatus?.();
+      const pendingRelicCount = blessingsStatus?.pendingCount ?? 0;
+      const foodAlert = st.provisions === 0 || totalFoodNet < 0;
+      const issueAlert = metrics.ruinCount > 0 || metrics.shutInCount > 0;
+      const stewardAlert = stewardStatus.advice !== 'all_clear';
+      const upkeepAlert = !upgrades.paidToday;
+      const todoCount =
+        pendingRelicCount + (foodAlert ? 1 : 0) + (issueAlert ? 1 : 0) + (upkeepAlert ? 1 : 0);
 
-      if (stewardOpen) {
-        renderStewardCard(bridge.getStewardStatus());
-        stewardCardEl.removeAttribute('hidden');
+      affairsBtn.classList.toggle('lc-has-todo', todoCount > 0);
+      if (todoCount > 0) {
+        affairsBadgeEl.textContent = String(todoCount);
+        affairsBadgeEl.removeAttribute('hidden');
+        affairsBtn.title = t('{n} pending alert(s)', { n: todoCount });
       } else {
+        affairsBadgeEl.setAttribute('hidden', '');
+        affairsBtn.title = t("Open Lord's Affairs (Trade, Steward, Upgrades, Relics & Sea Chart)");
+      }
+
+      const setBadge = (elBadge: HTMLElement, text: string | null): void => {
+        if (text === null) {
+          elBadge.setAttribute('hidden', '');
+        } else {
+          elBadge.textContent = text;
+          elBadge.removeAttribute('hidden');
+        }
+      };
+      setBadge(decreesTabBadge, foodAlert ? '!' : null);
+      setBadge(stewardTabBadge, stewardAlert ? '!' : null);
+      setBadge(upgradesTabBadge, upkeepAlert ? '!' : null);
+      setBadge(blessingsTabBadge, pendingRelicCount > 0 ? String(pendingRelicCount) : null);
+
+      for (const [tabId, tabBtn] of affairsTabs) {
+        tabBtn.setAttribute('aria-selected', String(affairsOpen && activeAffairsTab === tabId));
+      }
+
+      if (affairsOpen) {
+        affairsCardEl.removeAttribute('hidden');
+        if (activeAffairsTab === 'decrees') {
+          decreesCardEl.removeAttribute('hidden');
+        } else {
+          decreesCardEl.setAttribute('hidden', '');
+        }
+        if (activeAffairsTab === 'steward') {
+          renderStewardCard(stewardStatus);
+          stewardCardEl.removeAttribute('hidden');
+        } else {
+          stewardSignature = null;
+          stewardCardEl.setAttribute('hidden', '');
+        }
+        if (activeAffairsTab === 'upgrades') {
+          renderUpgradesCard(upgrades, monuments, st.materials, st.florins);
+          upgradesCardEl.removeAttribute('hidden');
+        } else {
+          upgradesSignature = null;
+          upgradesCardEl.setAttribute('hidden', '');
+        }
+        if (activeAffairsTab === 'blessings' && blessingsStatus) {
+          renderBlessingsCard(blessingsStatus.owned, blessingsStatus.effects, pendingRelicCount);
+          blessingsCardEl.removeAttribute('hidden');
+        } else {
+          blessingsCardSignature = null;
+          blessingsCardEl.setAttribute('hidden', '');
+        }
+      } else {
+        affairsCardEl.setAttribute('hidden', '');
+        decreesCardEl.setAttribute('hidden', '');
         stewardSignature = null;
         stewardCardEl.setAttribute('hidden', '');
-      }
-
-      if (upgradesOpen) {
-        renderUpgradesCard(upgrades, monuments, st.materials, st.florins);
-        upgradesCardEl.removeAttribute('hidden');
-      } else {
         upgradesSignature = null;
         upgradesCardEl.setAttribute('hidden', '');
-      }
-
-      const blessingsStatus = bridge.getBlessingsStatus?.();
-      const ownedRelics = blessingsStatus?.owned ?? [];
-      const pendingRelicCount = blessingsStatus?.pendingCount ?? 0;
-      const rSig = `${ownedRelics.join(',')}|${pendingRelicCount}|${blessingsOpen}`;
-      if (ownedRelics.length === 0 && pendingRelicCount === 0) {
-        relicsSignature = null;
-        relicsBarEl.setAttribute('hidden', '');
-      } else {
-        relicsBarEl.removeAttribute('hidden');
-        relicsBarEl.classList.toggle('lc-compact', ownedRelics.length > 2);
-        if (relicsSignature !== rSig) {
-          relicsSignature = rSig;
-          const nodes: HTMLElement[] = [];
-          if (pendingRelicCount > 0) {
-            nodes.push(
-              el('button', {
-                class: 'lc-charter-btn lc-charter-blessing-pending',
-                text: t('Blessing ({n})', { n: pendingRelicCount }),
-                title: t("Open pending Lord's Blessing selection"),
-                attrs: { type: 'button', 'data-charter-blessing-pending': 'true' },
-                on: { click: () => opts.onOpenPendingBlessing?.() },
-              }),
-            );
-          }
-          for (const id of ownedRelics) {
-            const def = getBlessingDef(id);
-            nodes.push(
-              el(
-                'button',
-                {
-                  class: `lc-charter-relic-badge lc-school-${def.school}`,
-                  title: t('{name}: {desc}', {
-                    name: blessingTitle(id),
-                    desc: blessingDesc(id),
-                  }),
-                  attrs: {
-                    type: 'button',
-                    'data-charter-relic': id,
-                    'aria-label': blessingTitle(id),
-                    'aria-expanded': String(blessingsOpen),
-                  },
-                  on: { click: toggleBlessings },
-                },
-                [
-                  el('span', {
-                    class: 'lc-charter-relic-icon',
-                    text: def.icon,
-                    attrs: { 'aria-hidden': 'true' },
-                  }),
-                  el('span', { class: 'lc-charter-relic-label', text: blessingTitle(id) }),
-                ],
-              ),
-            );
-          }
-          relicsBarEl.replaceChildren(...nodes);
-        }
-      }
-
-      if (blessingsOpen && blessingsStatus) {
-        renderBlessingsCard(blessingsStatus.owned, blessingsStatus.effects);
-        blessingsCardEl.removeAttribute('hidden');
-      } else {
         blessingsCardSignature = null;
         blessingsCardEl.setAttribute('hidden', '');
       }
@@ -2406,13 +2457,10 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       }
       window.removeEventListener('keydown', onKeyBubble);
       topEl.remove();
-      currencyEl.remove();
+      leftDockEl.remove();
       zoneBarEl.remove();
       resCardEl.remove();
-      decreesCardEl.remove();
-      stewardCardEl.remove();
-      upgradesCardEl.remove();
-      blessingsCardEl.remove();
+      affairsCardEl.remove();
       raidAlertEl.remove();
       draftEl.remove();
     },

@@ -1,0 +1,8 @@
+{
+  "stepId": "step-25",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "FAIL",
+  "visualNotes": "构建与门禁验证通过（npm run typecheck、eslint . --max-warnings 0、vitest --project unit 199 files / 2511 passed | 6 skipped、npm run build、charter.e2e.test.ts 16/16 均通过），Playwright 无头 Chromium 实机访问桌面端 1280×800、移动端 390×844 与自由沙盒模式全程控制台报错与网络请求错误均为 0。桌面端 1280×800 全部核验场景均 PASS：单行极简顶栏（高 26px，仅含岛屿按钮、季节天数、⏸/1×/2×/4× 倍速与波次摇铃，无资源或分散内政按钮）、左上【领主内政】单入口及四合一多标签抽屉（待办角标、4 页签互斥切换、海图直达入口、Esc 关闭优先）、底部划区切换栏与建造托盘弹出层（tower 步进器与提示、house 样式卡、色板）、草稿动工条、自动营建确认条及建筑百科浮卡互不重叠，自由沙盒模式零污染。但移动端 390×844（src/ui/charter/hud.css @media (max-width: 640px)）实机截图与几何核验仍存在以下需修复的重叠/裁切问题：1) 点击任务目标打开自动营建确认条 [data-ui=\"charter-guide-banner\"]（x:62.4..327.6, y:104..235.8, z:14）时，直接覆盖左上货币与内政入口停靠区 [data-ui=\"charter-left-dock\"]（x:8..236, y:102..292.4, z:3，重叠 173.6×131.8px；同处于 top:104px 的 .lc-charter-raid-alert 亦存在同等碰撞风险）；2) 草稿动工条 [data-ui=\"charter-draft\"]（y:513.6..570）显示且选中 tower（触发 .lc-stepper y:616.6..666.6 与 .lc-step-hint y:580.2..610）时，上移后的建筑百科浮卡 [data-ui=\"charter-piece-card\"]（x:3..387, y:399.8..456, z:11）与右侧任务卷轴 [data-ui=\"charter-scroll\"]（x:138..382, y:306..432, z:12）发生 244×32.2px 重叠，任务卷轴遮挡塔楼百科内容；3) 移动端顶栏 [data-ui=\"charter-top\"]（x:8..382, y:68..96）中 .lc-charter-island-pill 未设置 flex-shrink: 0，导致岛屿徽章在横排内被压扁截断（仅露半个锚图标，需横向滚动才见摇铃按钮）；4) 移动端打开 [data-ui=\"charter-affairs-drawer\"]（x:8..382, y:368..668, z:25）或 [data-ui=\"charter-resource-card\"]（x:8..382, y:446..668, z:25）时，对话框压盖任务卷轴（y:306..432）与百科浮卡（x:3..387, y:609.8..666），且更宽的百科浮卡左右边缘（3..8 与 382..387）从弹窗两侧外露。"
+}

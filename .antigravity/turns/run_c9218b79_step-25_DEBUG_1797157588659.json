@@ -1,0 +1,6 @@
+{
+  "summary": "定位并最小化修复 Step 25 实机验收在移动端 390×844 下暴露的四项 UI 重叠与裁切问题（仅修改 src/ui/charter/hud.css，桌面端 1280×800 与自由沙盒模式保持不变）：1）为 .lc-charter-island-pill 增加 flex-shrink: 0 防止在 flex 顶栏内被压扁截断，并在 @media (max-width: 640px) 中允许 .lc-charter-top 居中双行折行（overflow-x: visible; width: max-content; max-width: calc(100vw - 16px)）使岛屿徽章与波次摇铃按钮均无需横向滚动即可完整显示；2）在移动端 640px 以下收紧 .lc-charter-left-dock（top: 124px, width: min(176px, calc(50vw - 12px))）并将其与右侧 .lc-charter-scroll（top: 124px, width: min(192px, calc(100vw - 196px)), max-height: 176px）并排置于 y<=300 区域，彻底释放 y>300 的中下部视口空间；3）将 .lc-charter-guide-banner 与 .lc-charter-raid-alert 移至 top: 306px（两者同时出现时引导确认条顺移至 top: 366px）并统一 box-sizing: border-box，避免覆盖左上货币停靠区并与底部选塔/草稿/百科浮卡保留充足间隙；4）为 .lc-charter-piece-card 增加 box-sizing: border-box 并在移动端收敛宽度为 min(460px, calc(100vw - 16px)) 消除左右外露，同时在打开 [data-ui='charter-affairs-drawer'] 或 [data-ui='charter-resource-card'] 对话框时于移动端临时隐藏被动浮层（百科浮卡、草稿条、引导确认条、突袭横幅、长度提示）并在存在 .lc-stepper 时抬高对话框底部位置，使所有核验场景在 1280×800 与 390×844（中/英文）下均实现零重叠、无裁切与 0 控制台/页面报错。随后复测通过 npm run typecheck、eslint . --max-warnings 0、vitest --project unit（199/199 文件，2511 passed | 6 skipped）、vite build 及 tests/e2e/charter.e2e.test.ts（16/16）。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css"
+  ]
+}

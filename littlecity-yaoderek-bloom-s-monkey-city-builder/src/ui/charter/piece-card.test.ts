@@ -126,27 +126,45 @@ describe('pieceEconomyInfo & createCharterPieceCard', () => {
 
       let charter = true;
       let draftOpen = false;
+      let guideOpen = false;
       const card = createCharterPieceCard({
         root,
         tray: fakeTray,
         isCharter: () => charter,
         isDraftOpen: () => draftOpen,
+        isGuideOpen: () => guideOpen,
       });
 
       // Initially shows selected item ('house')
       expect(card.el.hasAttribute('hidden')).toBe(false);
       expect(card.el.getAttribute('data-piece-card-item')).toBe('house');
       expect((card.el as unknown as FakeNode).classList.set.has('lc-above-draft')).toBe(false);
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-above-guide')).toBe(false);
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-compact')).toBe(false);
 
       // Hovering another piece ('garden') temporarily displays that piece
       for (const fn of hoverCbs) fn('garden');
       expect(card.el.getAttribute('data-piece-card-item')).toBe('garden');
 
-      // Opening draft shifts card upward cleanly
+      // Opening draft shifts card upward cleanly and activates compact height mode
       draftOpen = true;
       for (const fn of hoverCbs) fn(null);
       expect(card.el.getAttribute('data-piece-card-item')).toBe('house');
       expect((card.el as unknown as FakeNode).classList.set.has('lc-above-draft')).toBe(true);
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-compact')).toBe(true);
+
+      // Auto-build guide confirmation bar toggles lc-above-guide & lc-compact even when draft bar is suppressed
+      draftOpen = false;
+      guideOpen = true;
+      card.update();
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-above-draft')).toBe(false);
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-above-guide')).toBe(true);
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-compact')).toBe(true);
+
+      guideOpen = false;
+      card.update();
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-above-guide')).toBe(false);
+      expect((card.el as unknown as FakeNode).classList.set.has('lc-compact')).toBe(false);
 
       // Switching to Sandbox hides card completely
       charter = false;

@@ -1408,6 +1408,7 @@ charterPieceCard = createCharterPieceCard({
   tray: ui.tray,
   isCharter: () => charterOf(view.stage)?.getState().mode === 'charter',
   isDraftOpen: () => blueprint.dirty && !(charterGuide?.isActive() ?? false),
+  isGuideOpen: () => charterGuide?.isActive() ?? false,
 });
 charterZonesOverlay = createCharterZonesOverlay({
   root: ui.el,

@@ -1,0 +1,20 @@
+{
+  "summary": "完成 Step 25 全局 UI 去臃肿收口：将顶部居中胶囊条收口为单行（岛屿·季节天数 + ⏸/1×/2×/4× 倍速 + 波次与摇铃），海防徽章并入左上看板；将贸易政令、城主管家、旧城改造、领主圣物四项按钮与弹窗整合为单入口多标签【领主内政】抽屉（含待办角标、各页签提醒角标、海图直达入口与 Esc 优先关闭）；将划区工具条并入底部建造坞上方横向切换栏，并在 piece-card 与 hud.css 中收敛建筑百科浮卡高度（新增 lc-above-guide / lc-compact 状态），实现与草稿动工条及自动营建确认条错位避让。同步补齐九语种 i18n 译文、更新单测与 charter E2E 用例，并通过 typecheck、eslint、unit/i18n、charter E2E（16/16）、1280×800 实机无重叠核验与 vite build。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/piece-card.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/piece-card.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/main.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "summary": "定位并最小化修复 Step 25 实机验收报告的三处 Charter HUD 与反馈浮层重叠缺陷（仅修改 src/ui/charter/hud.css，自由沙盒模式保持零改动）：1）桌面端（>640px）补充 .lc-ui:has([data-ui='charter-raid-alert']:not([hidden])) .lc-charter-guide-banner { top: max(92px, calc(env(safe-area-inset-top) + 82px)); }，消除桌面端 1280×800 同时出现海防突袭横幅与自动营建确认条时的 442.8×30px 遮挡；2）移动端（@media (max-width: 640px)）收敛 .lc-charter-raid-alert 与 .lc-charter-guide-banner 的内边距、间距与字号，并在突袭态下将确认条置于 top: max(356px, calc(env(safe-area-inset-top) + 356px))，使 390×844 英文模式下 raid-alert + guide-banner + tower(.lc-step-hint) + piece-card 保持 >=42px 垂直间隙而不再发生底部 4.6px 重叠；3）在 Charter 模式下通过 .lc-ui:has([data-ui='charter-top']:not([hidden])) .lc-toasts 避让顶栏、左侧货币区、右侧卷轴、突袭横幅与引导确认条（桌面端按状态顺移至 46px/92px/154px/194px 且 z-index: 15；移动端按状态顺移至 306px/358px/448px/480px，并在同时触发突袭+引导+场景横幅时临时隐藏被动百科浮卡），消除桌面端与移动端 [data-ui='toast']/[data-ui='banner'] 对顶栏、卷轴与货币按钮点击的压盖拦截。随后通过 npm run typecheck、npm run lint（--max-warnings 0）、npm test（199/199 文件，2511 passed | 6 skipped）、npm run build（1141 modules）、tests/e2e/charter.e2e.test.ts（16/16）及 Playwright 实机（1280×800 与 390×844 en/zh 全场景 0 重叠、货币按钮可点击、沙盒模式保持 top: 14px）。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css"
+  ]
+}
