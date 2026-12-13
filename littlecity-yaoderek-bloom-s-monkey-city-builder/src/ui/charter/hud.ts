@@ -157,6 +157,8 @@ export interface CharterKeyActions {
   stepSpeed(dir: -1 | 1): void;
   commitDraft(): void;
   clearDraft(): void;
+  isSeaChartOpen?(): boolean;
+  toggleSeaChart?(): void;
 }
 
 function isTypingTarget(target: EventTarget | null | undefined): boolean {
@@ -208,6 +210,12 @@ export function handleCharterKey(
   if (e.code === 'Enter' && actions.isDirty()) {
     e.preventDefault();
     actions.commitDraft();
+    return true;
+  }
+  if (e.code === 'KeyM' && actions.toggleSeaChart) {
+    if (actions.hasOpenModal() && !actions.isSeaChartOpen?.()) return false;
+    e.preventDefault();
+    actions.toggleSeaChart();
     return true;
   }
   return false;
@@ -273,6 +281,8 @@ export interface CharterHudOptions {
   readonly onUpgradesChanged?: () => void;
   readonly onZoneBrushChange?: (brush: ZoneBrush | null) => void;
   readonly onOpenPendingBlessing?: () => void;
+  readonly isSeaChartOpen?: () => boolean;
+  readonly onToggleSeaChart?: () => void;
   readonly onToast: (msg: string) => void;
   /** When true, host (interface.ts onEscape) invokes charter Escape handling after closeAll(). */
   readonly handleEscapeInHost?: boolean;
@@ -635,6 +645,20 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       opts.onToast(t('Royal builders decree unavailable today or insufficient florins.'));
     }
   };
+
+  const seaChartBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Sea Chart'),
+    title: t('World Sea Chart (M)'),
+    attrs: { type: 'button', 'data-charter-sea-chart': 'true', 'aria-expanded': 'false' },
+    on: {
+      click: () => {
+        api.closePopover();
+        opts.onToggleSeaChart?.();
+        api.update();
+      },
+    },
+  });
 
   const decreesBtn = el('button', {
     class: 'lc-charter-btn',
@@ -1485,6 +1509,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         s1Btn,
         s2Btn,
         s4Btn,
+        seaChartBtn,
         decreesBtn,
         stewardBtn,
         upgradesBtn,
@@ -1648,6 +1673,12 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     stepSpeed: (dir) => applySpeed(stepCharterSpeed(opts.getSpeed(), dir)),
     commitDraft,
     clearDraft,
+    isSeaChartOpen: () => Boolean(opts.isSeaChartOpen?.()),
+    toggleSeaChart: () => {
+      api.closePopover();
+      opts.onToggleSeaChart?.();
+      api.update();
+    },
   };
 
   const onKeyCapture = (e: KeyboardEvent): void => {
@@ -1819,6 +1850,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       const canImport = decree.canImportMaterials;
       cardImportBtn.disabled = !canImport;
       decreesBtn.setAttribute('aria-expanded', String(decreesOpen));
+      seaChartBtn.setAttribute('aria-expanded', String(Boolean(opts.isSeaChartOpen?.())));
       stewardBtn.setAttribute('aria-expanded', String(stewardOpen));
       upgradesBtn.setAttribute('aria-expanded', String(upgradesOpen));
       timberDecreeBtn.disabled = !decree.canImportMaterials;

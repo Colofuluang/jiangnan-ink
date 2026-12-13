@@ -79,7 +79,7 @@
   - **目标**：实现每波胜利或首次晋升新阶层触发的 **三选一领主赐福系统**——在 `src/world/blessings.ts` 定义 12 张高乘区质变圣物卡（涵盖 🏹 **箭雨军阀流**：连发箭雨/淬火破船/杀敌双倍爆金；💰 **黄金重炮流**：重金爆破范围炮/集市生金/贸易杠杆；✨ **神圣巨构流**：丰碑方块共鸣倍率/圣钟感化海盗为居民/居住区疾速生长），使用 `@/core/rand` 确定性抽卡并持久化已选圣物列表于 `CharterSaveV1`；在 `src/ui/charter/blessings.ts` 以纯 `el()` + `textContent` 实现暂停态三选一领主赐福弹窗及顶部圣物徽章栏（纳入 `Esc` 安全处理与零 XSS），贯通“划区筑城 → 阶层改造 → 箭雨割草爆金 → 选卡质变 → 无尽波次”终极闭环；同步 8 语种 JSON、完整单测、Playwright E2E 与 `npm run build` 终验。
   - **验收标准**：击溃波次弹出三选一赐福卡，选卡后攻速/范围炮/爆金/感化效果在下一波实机立竿见影且刷新保留；`typecheck`、`lint`、九语种 `0 missing / 0 stale / 0 bare`、单测、Playwright E2E 与 `npm run build` 全绿。
 
-- [ ] **Step 19：V2.0·无限迷雾手绘世界海图（Sea Chart）与程序化海域探索**
+- [x] **Step 19：V2.0·无限迷雾手绘世界海图（Sea Chart）与程序化海域探索**
   - **目标**：严守第 3 层纯函数规范新建 `src/world/empire.ts`（零 `@/resolve/*`、零 `Math.random`/DOM，全走 `@/core/rand`），实现以母岛为中心、按环带 `ring = 1, 2, 3...` 无限向外揭开迷雾的确定性群岛海域生成器（稳定产出海盗巢穴、异国城邦、无主丰饶新岛及难度/资源分布）；在 `src/world/empire-save.ts` 实现依赖注入 `TownStorage` 的帝国多岛与海图持久化（不破坏原版 `save.ts` 与 `CharterSaveV1`）；在 `src/ui/charter/sea-chart.ts` 以纯 `el` + `textContent` / SVG 实现手绘羊皮卷世界海图弹窗（顶部【海图】按钮 + 快捷键 `KeyM`，严格遵守输入/IME/长按屏蔽与 `Esc` 优先关闭），消耗粮草/银币不断向外探索新海域，同步 8 语种 JSON、单测与 E2E。
   - **验收标准**：海图按同一世界种子确定性无限向外环探索揭开迷雾，刷新页面后已探索节点完整保留；快捷键 `M` 与 `Esc` 无冲突；`typecheck`、`lint`、九语种 `0 missing / 0 stale / 0 bare`、单测与 E2E 全绿。
 

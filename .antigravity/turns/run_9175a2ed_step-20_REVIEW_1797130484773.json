@@ -1,0 +1,14 @@
+{
+  "stepId": "step-20",
+  "verdict": "APPROVE",
+  "feedback": "审核通过（APPROVE）。对照 docs/PRD.md（V2.0 Step 19 无限迷雾手绘世界海图与程序化海域探索）、docs/PLAN.md 与 docs/RULES.md，step-20 提案合规：1）单步边界清晰，聚焦程序化环带海图生成、迷雾揭开消耗、独立持久化与羊皮卷弹窗交互，未提前越界实施 Step 20 殖民分岛切图、远征战斗与城邦结盟；2）严守 Stage 0 冻结契约与 8 层架构（eslint.config.js），src/world/empire.ts 归入第 3 层且禁引 @/resolve/*、禁 Math.random/DOM/时钟，全走 @/core/rand，src/world/empire-save.ts 通过 TownStorage 依赖注入持久化，不修改 src/world/save.ts 与 CharterSaveV1；3）UI 遵循原生 el + textContent + SVG（零 innerHTML 拼接）及静态字面量 t('...') 与 8 语种 JSON 同步，并覆盖 KeyM/Esc/IME/input/repeat 屏蔽与 dot_clean/node >= 22.12/check/build 验收。实施阶段须重点落实以下 6 项代码耦合防呆：A. src/ui/charter/scroll.ts 中 formatCharterNotice 对 CharterNoticeKind 为无 default 的穷尽 switch，若在 bridge.ts 新增通知枚举值须同步修改 scroll.ts（或改用独立海图回调/状态读取而不改动 CharterNoticeKind）；B. src/ui/charter/scroll.test.ts 直接以 CharterBridge 构造测试桩、src/ui/charter/hud.test.ts 直接构造 CharterKeyActions 与 createCharterHud 参数，建议对 CharterBridge / CharterKeyActions / CharterHudOptions 的新增方法与钩子全部设为可选（?）或同步补充对应单测；C. 1280×800 下 tests/e2e/charter.e2e.test.ts 强校验 .lc-charter-top 不得折行遮挡右侧 scroll（top.bottom > scroll.top）或碰撞左右角标，新增顶部【海图】按钮须控制在单行紧凑宽度内（含展示 2 枚圣物徽章时）；D. main.ts 新档未建造前 charterTownId() 为 'active'、落块后才生成 UUID，且需用 homeSeed 绑定并校验，防止重新开局/切换模式/?seed= 时读串旧海图；E. main.ts 的 onEscape 需将海图弹窗 closeOnEscape() 置于 charterScroll.closeOnEscape() 折叠卷轴、blueprint.dirty 与 startRecentre() 之前，hasOpenModal() 需包含海图弹窗以防模态打开时按 Enter 误提交草稿，且 hud.css 的 .lc-flying 应隐藏海图浮层；F. 校验裸英文请执行 npm run translate -- --bare（vitest 中的 tools/translate/lines.test.ts 亦会强检 0 missing / 0 extra / 0 bare）。",
+  "riskFlags": [
+    "exhaustive-switch-scroll-ts: src/life/economy/bridge.ts 若新增 CharterNoticeKind 成员，src/ui/charter/scroll.ts 的 formatCharterNotice(notice) 因无 default 分支会导致 tsc --noEmit 报错，需同步扩展 scroll.ts 或不修改 CharterNoticeKind",
+    "test-stub-interface-coupling: src/ui/charter/scroll.test.ts 直接实现 CharterBridge、hud.test.ts 直接构造 CharterKeyActions/CharterHudOptions，新增接口字段需设为可选(?)或同步更新对应单测文件",
+    "hud-1280px-top-bar-wrap: hud.ts/hud.css 新增顶部【海图】按钮后在 1280x800（含 2 枚圣物徽章场景）下若导致 .lc-charter-top 折行，将触发 tests/e2e/charter.e2e.test.ts 的 top/scroll 重叠失败",
+    "empire-save-townid-and-seed-isolation: main.ts 中新档未落块前 charterTownId() 为 'active'，落块后 keeper.save 分配 UUID；autosave/open/setCharterMode/onRestartCharter 须同步转存与重置帝国状态，并在 empire-save.ts 校验 homeSeed === world.seed 防跨局串档",
+    "escape-priority-and-modal-input-guards: main.ts 的 onEscape 须优先关闭海图弹窗再折叠 scroll 或清草稿，hasOpenModal 须纳入海图弹窗防止 Enter 透传提交草稿，hud.css 须在 .lc-flying 下隐藏海图弹窗",
+    "translate-cli-flag: 验证裸英文需使用 npm run translate -- --bare（已由 tools/translate/lines.test.ts 兜底校验）"
+  ],
+  "requiresStaticVisualGate": false
+}

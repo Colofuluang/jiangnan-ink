@@ -1,0 +1,8 @@
+{
+  "stepId": "step-20",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "PASS",
+  "visualNotes": "step-20（Step 19：V2.0·无限迷雾手绘世界海图与程序化海域探索）构建、静态门禁、全量单测、Playwright E2E 与 dist/ 实机画面核验全部通过：1）静态门禁与构建（Node v24.1.0）：npm run clean:dot、npm run typecheck（tsc --noEmit）、npm run lint（eslint . --max-warnings 0）、npm run translate -- --check / --bare（zh/es/fr/pt/ja/ko/de/tr 共 8 语种 1110 行 0 missing / 0 stale / 0 bare）与 npm run build（1141 modules，13.00s）全部退出 0；git status 确认未修改任何 Stage 0 冻结文件与 save.ts/charter-save.ts/eslint.config.js，且审查期间严守只读禁令未改动业务代码。2）自动化测试：a) npm test（vitest run --project unit）199/199 文件全部通过（2502 passed | 6 skipped，共 2508 条）；b) npx vitest run --project e2e tests/e2e/charter.e2e.test.ts（Playwright Chromium 1280×800，Metal WebGL）15/15 全部通过（27.27s），完整覆盖顶部【海图】按钮与 KeyM 快捷键开启、Esc 优先关闭海图而不触发镜头回正、1 环/2 环探索扣费揭雾并动态扩环至第 3 环、刷新持久化、1280×800 下双圣物徽章与【海图】共存顶部零重叠及切回沙盒隐藏。3）生产产物实机核验（注：内置 webview_browser 子代理因当前会话未在 Hub 窗口打开而报 WEBVIEW_BROWSER_UNAVAILABLE，改为对 vite preview 托管的 dist/ 产物 http://127.0.0.1:4179/?mode=charter&season=spring&lang=zh 使用 Playwright 无头 Chromium 1280×800 实机跑通全流程并直接读图验收）：consoleErrors=[]、networkErrors=[]；实测顶部【海图】按钮位于 4x 与贸易/政令之间（top:10..54, left:320..960, hudOverlap=false），KeyM 打开羊皮卷手绘 SVG 海图（N/E/S/W 罗盘、母港本岛中心金锚、环带虚线与迷雾节点、5 色图例与底栏详情），Esc 关闭后镜头 yaw=70 未回正；依次探索 ring-1-0（藏红花码头·异国城邦）与 ring-2-0（骷髅浅滩·海盗巢穴）后库存由 35 粮/20 银扣至 10 粮/0 银，海图动态生成第 3 环共 16 节点（已绘 3/16），顶栏 Toast 与右上角卷轴同步写入探险日志；reload 刷新后重开海图仍完整保留 3/16 与第 3 环，且银币不足时探索按钮正确禁用。非阻断细节：src/ui/charter/sea-chart.ts:328,343,361 扩至第 3 环时，viewBox 半宽 half=282 与上方罗盘字母 N（y=-275，font-size 11px）极接近，N 顶部轻微贴边裁剪，不影响海图节点读取与功能使用。"
+}

@@ -1394,3 +1394,88 @@ describe('economy.system charter runtime simulation', () => {
     economySystem.dispose?.(state, { stage, signals, seed: 193 });
   });
 });
+
+describe('Sea Chart runtime exploration & sandbox isolation', () => {
+  test('sandbox mode blocks sea exploration silently without deducting resources', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(202);
+    const state = economySystem.create({ stage, signals, seed: 202 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    expect(bridge.getState().mode).toBe('sandbox');
+    const beforeChart = bridge.getSeaChart!();
+    const beforeLedger = bridge.getState();
+
+    const target = beforeChart.nodes.find((n) => n.ring === 1)!;
+    const res = bridge.exploreSeaNode!(target.id);
+    expect(res).toEqual({ ok: false, reason: 'inactive' });
+    expect(bridge.getSeaChart!()).toEqual(beforeChart);
+    expect(bridge.getState().provisions).toBe(beforeLedger.provisions);
+    expect(bridge.getState().florins).toBe(beforeLedger.florins);
+    expect(notices).toEqual([]);
+
+    economySystem.dispose?.(state, { stage, signals, seed: 202 });
+  });
+
+  test('charter mode validates provisions/florins, reveals fog, expands next ring, and tracks outflows', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(303);
+    const state = economySystem.create({ stage, signals, seed: 303 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    bridge.setMode('charter');
+    const initialChart = bridge.getSeaChart!();
+    const ring1Node = initialChart.nodes.find((n) => n.ring === 1)!;
+
+    // Insufficient provisions
+    bridge.loadLedger({ ...bridge.getState(), provisions: 2, florins: 50 });
+    const lowFood = bridge.exploreSeaNode!(ring1Node.id);
+    expect(lowFood.ok).toBe(false);
+    if (!lowFood.ok) expect(lowFood.reason).toBe('insufficient_provisions');
+    expect(bridge.getSeaChart!().exploredIds).toEqual(initialChart.exploredIds);
+
+    // Insufficient florins
+    bridge.loadLedger({ ...bridge.getState(), provisions: 50, florins: 2 });
+    const lowFlorins = bridge.exploreSeaNode!(ring1Node.id);
+    expect(lowFlorins.ok).toBe(false);
+    if (!lowFlorins.ok) expect(lowFlorins.reason).toBe('insufficient_florins');
+    expect(bridge.getSeaChart!().exploredIds).toEqual(initialChart.exploredIds);
+
+    // Sufficient resources -> reveals Ring 1 node & dynamically expands Ring 2
+    bridge.loadLedger({ ...bridge.getState(), provisions: 50, florins: 40 });
+    const res1 = bridge.exploreSeaNode!(ring1Node.id);
+    expect(res1.ok).toBe(true);
+    if (!res1.ok) return;
+    expect(res1.node.explored).toBe(true);
+    expect(res1.expandedToRing).toBe(2);
+    expect(bridge.getState().provisions).toBe(50 - res1.cost.provisions);
+    expect(bridge.getState().florins).toBe(40 - res1.cost.florins);
+    expect(bridge.getMetrics().florinsOutToday).toBeGreaterThanOrEqual(res1.cost.florins);
+
+    const chartAfter1 = bridge.getSeaChart!();
+    expect(chartAfter1.maxGeneratedRing).toBe(2);
+    expect(chartAfter1.exploredIds).toContain(ring1Node.id);
+    expect(notices.some((n) => n.kind === 'sea_explored')).toBe(true);
+
+    // Explore Ring 2 -> expands Ring 3
+    const ring2Node = chartAfter1.nodes.find((n) => n.ring === 2)!;
+    const res2 = bridge.exploreSeaNode!(ring2Node.id);
+    expect(res2.ok).toBe(true);
+    if (!res2.ok) return;
+    expect(res2.expandedToRing).toBe(3);
+    expect(bridge.getSeaChart!().maxGeneratedRing).toBe(3);
+
+    // Reloading & resetting sea chart restores deterministic snapshots
+    bridge.loadSeaChart!(chartAfter1);
+    expect(bridge.getSeaChart!()).toEqual(chartAfter1);
+    bridge.resetSeaChart!(707);
+    expect(bridge.getSeaChart!().seed).toBe(707);
+    expect(bridge.getSeaChart!().maxGeneratedRing).toBe(1);
+
+    economySystem.dispose?.(state, { stage, signals, seed: 303 });
+  });
+});

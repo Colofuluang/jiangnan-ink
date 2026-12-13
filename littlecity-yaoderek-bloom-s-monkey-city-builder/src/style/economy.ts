@@ -183,6 +183,15 @@ export const ECONOMY = defineStyle('economy', {
   defenseRaiderHpPerWave: 0.5,
   defenseVesselBaseHp: 6,
   defenseVesselHpPerWave: 2,
+
+  // Sea Chart & procedural ring exploration costs
+  seaChartBaseProvisions: 10,
+  seaChartBaseFlorins: 8,
+  seaChartRingCostScale: 0.5,
+  seaChartInitialMaxRing: 1,
+  seaChartNodesPerRingBase: 4,
+  seaChartNodesPerRingStep: 1,
+  seaChartMaxNodesPerRing: 10,
 });
 
 export interface PieceCost {

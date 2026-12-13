@@ -57,6 +57,14 @@ import {
   type UpgradeLevel,
 } from '@/world/ledger';
 import {
+  canExploreSeaNode,
+  cloneSeaChart,
+  createSeaChart,
+  exploreSeaNode as applyExploreSeaNode,
+  rehydrateSeaChart,
+  type SeaChartState,
+} from '@/world/empire';
+import {
   cloneZones,
   createEmptyZones,
   paintZones as applyZoneBrush,
@@ -94,6 +102,7 @@ import {
   type CharterNotice,
   type CharterUpgradesStatus,
   type CharterWorldHooks,
+  type ExploreSeaNodeResult,
   type StewardActionKind,
   type StewardLogEntry,
   type StewardStatus,
@@ -105,6 +114,7 @@ interface State {
   stage: LifeStage;
   signals: Signals;
   ledger: LedgerState;
+  seaChart: SeaChartState;
   shape: ShapePlan | null;
   dressing: DressingPlan | null;
   lastPart: DayPart;
@@ -1187,6 +1197,7 @@ export default defineSystem<State>({
       stage: ctx.stage,
       signals: ctx.signals,
       ledger: initialLedger,
+      seaChart: createSeaChart(ctx.seed ?? 1),
       shape: null,
       dressing: null,
       lastPart: ctx.signals.time.part,
@@ -1488,6 +1499,54 @@ export default defineSystem<State>({
         }
         emitNotice(state, { kind: 'blessing_chosen', day: state.ledger.day, detail: id });
         return true;
+      },
+      getSeaChart: () => cloneSeaChart(state.seaChart),
+      loadSeaChart(next: SeaChartState) {
+        state.seaChart = rehydrateSeaChart(
+          next.seed,
+          next.maxGeneratedRing,
+          next.exploredIds,
+          next.discoveredDays,
+        );
+      },
+      resetSeaChart(seed?: number) {
+        const nextSeed = seed ?? state.shape?.world.seed ?? state.seaChart.seed;
+        state.seaChart = createSeaChart(nextSeed);
+      },
+      exploreSeaNode(nodeId: string): ExploreSeaNodeResult {
+        if (state.ledger.mode !== 'charter') {
+          return { ok: false, reason: 'inactive' };
+        }
+        const check = canExploreSeaNode(state.seaChart, nodeId);
+        if (!check.ok) {
+          return { ok: false, reason: check.reason };
+        }
+        if (state.ledger.provisions < check.cost.provisions) {
+          return { ok: false, reason: 'insufficient_provisions', cost: check.cost };
+        }
+        if (state.ledger.florins < check.cost.florins) {
+          return { ok: false, reason: 'insufficient_florins', cost: check.cost };
+        }
+        const outcome = applyExploreSeaNode(state.seaChart, nodeId, state.ledger.day);
+        if (!outcome.ok) {
+          return { ok: false, reason: outcome.reason };
+        }
+        state.ledger.provisions -= outcome.cost.provisions;
+        state.ledger.florins -= outcome.cost.florins;
+        state.florinsOutToday += outcome.cost.florins;
+        state.seaChart = outcome.chart;
+        clampResources(state);
+        emitNotice(state, {
+          kind: 'sea_explored',
+          day: state.ledger.day,
+          detail: `${outcome.node.kind}:${outcome.node.ring}`,
+        });
+        return {
+          ok: true,
+          node: outcome.node,
+          cost: outcome.cost,
+          expandedToRing: outcome.expandedToRing,
+        };
       },
       get keepUpkeepPaidToday() {
         return state.keepUpkeepPaidToday;

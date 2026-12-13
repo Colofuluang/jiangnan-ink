@@ -1,0 +1,29 @@
+{
+  "summary": "完成 Step 19（V2.0·无限迷雾手绘世界海图与程序化海域探索）：新建第 3 层纯函数生成器 src/world/empire.ts（基于 @/core/rand 以母岛为中心按 ring = 1, 2, 3... 确定性无限生成海盗巢穴、异国城邦与无主丰饶新岛）及注入 TownStorage 的 sidecar 持久化 src/world/empire-save.ts（不修改 save.ts 与 CharterSaveV1）；在 src/style/economy.ts、src/life/economy/bridge.ts 与 src/life/economy/economy.system.ts 接入海图快照读取、粮草/银币扣费揭雾扩环与沙盒 100% 静默隔离；新建纯 el + textContent + SVG 手绘羊皮卷海图弹窗 src/ui/charter/sea-chart.ts 并联动 src/ui/charter/hud.ts（顶部【海图】按钮与屏蔽输入/IME/长按的 KeyM 快捷键）、hud.css、scroll.ts 与 src/app/main.ts（Esc 优先关闭弹窗、刷新持久化恢复），补齐 8 语种静态 t('...') 译文并完成单测、Playwright charter E2E 与构建全量校验。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/style/economy.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire-save.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire-save.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/bridge.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/sea-chart.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/sea-chart.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/scroll.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/main.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts"
+  ]
+}

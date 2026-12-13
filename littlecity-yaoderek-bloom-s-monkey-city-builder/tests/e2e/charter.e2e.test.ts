@@ -19,7 +19,11 @@ afterEach(async () => {
 
 interface CharterWindow {
   __lc?: {
-    ui: { sync(): void } | null;
+    ui: { sync(): void; debug?(): { readonly recentring: boolean } } | null;
+    view?: {
+      getCamera(): { yaw: number; pitch: number; zoom: number; target: [number, number, number] };
+      setCamera(p: { yaw: number; pitch: number; zoom: number; target: [number, number, number] }): void;
+    };
     keeper?: { readonly current: string | null };
     autosave?: { flush(): void };
     terrain(): { readonly height: ArrayLike<number> };
@@ -42,6 +46,7 @@ interface CharterWindow {
   __lcCharter?: {
     getState(): {
       readonly mode: string;
+      readonly provisions: number;
       readonly materials: number;
       readonly florins: number;
       readonly prosperity: number;
@@ -114,6 +119,11 @@ interface CharterWindow {
     };
     getSummary(): {
       readonly shutInCount: number;
+    };
+    getSeaChart?(): {
+      readonly seed: number;
+      readonly maxGeneratedRing: number;
+      readonly exploredIds: readonly string[];
     };
   };
 }
@@ -1438,6 +1448,117 @@ describe('Little Harbor Charter E2E', () => {
     await page.click('[data-menu="charter-mode"]');
     await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
     await page.waitForSelector('[data-ui="charter-blessings-modal"]', { state: 'hidden' });
+    expect(errors).toEqual([]);
+  });
+
+  test('infinite fog Sea Chart opens via HUD button or KeyM, reveals outer rings, yields Esc before camera recentre, persists on reload, and hides in Sandbox', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    await page.waitForSelector('[data-charter-sea-chart="true"]', { state: 'visible' });
+
+    // Move camera away from home pose to verify Esc closes Sea Chart first without recentring
+    const shiftedYaw = await page.evaluate(() => {
+      const v = (window as unknown as CharterWindow).__lc!.view!;
+      const cam = v.getCamera();
+      const nextYaw = cam.yaw + 35;
+      v.setCamera({ ...cam, yaw: nextYaw });
+      return nextYaw;
+    });
+
+    // Press KeyM -> opens parchment Sea Chart modal
+    await page.keyboard.press('m');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'visible' });
+    await page.waitForSelector('[data-sea-node="ring-0-0"][data-sea-explored="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-sea-node="ring-1-0"][data-sea-explored="false"]', { state: 'visible' });
+
+    // Press Esc -> closes Sea Chart modal first without triggering camera recentre
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'hidden' });
+    const camAfterEsc = await page.evaluate(() => {
+      const lc = (window as unknown as CharterWindow).__lc!;
+      return {
+        yaw: lc.view!.getCamera().yaw,
+        recentring: lc.ui!.debug?.().recentring ?? false,
+      };
+    });
+    expect(camAfterEsc.recentring).toBe(false);
+    expect(camAfterEsc.yaw).toBeCloseTo(shiftedYaw, 4);
+
+    // Click top [Sea Chart] button -> opens modal again
+    await page.click('[data-charter-sea-chart="true"]');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'visible' });
+
+    const before = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        provisions: c.getState().provisions,
+        florins: c.getState().florins,
+        maxRing: c.getSeaChart!().maxGeneratedRing,
+      };
+    });
+    expect(before.maxRing).toBe(1);
+
+    // Select & explore Ring 1 node -> deducts food/florins, lifts fog, dynamically expands Ring 2
+    await page.click('[data-sea-node="ring-1-0"]');
+    await page.click('[data-sea-explore="ring-1-0"]');
+    await page.waitForSelector('[data-sea-node="ring-1-0"][data-sea-explored="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-sea-ring="2"]', { state: 'visible' });
+
+    // Explore Ring 2 node -> dynamically expands Ring 3
+    await page.click('[data-sea-node="ring-2-0"]');
+    await page.click('[data-sea-explore="ring-2-0"]');
+    await page.waitForSelector('[data-sea-node="ring-2-0"][data-sea-explored="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-sea-ring="3"]', { state: 'visible' });
+
+    const afterExplore = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        provisions: c.getState().provisions,
+        florins: c.getState().florins,
+        chart: c.getSeaChart!(),
+      };
+    });
+    expect(afterExplore.provisions).toBeLessThan(before.provisions);
+    expect(afterExplore.florins).toBeLessThan(before.florins);
+    expect(afterExplore.chart.maxGeneratedRing).toBe(3);
+    expect(afterExplore.chart.exploredIds).toContain('ring-1-0');
+    expect(afterExplore.chart.exploredIds).toContain('ring-2-0');
+
+    // Reload page -> verify explored Sea Chart nodes & deducted resources persist cleanly
+    await page.reload();
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+    await page.keyboard.press('m');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'visible' });
+    await page.waitForSelector('[data-sea-node="ring-1-0"][data-sea-explored="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-sea-node="ring-2-0"][data-sea-explored="true"]', { state: 'visible' });
+    await page.waitForSelector('[data-sea-ring="3"]', { state: 'visible' });
+
+    const afterReload = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        provisions: c.getState().provisions,
+        florins: c.getState().florins,
+        chart: c.getSeaChart!(),
+      };
+    });
+    expect(afterReload.provisions).toBe(afterExplore.provisions);
+    expect(afterReload.florins).toBe(afterExplore.florins);
+    expect(afterReload.chart.maxGeneratedRing).toBe(3);
+    expect(afterReload.chart.exploredIds).toEqual(afterExplore.chart.exploredIds);
+
+    // Esc closes modal before switching to Sandbox
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-sea-chart-modal"]', { state: 'hidden' });
+
+    // Switch to Sandbox -> Sea Chart button hidden & KeyM stays silent
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
+    await page.keyboard.press('m');
+    expect(await page.locator('[data-ui="charter-sea-chart-modal"]').isVisible()).toBe(false);
     expect(errors).toEqual([]);
   });
 });

@@ -1,0 +1,121 @@
+{
+  "stepId": "step-20",
+  "summarySentences": [
+    "数据与生成层：严守第 3 层纯函数规范新建 src/world/empire.ts（零 @/resolve/*、零 Math.random/DOM，全走 @/core/rand）与 src/world/empire-save.ts，实现以母岛为中心、按环带 ring = 1, 2, 3... 确定性无限向外生成海盗巢穴、异国城邦与无主丰饶新岛的程序化海域生成器，并通过注入 TownStorage 实现不破坏 save.ts 与 CharterSaveV1 的帝国海图持久化。",
+    "运行时桥接层：在 src/style/economy.ts、src/life/economy/bridge.ts 与 src/life/economy/economy.system.ts 接入海图状态快照与探索指令，于特许经营模式下校验并扣减粮草/银币揭开指定环带迷雾并动态扩展下一环未探索海域，同时确保沙盒模式 100% 静默隔离。",
+    "交互与国际化层：新建 src/ui/charter/sea-chart.ts 并联动 src/ui/charter/hud.ts、hud.css 与 src/app/main.ts，以纯 el + textContent + SVG 实现手绘羊皮卷世界海图弹窗、顶部【海图】按钮与 KeyM 快捷键（屏蔽输入/IME/长按且 Esc 优先关闭弹窗），补齐 8 语种静态 t('...') 译文及单测、Playwright E2E。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/style/economy.ts",
+      "action": "modify",
+      "reason": "注册海图探索基础粮草/银币消耗与环带递增倍率等数值键"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire.ts",
+      "action": "create",
+      "reason": "第 3 层纯函数无限迷雾海图生成器与探索状态流转逻辑（基于 @/core/rand）"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire.test.ts",
+      "action": "create",
+      "reason": "验证同种子确定性生成、环带无限扩展、节点类型分布与探索边界条件"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire-save.ts",
+      "action": "create",
+      "reason": "基于 TownStorage 依赖注入的帝国与海图状态持久化及损坏数据兜底清洗"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/empire-save.test.ts",
+      "action": "create",
+      "reason": "验证海图已探索节点保存/读取及损坏 JSON 安全降级"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "在 CharterBridge 暴露海图状态读取与探索揭雾接口及通知类型"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "在运行时系统维护海图状态、执行探索扣费与揭雾扩环并保持沙盒隔离"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.test.ts",
+      "action": "modify",
+      "reason": "新增海图探索扣费、扩展外环与沙盒隔离运行时单测"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/sea-chart.ts",
+      "action": "create",
+      "reason": "纯原生 el + textContent + SVG 手绘羊皮卷世界海图弹窗与探索交互"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/sea-chart.test.ts",
+      "action": "create",
+      "reason": "海图弹窗渲染、探索点击回调、Esc 关闭与防 XSS 单元测试"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "顶部 HUD 新增【海图】入口按钮与 KeyM 快捷键（含输入/IME/repeat 屏蔽）"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "手绘羊皮卷海图弹窗、环带节点、迷雾遮罩与水墨连线样式"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/main.ts",
+      "action": "modify",
+      "reason": "串联 empire-save 持久化、SeaChart 弹窗挂载、Esc 分级拦截与状态刷新"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json",
+      "action": "modify",
+      "reason": "补充中文海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+      "action": "modify",
+      "reason": "补充德语海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+      "action": "modify",
+      "reason": "补充西语海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+      "action": "modify",
+      "reason": "补充法语海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+      "action": "modify",
+      "reason": "补充日语海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+      "action": "modify",
+      "reason": "补充韩语海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+      "action": "modify",
+      "reason": "补充葡语海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+      "action": "modify",
+      "reason": "补充土语海图与海域探索词条"
+    },
+    {
+      "path": "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "新增 Step 19 海图打开、KeyM/Esc 快捷键、外环探索揭雾与刷新持久化 E2E 用例"
+    }
+  ],
+  "selfCheckPlan": "在 /Volumes/LaCie/Little City模拟经营/littlecity-yaoderek-bloom-s-monkey-city-builder 目录下先确认 node -v >= 22.12 并执行 dot_clean -m . 清理 AppleDouble 文件；依次执行 npm run translate 核验九语种 0 missing / 0 stale / 0 bare，执行 npm run check（覆盖 tsc --noEmit、eslint --max-warnings 0、vitest unit 与 Playwright charter.e2e.test.ts），并执行 npm run build；实机访问 ?mode=charter 点击顶部【海图】或按 M 键打开羊皮卷海图，消耗粮草/银币揭开外环迷雾并生成下一环节点，按 Esc 确认优先关闭海图而不触发回全岛镜头，刷新页面验证已探索海图节点完整保留。"
+}

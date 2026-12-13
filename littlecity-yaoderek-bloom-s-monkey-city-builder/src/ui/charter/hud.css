@@ -758,6 +758,7 @@
 .lc-flying .lc-charter-steward-card,
 .lc-flying .lc-charter-upgrades-card,
 .lc-flying .lc-charter-blessings-card,
+.lc-flying .lc-charter-sea-chart-backdrop,
 .lc-flying .lc-charter-piece-card,
 .lc-flying .lc-charter-raid-alert,
 .lc-flying .lc-charter-raid-fx,
@@ -1163,4 +1164,264 @@
 .lc-charter-blessing-foot {
   display: flex;
   justify-content: flex-end;
+}
+
+/* ── Hand-drawn Parchment World Sea Chart Modal ──────────────────────────── */
+
+.lc-charter-sea-chart-backdrop {
+  z-index: 38;
+}
+
+.lc-charter-sea-chart-modal {
+  max-width: min(760px, calc(100vw - 24px));
+  width: 100%;
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: linear-gradient(165deg, #f8efd9 0%, #efe1be 58%, #e5d2a7 100%);
+  border: 2px solid var(--lc-ink);
+  box-shadow: 0 12px 30px rgba(42, 31, 18, 0.34);
+}
+
+.lc-charter-sea-chart-badge,
+.lc-charter-sea-chart-stores {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 250, 236, 0.85);
+  border: 1.2px solid var(--lc-ink);
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lc-charter-sea-chart-stores {
+  background: rgba(255, 217, 110, 0.45);
+}
+
+.lc-charter-sea-chart-sub {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  opacity: 0.84;
+}
+
+.lc-sea-chart-map-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border: 1.8px solid var(--lc-ink);
+  border-radius: 12px 10px 14px 11px / 11px 14px 10px 12px;
+  background: radial-gradient(circle at center, #fbf3df 0%, #ead6aa 72%, #d7bf8e 100%);
+  overflow: hidden;
+}
+
+.lc-sea-chart-svg {
+  width: 100%;
+  max-height: min(440px, 52vh);
+  display: block;
+  user-select: none;
+}
+
+.lc-sea-parchment-bg {
+  fill: transparent;
+}
+
+.lc-sea-compass-line {
+  stroke: rgba(65, 48, 30, 0.16);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.lc-sea-compass-label {
+  fill: rgba(65, 48, 30, 0.56);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.lc-sea-ring-circle {
+  fill: none;
+  stroke: rgba(65, 48, 30, 0.28);
+  stroke-width: 1.2;
+  stroke-dasharray: 5 4;
+}
+
+.lc-sea-mist-circle {
+  fill: none;
+  stroke: rgba(88, 72, 54, 0.42);
+  stroke-width: 2.2;
+  stroke-dasharray: 8 6;
+}
+
+.lc-sea-lane {
+  stroke-linecap: round;
+}
+
+.lc-sea-lane.lc-explored {
+  stroke: rgba(58, 42, 28, 0.82);
+  stroke-width: 2;
+}
+
+.lc-sea-lane.lc-fog {
+  stroke: rgba(58, 42, 28, 0.36);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 4;
+}
+
+.lc-sea-node {
+  cursor: pointer;
+}
+
+.lc-sea-node-halo {
+  fill: none;
+  stroke: #b5472a;
+  stroke-width: 2.4;
+  stroke-dasharray: 3 2;
+}
+
+.lc-sea-node-seal {
+  stroke: var(--lc-ink);
+  stroke-width: 1.8;
+  transition: transform 0.12s ease;
+}
+
+.lc-sea-node:hover .lc-sea-node-seal {
+  stroke-width: 2.4;
+}
+
+.lc-sea-node.lc-kind-mother_island .lc-sea-node-seal {
+  fill: #ffe084;
+}
+
+.lc-sea-node.lc-kind-pirate_lair.lc-explored .lc-sea-node-seal {
+  fill: #e88e7c;
+}
+
+.lc-sea-node.lc-kind-city_state.lc-explored .lc-sea-node-seal {
+  fill: #9dc6e2;
+}
+
+.lc-sea-node.lc-kind-fertile_island.lc-explored .lc-sea-node-seal {
+  fill: #9fd19c;
+}
+
+.lc-sea-node.lc-fog.lc-reachable .lc-sea-node-seal {
+  fill: #e6dac0;
+  stroke-dasharray: 3 2;
+}
+
+.lc-sea-node.lc-fog.lc-locked .lc-sea-node-seal {
+  fill: #cbbca0;
+  opacity: 0.72;
+  stroke-dasharray: 2 3;
+}
+
+.lc-sea-node-glyph {
+  font-size: 12px;
+  font-weight: 800;
+  fill: var(--lc-ink);
+  pointer-events: none;
+}
+
+.lc-sea-node-caption {
+  font-size: 9.5px;
+  font-weight: 800;
+  fill: var(--lc-ink);
+  pointer-events: none;
+}
+
+.lc-sea-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.lc-sea-legend-item,
+.lc-sea-inspector-badge {
+  padding: 2px 7px;
+  border-radius: 8px;
+  border: 1.2px solid var(--lc-ink);
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(255, 252, 242, 0.8);
+}
+
+.lc-sea-legend-item.lc-kind-mother_island,
+.lc-sea-inspector-badge.lc-kind-mother_island {
+  background: #ffe084;
+}
+
+.lc-sea-legend-item.lc-kind-pirate_lair,
+.lc-sea-inspector-badge.lc-kind-pirate_lair {
+  background: rgba(229, 107, 88, 0.28);
+}
+
+.lc-sea-legend-item.lc-kind-city_state,
+.lc-sea-inspector-badge.lc-kind-city_state {
+  background: rgba(120, 178, 214, 0.34);
+}
+
+.lc-sea-legend-item.lc-kind-fertile_island,
+.lc-sea-inspector-badge.lc-kind-fertile_island {
+  background: rgba(114, 176, 134, 0.34);
+}
+
+.lc-sea-legend-item.lc-kind-fog,
+.lc-sea-inspector-badge.lc-kind-fog {
+  background: rgba(176, 160, 132, 0.36);
+}
+
+.lc-sea-chart-inspector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(255, 250, 236, 0.78);
+  border: 1.5px solid var(--lc-ink);
+}
+
+.lc-sea-inspector-info {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lc-sea-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.lc-sea-inspector-title {
+  font-size: 13.5px;
+  font-weight: 900;
+}
+
+.lc-sea-inspector-meta {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.lc-sea-inspector-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.38;
+  opacity: 0.88;
+}
+
+.lc-sea-explore-btn {
+  padding: 6px 12px;
+  font-size: 11.5px;
 }

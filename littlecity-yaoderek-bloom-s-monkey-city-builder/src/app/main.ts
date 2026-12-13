@@ -71,8 +71,13 @@ import { createCharterGuide, findGuidedPlan, type CharterGoalId, type CharterGui
 import { createCharterPieceCard, type CharterPieceCard } from '@/ui/charter/piece-card';
 import { createCharterRaidFx, type CharterRaidFx } from '@/ui/charter/raid-fx';
 import { createCharterScroll, type CharterScroll } from '@/ui/charter/scroll';
+import {
+  createCharterSeaChartModal,
+  type CharterSeaChartModal,
+} from '@/ui/charter/sea-chart';
 import { createCharterZonesOverlay, type CharterZonesOverlay } from '@/ui/charter/zones-overlay';
 import { loadCharterState, saveCharterState } from '@/world/charter-save';
+import { loadEmpireState, saveEmpireState } from '@/world/empire-save';
 import { createInitialLedger, type CharterMode, type CharterSpeed, type LedgerState } from '@/world/ledger';
 import {
   createEmptyZones,
@@ -182,6 +187,7 @@ let life: LifeRuntime = createLife(view.stage, signals);
 let ui: Interface | null = null;
 let charterHud: CharterHud | null = null;
 let charterBlessings: CharterBlessingsModal | null = null;
+let charterSeaChart: CharterSeaChartModal | null = null;
 let charterScroll: CharterScroll | null = null;
 let charterGuide: CharterGuide | null = null;
 let charterPieceCard: CharterPieceCard | null = null;
@@ -202,6 +208,7 @@ const autosave = createAutosave({
   write: (w) => {
     const ok = keeper.save(w);
     persistCharter();
+    persistEmpire();
     return ok;
   },
   onFail: () => ui?.feedback.toast(t('This browser will not let the town be saved, so it lasts only until you close the page.')),
@@ -259,6 +266,24 @@ function persistCharter(): void {
   saveCharterState(storage(), charterTownId(), bridge.getState(), game.world);
 }
 
+function persistEmpire(): void {
+  const bridge = charterOf(view.stage);
+  if (!autosave.enabled || bridge?.getState().mode !== 'charter' || !bridge.getSeaChart) return;
+  saveEmpireState(storage(), charterTownId(), bridge.getSeaChart(), game.world);
+}
+
+function restoreEmpire(world: World, resetOnMissing = true): void {
+  const bridge = charterOf(view.stage);
+  if (!bridge || bridge.getState().mode !== 'charter') return;
+  const loaded =
+    urlCharterChapter() === null ? loadEmpireState(storage(), charterTownId(), world) : null;
+  if (loaded) {
+    bridge.loadSeaChart?.(loaded);
+  } else if (resetOnMissing) {
+    bridge.resetSeaChart?.(world.seed);
+  }
+}
+
 function restoreCharter(world: World, explicit?: LedgerState | null, fallbackFresh = false): void {
   const bridge = charterOf(view.stage);
   if (!bridge || bridge.getState().mode !== 'charter') return;
@@ -297,6 +322,7 @@ function setCharterMode(nextMode: CharterMode): void {
     charterHud?.closePopover();
     charterHud?.clearZoneBrush();
     charterBlessings?.reset();
+    charterSeaChart?.reset();
     charterScroll?.resetDismissed();
     const url = new URL(location.href);
     url.searchParams.delete('mode');
@@ -305,6 +331,7 @@ function setCharterMode(nextMode: CharterMode): void {
     ui?.sync();
     charterHud?.update();
     charterBlessings?.update();
+    charterSeaChart?.update();
     charterScroll?.update();
     charterPieceCard?.update();
     charterZonesOverlay?.update();
@@ -325,13 +352,16 @@ function setCharterMode(nextMode: CharterMode): void {
     charterSpeed = 1;
     statsStrip?.hide(true);
     persistCharter();
+    persistEmpire();
     return;
   }
 
   bridge.setMode('charter');
   blueprint.reset(baseTerrain);
   restoreCharter(game.world, existingCharter, true);
+  restoreEmpire(game.world, true);
   charterBlessings?.reset();
+  charterSeaChart?.reset();
   charterScroll?.resetDismissed();
   const url = new URL(location.href);
   url.searchParams.set('mode', 'charter');
@@ -340,15 +370,18 @@ function setCharterMode(nextMode: CharterMode): void {
   ui?.sync();
   charterHud?.update();
   charterBlessings?.update();
+  charterSeaChart?.update();
   charterScroll?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();
   charterRaidFx?.update();
   statsStrip?.hide(true);
   persistCharter();
+  persistEmpire();
 }
 
 restoreCharter(start.world);
+restoreEmpire(start.world);
 
 function countShapeShutInHouses(shape: ShapePlan): number {
   const nav = buildNav(shape, { props: [], actors: [], sockets: [], nav: null });
@@ -595,13 +628,16 @@ function open(next: GameStart, importedCharter?: LedgerState | null): void {
   game.restart(tiered(next));
   blueprint.reset(baseTerrain);
   restoreCharter(next.world, importedCharter, importedCharter === undefined);
+  restoreEmpire(next.world, true);
   charterGuide?.clear();
   charterHud?.closePopover();
   charterHud?.clearZoneBrush();
   charterBlessings?.reset();
+  charterSeaChart?.reset();
   charterScroll?.resetDismissed();
   charterHud?.update();
   charterBlessings?.update();
+  charterSeaChart?.update();
   charterScroll?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();
@@ -621,6 +657,7 @@ function leaving(): void {
   if (!autosave.enabled) return;
   autosave.flush();
   persistCharter();
+  persistEmpire();
   snap();
 }
 /** The world when the last growth finished: growing again over it is another try, not a new town. */
@@ -795,6 +832,10 @@ ui = createInterface({
         charterHud?.update();
         return true;
       }
+      if (charterSeaChart?.closeOnEscape()) {
+        charterHud?.update();
+        return true;
+      }
       if (charterHud?.closePopover()) return true;
       if (charterHud?.clearZoneBrush()) return true;
       if (charterGuide?.isActive()) {
@@ -861,6 +902,7 @@ charterHud = createCharterHud({
   hasOpenModal: () =>
     (ui?.hasOpenPopup() ?? false) ||
     (charterBlessings?.hasOpenModal() ?? false) ||
+    (charterSeaChart?.hasOpenModal() ?? false) ||
     (charterScroll?.hasOpenModal() ?? false) ||
     (charterHud?.hasOpenPopover() ?? false),
   getSpeed: () => charterSpeed,
@@ -903,6 +945,10 @@ charterHud = createCharterHud({
   onOpenPendingBlessing: () => {
     charterBlessings?.openPending();
   },
+  isSeaChartOpen: () => charterSeaChart?.hasOpenModal() ?? false,
+  onToggleSeaChart: () => {
+    charterSeaChart?.toggle();
+  },
   onDraftMutated: () => {
     ui?.sync();
     charterPieceCard?.update();
@@ -940,8 +986,29 @@ charterScroll = createCharterScroll({
     open(freshIsland(newSeed()), createInitialLedger('charter', ECONOMY.basePopCap));
     charterSpeed = 1;
     persistCharter();
+    persistEmpire();
   },
   onSelectGoal: (goalId) => activateCharterGuide(goalId),
+});
+charterSeaChart = createCharterSeaChartModal({
+  root: ui.el,
+  getBridge: () => charterOf(view.stage),
+  onBeforeOpen: () => {
+    charterHud?.closePopover();
+  },
+  onExplored: () => {
+    if (autosave.enabled && charterOf(view.stage)?.getState().mode === 'charter') {
+      keeper.save(game.world);
+      persistCharter();
+      persistEmpire();
+    }
+    charterHud?.update();
+    charterScroll?.update();
+  },
+  onVisibilityChange: () => {
+    charterHud?.update();
+  },
+  onToast: (msg) => ui?.feedback.toast(msg),
 });
 charterBlessings = createCharterBlessingsModal({
   root: ui.el,
@@ -1001,6 +1068,7 @@ if (shared && !shared.ok) {
 window.addEventListener('pagehide', () => {
   autosave.flush();
   persistCharter();
+  persistEmpire();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') leaving();
@@ -1124,6 +1192,7 @@ function frame(now: number): void {
     persistCharter();
   }
   charterHud?.update();
+  charterSeaChart?.update();
   charterScroll?.update();
   charterGuide?.update();
   charterPieceCard?.update();

@@ -163,6 +163,19 @@ export function formatCharterNotice(notice: CharterNotice): string {
       return t('Day {d}: Sacred bell converted a coastal pirate into a citizen!', {
         d: notice.day,
       });
+    case 'sea_explored': {
+      const [kind = 'fertile_island', ring = '1'] = (notice.detail ?? '').split(':');
+      if (kind === 'pirate_lair') {
+        return t('Day {d}: Scouts charted a Pirate Lair in Ring {r}!', { d: notice.day, r: ring });
+      }
+      if (kind === 'city_state') {
+        return t('Day {d}: Fleet contacted a Foreign City-State in Ring {r}!', { d: notice.day, r: ring });
+      }
+      return t('Day {d}: Expeditions mapped a Fertile New Island in Ring {r}!', {
+        d: notice.day,
+        r: ring,
+      });
+    }
   }
 }
 

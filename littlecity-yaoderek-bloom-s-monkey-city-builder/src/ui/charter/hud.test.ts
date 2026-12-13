@@ -211,22 +211,46 @@ describe('handleCharterKey priority, IME/input guards, and tray 0-9 safety', () 
     const calls: string[] = [];
     let active = true;
     let modal = false;
+    let seaChartOpen = false;
     let dirty = false;
 
     const actions: CharterKeyActions = {
       isActive: () => active,
-      hasOpenModal: () => modal,
+      hasOpenModal: () => modal || seaChartOpen,
       isDirty: () => dirty,
       togglePause: () => calls.push('pause'),
       stepSpeed: (d) => calls.push(`speed:${d}`),
       commitDraft: () => calls.push('commit'),
       clearDraft: () => calls.push('clear'),
+      isSeaChartOpen: () => seaChartOpen,
+      toggleSeaChart: () => {
+        seaChartOpen = !seaChartOpen;
+        calls.push(`sea:${seaChartOpen}`);
+      },
     };
 
     // Space prevents page scroll & toggles pause
     const space = makeKey('Space');
     expect(handleCharterKey(space, 'bubble', actions)).toBe(true);
     expect(space.prevented).toBe(true);
+
+    // KeyM opens Sea Chart when no other modal is open, and toggles it closed when open
+    const mOpen = makeKey('KeyM');
+    expect(handleCharterKey(mOpen, 'bubble', actions)).toBe(true);
+    expect(mOpen.prevented).toBe(true);
+    expect(seaChartOpen).toBe(true);
+
+    const mClose = makeKey('KeyM');
+    expect(handleCharterKey(mClose, 'bubble', actions)).toBe(true);
+    expect(seaChartOpen).toBe(false);
+
+    // KeyM yields when another modal (not Sea Chart) is open, and ignores repeat/IME/typing
+    modal = true;
+    expect(handleCharterKey(makeKey('KeyM'), 'bubble', actions)).toBe(false);
+    modal = false;
+    expect(handleCharterKey(makeKey('KeyM', { repeat: true }), 'bubble', actions)).toBe(false);
+    expect(handleCharterKey(makeKey('KeyM', { isComposing: true }), 'bubble', actions)).toBe(false);
+    expect(handleCharterKey(makeKey('KeyM', { target: { tagName: 'INPUT' } as unknown as EventTarget }), 'bubble', actions)).toBe(false);
 
     // BracketLeft / BracketRight step speed
     expect(handleCharterKey(makeKey('BracketLeft'), 'bubble', actions)).toBe(true);
@@ -260,8 +284,9 @@ describe('handleCharterKey priority, IME/input guards, and tray 0-9 safety', () 
     expect(handleCharterKey(makeKey('Digit1'), 'bubble', actions)).toBe(false);
     active = false;
     expect(handleCharterKey(makeKey('Space'), 'bubble', actions)).toBe(false);
+    expect(handleCharterKey(makeKey('KeyM'), 'bubble', actions)).toBe(false);
 
-    expect(calls).toEqual(['pause', 'speed:-1', 'speed:1', 'commit', 'clear']);
+    expect(calls).toEqual(['pause', 'sea:true', 'sea:false', 'speed:-1', 'speed:1', 'commit', 'clear']);
   });
 });
 

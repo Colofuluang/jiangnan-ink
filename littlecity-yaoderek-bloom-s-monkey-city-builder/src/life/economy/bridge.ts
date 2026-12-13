@@ -51,6 +51,7 @@ import {
   type UpgradesState,
 } from '@/world/ledger';
 import type { Crowd } from '../people/crowd';
+import type { ExplorationCost, SeaChartState, SeaNode } from '@/world/empire';
 import type { ZoneBrush, ZonesState } from '@/world/zones';
 
 export type CharterNoticeKind =
@@ -74,7 +75,8 @@ export type CharterNoticeKind =
   | 'tier_blocked'
   | 'blessing_offered'
   | 'blessing_chosen'
-  | 'blessing_convert';
+  | 'blessing_convert'
+  | 'sea_explored';
 
 export type StewardActionKind = 'feed' | 'repair' | 'repel';
 
@@ -237,6 +239,27 @@ export interface CharterWorldHooks {
   ) => ZoneGrowthResult;
 }
 
+export type ExploreSeaFailReason =
+  | 'inactive'
+  | 'not_found'
+  | 'already_explored'
+  | 'ring_locked'
+  | 'insufficient_provisions'
+  | 'insufficient_florins';
+
+export type ExploreSeaNodeResult =
+  | {
+      readonly ok: true;
+      readonly node: SeaNode;
+      readonly cost: ExplorationCost;
+      readonly expandedToRing: number | null;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: ExploreSeaFailReason;
+      readonly cost?: ExplorationCost;
+    };
+
 export interface CharterBridge {
   getState(): Readonly<LedgerState>;
   getSummary(): TownSummary;
@@ -267,6 +290,10 @@ export interface CharterBridge {
   ringRaidBell?(): boolean;
   getBlessingsStatus?(): CharterBlessingsStatus;
   chooseBlessing?(id: BlessingId): boolean;
+  getSeaChart?(): SeaChartState;
+  loadSeaChart?(next: SeaChartState): void;
+  resetSeaChart?(seed?: number): void;
+  exploreSeaNode?(nodeId: string): ExploreSeaNodeResult;
   connectWorldHooks(hooks: CharterWorldHooks | null): void;
   readonly keepUpkeepPaidToday: boolean;
   readonly raidWarningActive: boolean;
