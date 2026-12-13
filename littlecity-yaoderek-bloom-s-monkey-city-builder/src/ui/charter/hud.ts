@@ -3,19 +3,27 @@
 
 import type { BlueprintErrorCode, BlueprintSession, RecipeId } from '@/app/blueprint';
 import { t } from '@/i18n';
-import {
-  REPEL_RAID_COST,
-  type CharterBridge,
-  type CharterDefenseLevel,
-  type CharterDefenseStatus,
-  type CharterMetrics,
-  type StewardAdviceKind,
-  type StewardLogEntry,
-  type StewardStatus,
+import type {
+  CharterBridge,
+  CharterDefenseLevel,
+  CharterDefenseStatus,
+  CharterMetrics,
+  CharterMonuments,
+  CharterUpgradesStatus,
+  StewardAdviceKind,
+  StewardLogEntry,
+  StewardStatus,
 } from '@/life/economy/bridge';
+import { REPEL_RAID_COST } from '@/life/economy/bridge';
 import { seasonAt, type Season } from '@/life/season';
 import { ECONOMY } from '@/style/economy';
-import type { CharterSpeed, StewardConfig } from '@/world/ledger';
+import type {
+  CharterSpeed,
+  CitizenTier,
+  CitizenTierEvaluation,
+  StewardConfig,
+  UpgradeKind,
+} from '@/world/ledger';
 import type { ZoneBrush } from '@/world/zones';
 import { el } from '../dom';
 import type { CharterGoalId } from './guide';
@@ -200,8 +208,44 @@ export function handleCharterKey(
   return false;
 }
 
+export function citizenTierName(tier: CitizenTier): string {
+  switch (tier) {
+    case 1:
+      return t('Drifters (1–12)');
+    case 2:
+      return t('Townsfolk (13–25)');
+    case 3:
+      return t('Burghers (26–42)');
+    case 4:
+      return t('Royal Nobles (43–60)');
+  }
+}
+
+export function upgradeTitle(kind: UpgradeKind): string {
+  switch (kind) {
+    case 'district':
+      return t('District Renewal');
+    case 'workshop':
+      return t('Workshop Craftsmanship');
+    case 'artillery':
+      return t('Heavy Artillery Towers');
+  }
+}
+
+export function upgradeDesc(kind: UpgradeKind): string {
+  switch (kind) {
+    case 'district':
+      return t('+10% tax/lv, +1 dawn morale/lv, and faster residential growth at Lv.2+.');
+    case 'workshop':
+      return t('+20% food & timber production from mills, piers, and harbour carts per level.');
+    case 'artillery':
+      return t('+25% raid defense speed & reduced arson damage per level.');
+  }
+}
+
 export type CharterResourceKind =
   | 'population'
+  | 'tier'
   | 'provisions'
   | 'materials'
   | 'florins'
@@ -221,6 +265,7 @@ export interface CharterHudOptions {
   readonly onLocateRaid?: (pos: readonly [number, number, number]) => void;
   readonly onGuideGoal?: (goalId: CharterGoalId) => void;
   readonly onStewardChanged?: () => void;
+  readonly onUpgradesChanged?: () => void;
   readonly onZoneBrushChange?: (brush: ZoneBrush | null) => void;
   readonly onToast: (msg: string) => void;
   /** When true, host (interface.ts onEscape) invokes charter Escape handling after closeAll(). */
@@ -234,6 +279,7 @@ export interface CharterHud {
   readonly resCardEl: HTMLElement;
   readonly decreesCardEl: HTMLElement;
   readonly stewardCardEl: HTMLElement;
+  readonly upgradesCardEl: HTMLElement;
   readonly raidAlertEl: HTMLElement;
   getZoneBrush(): ZoneBrush | null;
   setZoneBrush(brush: ZoneBrush | null): void;
@@ -310,11 +356,13 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   let openResource: CharterResourceKind | null = null;
   let decreesOpen = false;
   let stewardOpen = false;
+  let upgradesOpen = false;
   let activeZoneBrush: ZoneBrush | null = null;
   let subscribedBridge: CharterBridge | null = null;
   let unsubNotice: (() => void) | null = null;
   let renderedSignature: string | null = null;
   let stewardSignature: string | null = null;
+  let upgradesSignature: string | null = null;
   let activeAdviceGoal: CharterGoalId | null = null;
 
   const syncNoticeSubscription = (bridge: CharterBridge | null): void => {
@@ -324,7 +372,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     subscribedBridge = bridge;
     if (bridge) {
       unsubNotice = bridge.onNotice((n) => {
-        if (n.kind === 'zone_growth') {
+        if (n.kind === 'zone_growth' || n.kind === 'upgrades_unpaid' || n.kind === 'tier_up') {
           opts.onToast(formatCharterNotice(n));
         }
       });
@@ -334,6 +382,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const toggleResource = (kind: CharterResourceKind): void => {
     decreesOpen = false;
     stewardOpen = false;
+    upgradesOpen = false;
     openResource = openResource === kind ? null : kind;
     api.update();
   };
@@ -341,6 +390,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const toggleDecrees = (): void => {
     openResource = null;
     stewardOpen = false;
+    upgradesOpen = false;
     decreesOpen = !decreesOpen;
     api.update();
   };
@@ -348,7 +398,16 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const toggleSteward = (): void => {
     openResource = null;
     decreesOpen = false;
+    upgradesOpen = false;
     stewardOpen = !stewardOpen;
+    api.update();
+  };
+
+  const toggleUpgrades = (): void => {
+    openResource = null;
+    decreesOpen = false;
+    stewardOpen = false;
+    upgradesOpen = !upgradesOpen;
     api.update();
   };
 
@@ -357,6 +416,17 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     class: 'lc-charter-pill lc-charter-pill-btn',
     attrs: { type: 'button', 'data-charter-res': 'population', 'aria-expanded': 'false' },
     on: { click: () => toggleResource('population') },
+  });
+  const tierPill = el('button', {
+    class: 'lc-charter-pill lc-charter-pill-btn',
+    attrs: {
+      type: 'button',
+      'data-charter-res': 'tier',
+      'data-charter-tier': '1',
+      'data-charter-tier-met': 'true',
+      'aria-expanded': 'false',
+    },
+    on: { click: () => toggleResource('tier') },
   });
   const foodValueEl = el('span');
   const foodRateEl = el('span', {
@@ -417,6 +487,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   });
   const resButtons: ReadonlyArray<readonly [CharterResourceKind, HTMLButtonElement]> = [
     ['population', popPill],
+    ['tier', tierPill],
     ['provisions', foodPill],
     ['materials', timberPill],
     ['florins', florinPill],
@@ -529,6 +600,14 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     title: t('Town Steward automation and morning report'),
     attrs: { type: 'button', 'data-charter-steward': 'true', 'aria-expanded': 'false' },
     on: { click: toggleSteward },
+  });
+
+  const upgradesBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Upgrades'),
+    title: t('Old-town upgrades and modular monument multipliers'),
+    attrs: { type: 'button', 'data-charter-upgrades': 'true', 'aria-expanded': 'false' },
+    on: { click: toggleUpgrades },
   });
 
   const decreesCloseBtn = el('button', {
@@ -798,6 +877,176 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     }
   };
 
+  const upgradesCloseBtn = el('button', {
+    class: 'lc-charter-guide-close',
+    text: '×',
+    attrs: { type: 'button', 'aria-label': t('Close'), 'data-charter-upgrades-close': 'true' },
+    on: {
+      click: () => {
+        upgradesOpen = false;
+        api.update();
+      },
+    },
+  });
+
+  const upgradesUpkeepEl = el('div', {
+    class: 'lc-charter-upgrades-upkeep',
+    attrs: { 'data-charter-upgrades-upkeep': 'true' },
+  });
+
+  const runUpgrade = (kind: UpgradeKind): void => {
+    const bridge = opts.getBridge();
+    if (!bridge) return;
+    if (bridge.performUpgrade(kind)) {
+      const nextLv = bridge.getState().upgrades[kind];
+      opts.onToast(t('{name} upgraded to Lv.{lv}!', { name: upgradeTitle(kind), lv: nextLv }));
+      opts.onUpgradesChanged?.();
+      api.update();
+    } else {
+      opts.onToast(t('Cannot upgrade: insufficient timber or florins.'));
+    }
+  };
+
+  const upgradeKinds: readonly UpgradeKind[] = ['district', 'workshop', 'artillery'];
+  const makeUpgradeRow = (kind: UpgradeKind) => {
+    const lvEl = el('span', {
+      class: 'lc-charter-upgrade-lv',
+      attrs: { 'data-charter-upgrade-level': kind },
+    });
+    const upkeepEl = el('span', { class: 'lc-charter-upgrade-cost' });
+    const btn = el('button', {
+      class: 'lc-charter-btn lc-primary',
+      attrs: { type: 'button', 'data-charter-upgrade': kind },
+      on: { click: () => runUpgrade(kind) },
+    });
+    const row = el('div', { class: 'lc-charter-decree-row' }, [
+      el('div', { class: 'lc-charter-upgrade-head' }, [
+        el('strong', { class: 'lc-charter-upgrade-name', text: upgradeTitle(kind) }),
+        lvEl,
+      ]),
+      el('span', { class: 'lc-charter-decree-desc', text: upgradeDesc(kind) }),
+      el('div', { class: 'lc-charter-upgrade-foot' }, [upkeepEl, btn]),
+    ]);
+    return { row, lvEl, upkeepEl, btn };
+  };
+  const upgradeRowControls: Record<UpgradeKind, ReturnType<typeof makeUpgradeRow>> = {
+    district: makeUpgradeRow('district'),
+    workshop: makeUpgradeRow('workshop'),
+    artillery: makeUpgradeRow('artillery'),
+  };
+
+  const monumentCastleEl = el('div', {
+    class: 'lc-charter-monument-row',
+    attrs: { 'data-charter-monument': 'castle' },
+  });
+  const monumentCathedralEl = el('div', {
+    class: 'lc-charter-monument-row',
+    attrs: { 'data-charter-monument': 'cathedral' },
+  });
+  const monumentMarketEl = el('div', {
+    class: 'lc-charter-monument-row',
+    attrs: { 'data-charter-monument': 'market' },
+  });
+
+  const upgradesCardEl = el(
+    'div',
+    {
+      class: 'lc-card lc-charter-upgrades-card',
+      attrs: { 'data-ui': 'charter-upgrades-card', role: 'dialog', hidden: '' },
+    },
+    [
+      el('div', { class: 'lc-charter-res-head' }, [
+        el('h3', { class: 'lc-charter-res-title', text: t('Old-Town Upgrades & Monuments') }),
+        upgradesCloseBtn,
+      ]),
+      upgradesUpkeepEl,
+      el('div', { class: 'lc-charter-decree-list' }, [
+        upgradeRowControls.district.row,
+        upgradeRowControls.workshop.row,
+        upgradeRowControls.artillery.row,
+      ]),
+      el(
+        'div',
+        {
+          class: 'lc-charter-monuments-box',
+          attrs: { 'data-charter-monuments': 'true' },
+        },
+        [
+          el('div', {
+            class: 'lc-charter-steward-log-title',
+            text: t('Modular Monument Multipliers'),
+          }),
+          monumentCastleEl,
+          monumentCathedralEl,
+          monumentMarketEl,
+        ],
+      ),
+    ],
+  );
+
+  const renderUpgradesCard = (
+    up: CharterUpgradesStatus,
+    mon: CharterMonuments,
+    materials: number,
+    florins: number,
+  ): void => {
+    const slotSig = upgradeKinds
+      .map((k) => `${k}:${up.slots[k].level}:${up.slots[k].canAfford}`)
+      .join('|');
+    const monSig = `${mon.castle.blocks}:${mon.castle.height}:${mon.castle.multiplier}|${mon.cathedral.blocks}:${mon.cathedral.height}:${mon.cathedral.multiplier}|${mon.market.blocks}:${mon.market.height}:${mon.market.multiplier}`;
+    const sig = `${up.paidToday}:${up.totalDailyUpkeep}:${materials}:${florins}:${slotSig}:${monSig}`;
+    if (upgradesSignature === sig) return;
+    upgradesSignature = sig;
+
+    upgradesUpkeepEl.textContent = up.paidToday
+      ? t('Daily Upkeep: {n}F/d · Status: Active', { n: up.totalDailyUpkeep })
+      : t('Daily Upkeep: {n}F/d · Status: Unpaid (bonuses paused)', { n: up.totalDailyUpkeep });
+    upgradesUpkeepEl.classList.toggle('lc-warn', !up.paidToday);
+
+    for (const kind of upgradeKinds) {
+      const slot = up.slots[kind];
+      const ctrl = upgradeRowControls[kind];
+      ctrl.lvEl.textContent = t('Lv.{lv}/{max}', { lv: slot.level, max: slot.maxLevel });
+      if (slot.nextCost) {
+        ctrl.upkeepEl.textContent = t('Upkeep: {cur}F/d → {next}F/d', {
+          cur: slot.currentUpkeep,
+          next: slot.nextUpkeep,
+        });
+        ctrl.btn.textContent = t('Upgrade ({mat}T · {fl}F)', {
+          mat: slot.nextCost.materials,
+          fl: slot.nextCost.florins,
+        });
+        ctrl.btn.disabled = !slot.canAfford;
+      } else {
+        ctrl.upkeepEl.textContent = t('Upkeep: {cur}F/d (Max)', { cur: slot.currentUpkeep });
+        ctrl.btn.textContent = t('Max Level');
+        ctrl.btn.disabled = true;
+      }
+    }
+
+    monumentCastleEl.textContent = mon.castle.active
+      ? t('Castle Fortress: {mult}× Defense ({b} blocks · H{h})', {
+          mult: mon.castle.multiplier,
+          b: mon.castle.blocks,
+          h: mon.castle.height,
+        })
+      : t('Castle Fortress: Inactive (build Keep + Turrets/Walls)');
+    monumentCathedralEl.textContent = mon.cathedral.active
+      ? t('Grand Cathedral: {mult}× Morale ({b} blocks · H{h})', {
+          mult: mon.cathedral.multiplier,
+          b: mon.cathedral.blocks,
+          h: mon.cathedral.height,
+        })
+      : t('Grand Cathedral: Inactive (build Chapel + Steeple)');
+    monumentMarketEl.textContent = mon.market.active
+      ? t('Grand Market: {mult}× Tax ({b} blocks · H{h})', {
+          mult: mon.market.multiplier,
+          b: mon.market.blocks,
+          h: mon.market.height,
+        })
+      : t('Grand Market: Inactive (build 3×3 Plaza + 2 Stalls)');
+  };
+
   const resTitleEl = el('h3', { class: 'lc-charter-res-title' });
   const resCloseBtn = el('button', {
     class: 'lc-charter-guide-close',
@@ -846,17 +1095,23 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     kind: CharterResourceKind,
     metrics: CharterMetrics,
     defense: CharterDefenseStatus,
+    tier: CitizenTierEvaluation,
+    monuments: CharterMonuments,
   ): void => {
     let sig = '';
     let title = '';
     let lines: string[] = [];
     switch (kind) {
       case 'population':
-        sig = `pop:${metrics.population}:${metrics.popCap}:${metrics.shutInCount}:${metrics.ruinCount}`;
+        sig = `pop:${metrics.population}:${metrics.popCap}:${metrics.shutInCount}:${metrics.ruinCount}:${tier.tier}`;
         if (renderedSignature === sig) return;
         title = t('Population Guide');
         lines = [
-          t('Population: {cur}/{cap}.', { cur: metrics.population, cap: metrics.popCap }),
+          t('Population: {cur}/{cap} · {tier}.', {
+            cur: metrics.population,
+            cap: metrics.popCap,
+            tier: citizenTierName(tier.tier),
+          }),
           ...(metrics.shutInCount > 0
             ? [
                 t('Blocked doorways: {n} house(s) cannot send workers out.', {
@@ -869,6 +1124,36 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
             : []),
           t('Build houses with open front doors to attract settlers up to the town cap.'),
           t('Keep morale at 40+ to prevent emigration; 0 population revokes the Charter.'),
+        ];
+        break;
+      case 'tier':
+        sig = `tier:${tier.tier}:${tier.foodMultiplier}:${tier.moraleCap}:${tier.taxMultiplier}:${tier.needs.well}:${tier.needs.breadAndStall}:${tier.needs.greeneryAndSecurity}:${tier.needs.monument}:${monuments.castle.multiplier}:${monuments.cathedral.multiplier}:${monuments.market.multiplier}`;
+        if (renderedSignature === sig) return;
+        title = t('Citizen Tier & Monument Guide');
+        lines = [
+          t('Current Tier: {name} · Ration {food}× · Morale Cap {cap}.', {
+            name: citizenTierName(tier.tier),
+            food: tier.foodMultiplier,
+            cap: tier.moraleCap,
+          }),
+          t('Tax Multiplier: {tax}×.', { tax: tier.taxMultiplier }),
+          t('{mark} Tier 1 (1–12): Freshwater Well (1.0× food)', {
+            mark: tier.needs.well ? '✓' : '○',
+          }),
+          t('{mark} Tier 2 (13–25): Bakery Chain & Market Stall (1.2× food; else cap 65 & ½ tax)', {
+            mark: tier.needs.breadAndStall ? '✓' : '○',
+          }),
+          t('{mark} Tier 3 (26–42): Gardens/Well, Paved Road & Watch/Smithy (1.35× food; else cap 70 & pause growth)', {
+            mark: tier.needs.greeneryAndSecurity ? '✓' : '○',
+          }),
+          t('{mark} Tier 4 (43–60): Cathedral Steeple or Keep Monument (1.5× food; fulfilled = 2× tax)', {
+            mark: tier.needs.monument ? '✓' : '○',
+          }),
+          t('Monuments: Castle {c}× · Cathedral {k}× · Market {m}×.', {
+            c: monuments.castle.multiplier,
+            k: monuments.cathedral.multiplier,
+            m: monuments.market.multiplier,
+          }),
         ];
         break;
       case 'provisions':
@@ -1044,12 +1329,21 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     [
       calendarPill,
       popPill,
+      tierPill,
       foodPill,
       timberPill,
       florinPill,
       moralePill,
       defensePill,
-      el('div', { class: 'lc-charter-speeds' }, [pauseBtn, s1Btn, s2Btn, s4Btn, decreesBtn, stewardBtn]),
+      el('div', { class: 'lc-charter-speeds' }, [
+        pauseBtn,
+        s1Btn,
+        s2Btn,
+        s4Btn,
+        decreesBtn,
+        stewardBtn,
+        upgradesBtn,
+      ]),
     ],
   );
 
@@ -1185,7 +1479,16 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     [costText, projectedEl, recipesEl, el('div', { class: 'lc-charter-actions' }, [confirmBtn, clearBtn])],
   );
 
-  opts.root.append(topEl, zoneBarEl, resCardEl, decreesCardEl, stewardCardEl, raidAlertEl, draftEl);
+  opts.root.append(
+    topEl,
+    zoneBarEl,
+    resCardEl,
+    decreesCardEl,
+    stewardCardEl,
+    upgradesCardEl,
+    raidAlertEl,
+    draftEl,
+  );
 
   const keyActions: CharterKeyActions = {
     isActive: () => opts.getBridge()?.getState().mode === 'charter',
@@ -1220,6 +1523,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
     resCardEl,
     decreesCardEl,
     stewardCardEl,
+    upgradesCardEl,
     raidAlertEl,
     getZoneBrush: () => activeZoneBrush,
     setZoneBrush(brush) {
@@ -1235,12 +1539,13 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       api.update();
       return true;
     },
-    hasOpenPopover: () => openResource !== null || decreesOpen || stewardOpen,
+    hasOpenPopover: () => openResource !== null || decreesOpen || stewardOpen || upgradesOpen,
     closePopover() {
-      if (openResource === null && !decreesOpen && !stewardOpen) return false;
+      if (openResource === null && !decreesOpen && !stewardOpen && !upgradesOpen) return false;
       openResource = null;
       decreesOpen = false;
       stewardOpen = false;
+      upgradesOpen = false;
       api.update();
       return true;
     },
@@ -1252,14 +1557,17 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         openResource = null;
         decreesOpen = false;
         stewardOpen = false;
+        upgradesOpen = false;
         renderedSignature = null;
         stewardSignature = null;
+        upgradesSignature = null;
         topEl.setAttribute('hidden', '');
         zoneBarEl.setAttribute('hidden', '');
         draftEl.setAttribute('hidden', '');
         resCardEl.setAttribute('hidden', '');
         decreesCardEl.setAttribute('hidden', '');
         stewardCardEl.setAttribute('hidden', '');
+        upgradesCardEl.setAttribute('hidden', '');
         raidAlertEl.setAttribute('hidden', '');
         return;
       }
@@ -1280,6 +1588,9 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       const metrics = bridge.getMetrics();
       const defense = bridge.getDefenseStatus();
       const decree = bridge.getDecreeStatus();
+      const tier = bridge.getTierStatus();
+      const monuments = bridge.getMonuments();
+      const upgrades = bridge.getUpgradesStatus();
       const season = seasonAt(st.year).season;
       const y = Math.floor((st.day - 1) / 12) + 1;
 
@@ -1290,6 +1601,14 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       });
       popPill.textContent = t('Pop {n}/{cap}', { n: metrics.population, cap: metrics.popCap });
       popPill.classList.toggle('lc-warn', metrics.shutInCount > 0 || metrics.population === 0);
+
+      tierPill.textContent = tier.needsMet
+        ? t('T{n} ✓', { n: tier.tier })
+        : t('T{n} !', { n: tier.tier });
+      tierPill.title = citizenTierName(tier.tier);
+      tierPill.setAttribute('data-charter-tier', String(tier.tier));
+      tierPill.setAttribute('data-charter-tier-met', String(tier.needsMet));
+      tierPill.classList.toggle('lc-warn', !tier.needsMet && tier.tier >= 2);
 
       foodValueEl.textContent = t('Food {n}/{cap}', { n: st.provisions, cap: caps.provisions });
       foodRateEl.textContent = formatProjectedRate(metrics.projected.foodNet);
@@ -1324,6 +1643,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       cardImportBtn.disabled = !canImport;
       decreesBtn.setAttribute('aria-expanded', String(decreesOpen));
       stewardBtn.setAttribute('aria-expanded', String(stewardOpen));
+      upgradesBtn.setAttribute('aria-expanded', String(upgradesOpen));
       timberDecreeBtn.disabled = !decree.canImportMaterials;
       foodDecreeBtn.disabled = !decree.canImportProvisions;
       festivalDecreeBtn.disabled = !decree.canEnactFestival;
@@ -1340,11 +1660,19 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         stewardCardEl.setAttribute('hidden', '');
       }
 
+      if (upgradesOpen) {
+        renderUpgradesCard(upgrades, monuments, st.materials, st.florins);
+        upgradesCardEl.removeAttribute('hidden');
+      } else {
+        upgradesSignature = null;
+        upgradesCardEl.setAttribute('hidden', '');
+      }
+
       if (openResource === null) {
         renderedSignature = null;
         resCardEl.setAttribute('hidden', '');
       } else {
-        renderResourceCard(openResource, metrics, defense);
+        renderResourceCard(openResource, metrics, defense, tier, monuments);
         resCardEl.removeAttribute('hidden');
       }
 
@@ -1457,6 +1785,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
       resCardEl.remove();
       decreesCardEl.remove();
       stewardCardEl.remove();
+      upgradesCardEl.remove();
       raidAlertEl.remove();
       draftEl.remove();
     },

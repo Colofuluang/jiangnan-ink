@@ -7,6 +7,7 @@ import { ECONOMY } from '@/style/economy';
 import {
   createDefaultStewardConfig,
   createInitialLedger,
+  sanitizeUpgrades,
   type CharterChapter,
   type CharterMode,
   type CharterSpeed,
@@ -82,6 +83,7 @@ export function serializeCharter(ledger: LedgerState, worldHash: number): Charte
       autoRepel: Boolean(ledger.steward?.autoRepel),
     },
     zones: cloneZones(ledger.zones),
+    upgrades: sanitizeUpgrades(ledger.upgrades),
   };
 }
 
@@ -144,6 +146,7 @@ export function parseCharterPayload(raw: unknown, expectedWorldHash?: number): L
     raidedOnce: typeof obj.raidedOnce === 'boolean' ? obj.raidedOnce : defaults.raidedOnce,
     steward: parseStewardConfig(obj.steward),
     zones: sanitizeZones(obj.zones),
+    upgrades: sanitizeUpgrades(obj.upgrades),
   };
 }
 

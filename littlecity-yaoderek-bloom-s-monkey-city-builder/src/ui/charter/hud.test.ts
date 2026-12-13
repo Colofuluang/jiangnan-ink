@@ -280,6 +280,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
 
       const guidedGoals: string[] = [];
       let stewardChangedCalls = 0;
+      let upgradesChangedCalls = 0;
 
       const hud = createCharterHud({
         root: dom.root,
@@ -297,12 +298,16 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
         onStewardChanged() {
           stewardChangedCalls++;
         },
+        onUpgradesChanged() {
+          upgradesChangedCalls++;
+        },
         onToast() {},
       });
 
       // Sandbox mode: HUD stays hidden
       expect(hud.topEl.hasAttribute('hidden')).toBe(true);
       expect(hud.draftEl.hasAttribute('hidden')).toBe(true);
+      expect(hud.upgradesCardEl.hasAttribute('hidden')).toBe(true);
       expect(hud.raidAlertEl.hasAttribute('hidden')).toBe(true);
 
       // Charter mode: top bar shows, draft bar hides until dirty
@@ -404,6 +409,47 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       expect(hud.stewardCardEl.hasAttribute('hidden')).toBe(false);
       expect(hud.closePopover()).toBe(true);
       expect(hud.stewardCardEl.hasAttribute('hidden')).toBe(true);
+
+      // Tier pill opens Citizen Tier & Monument Guide
+      const tierBtn = findByAttr(hud.topEl, 'data-charter-res', 'tier') as {
+        getAttribute(k: string): string | null;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(tierBtn).not.toBeNull();
+      expect(tierBtn?.getAttribute('data-charter-tier')).toBe('1');
+      tierBtn?.listeners.get('click')?.[0]?.({});
+      expect(hud.resCardEl.hasAttribute('hidden')).toBe(false);
+
+      // Upgrades button opens Old-Town Upgrades & Monuments popover mutually exclusively, runs upgrade & closes on Esc
+      const upgradesBtn = findByAttr(hud.topEl, 'data-charter-upgrades', 'true') as {
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(upgradesBtn).not.toBeNull();
+      upgradesBtn?.listeners.get('click')?.[0]?.({});
+      expect(hud.upgradesCardEl.hasAttribute('hidden')).toBe(false);
+      expect(hud.resCardEl.hasAttribute('hidden')).toBe(true);
+      expect(hud.hasOpenPopover()).toBe(true);
+      expect((hud.upgradesCardEl as unknown as { innerHtmlWriteCount: number }).innerHtmlWriteCount).toBe(0);
+
+      bridge.loadLedger({ ...bridge.getState(), materials: 40, florins: 30 });
+      hud.update();
+      const districtUpgradeBtn = findByAttr(hud.upgradesCardEl, 'data-charter-upgrade', 'district') as {
+        disabled: boolean;
+        listeners: Map<string, Array<(e: unknown) => void>>;
+      } | null;
+      expect(districtUpgradeBtn?.disabled).toBe(false);
+      districtUpgradeBtn?.listeners.get('click')?.[0]?.({});
+      expect(bridge.getState().upgrades.district).toBe(1);
+      expect(upgradesChangedCalls).toBe(1);
+      const upkeepEl = findByAttr(hud.upgradesCardEl, 'data-charter-upgrades-upkeep', 'true') as {
+        textContent: string;
+      } | null;
+      expect(upkeepEl?.textContent).toContain('2');
+      expect(findByAttr(hud.upgradesCardEl, 'data-charter-monument', 'castle')).not.toBeNull();
+      expect(hud.closePopover()).toBe(true);
+      expect(hud.upgradesCardEl.hasAttribute('hidden')).toBe(true);
+      // Restore materials & florins to 20 for raid repel test below
+      bridge.loadLedger({ ...bridge.getState(), materials: 45, florins: 20 });
 
       // Active raid reveals raid alert banner and enables Repel button; clicking repels once
       const raids = raidsOf(stage);

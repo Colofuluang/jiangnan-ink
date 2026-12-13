@@ -125,6 +125,31 @@ export function formatCharterNotice(notice: CharterNotice): string {
         a: agro,
       });
     }
+    case 'upgrade_done': {
+      const [kind = 'district', lv = '1'] = (notice.detail ?? '').split(':');
+      if (kind === 'workshop') {
+        return t('Day {d}: Workshop Craftsmanship upgraded to Lv.{lv}!', { d: notice.day, lv });
+      }
+      if (kind === 'artillery') {
+        return t('Day {d}: Heavy Artillery Towers upgraded to Lv.{lv}!', { d: notice.day, lv });
+      }
+      return t('Day {d}: District Renewal upgraded to Lv.{lv}!', { d: notice.day, lv });
+    }
+    case 'upgrades_unpaid':
+      return t('Day {d}: Short on {n}F upkeep; old-town upgrade bonuses paused today.', {
+        d: notice.day,
+        n: notice.detail ?? '0',
+      });
+    case 'tier_up':
+      return t('Day {d}: Citizens advanced to Tier {n} — check new civic needs!', {
+        d: notice.day,
+        n: notice.detail ?? '2',
+      });
+    case 'tier_blocked':
+      return t('Day {d}: Tier {n} needs unmet — morale capped!', {
+        d: notice.day,
+        n: notice.detail ?? '2',
+      });
   }
 }
 

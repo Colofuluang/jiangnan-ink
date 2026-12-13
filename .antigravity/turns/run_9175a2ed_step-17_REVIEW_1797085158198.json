@@ -1,0 +1,13 @@
+{
+  "stepId": "step-17",
+  "verdict": "REVISE",
+  "feedback": "提案整体符合 PRD.md（第 8.3 节四阶需求、递增开销旧城改造、模块化丰碑）与 RULES.md（8 层单向依赖、src/world/ledger.ts 禁引 @/resolve/*、Stage 0 冻结文件零改动、纯 el+textContent 与静态字面量 t('...')），但存在 1 处必然阻塞编译测试的 plannedFiles 缺口及若干兼容边界需先补充确认：\n1. 【编译阻塞缺口】plannedFiles 遗漏 `src/ui/charter/scroll.test.ts`（建议同步补入 `src/app/blueprint.test.ts`）：`src/ui/charter/scroll.test.ts` 中的 `makeFakeBridge` 显式实现了完整的 `CharterBridge` 接口、`emptySummary` 显式构造了 `TownSummary`。一旦 `bridge.ts` 扩展 `CharterBridge`（暴露阶层状态、改造状态、丰碑倍率与 `performUpgrade`）或扩展 `TownSummary`，未修改 `scroll.test.ts` 将直接导致 `npm run typecheck` 与 `npm test` 失败；同时 `scroll.ts` 新增的改造/阶层通知分支也需在 `scroll.test.ts` 补充单测；`src/app/blueprint.ts` 调整 `projectedDelta` 预演后，亦应由 `src/app/blueprint.test.ts` 覆盖对应预演单测。\n2. 【既有测试与分层兼容约束】\n- `src/style/economy.ts` 的 `defineStyle('economy', ...)` 受 `src/core/style.ts` 约束仅允许扁平 `StyleValue`（数字或数组，禁用嵌套对象），新增阶层阈值/倍率、Lv.0→3 升阶造价/维护费与丰碑系数须平铺注册。\n- 四阶需求惩罚须严格对齐 PRD：`economy.system.test.ts`（低人口且无水井时设置 `prosperity: 82` 校验 `townBrisk`）与 `charter.e2e.test.ts`（0 人口庆典至 `75`）依赖 Tier 1（0–12 人）不触发低于 80 的民心封顶；民心封顶与税收减半/停长房约束仅从 Tier 2（13–25 人未满足面包链与集市摊位→民心锁 65 且税收减半）、Tier 3（26–42 人未满足绿化/道路/治安→民心锁 70 且在 `economy.system.ts` 黎明 `growZones` 将 `residential` 限额置 0）及 Tier 4（43–60 人→满足丰碑后税收翻倍，未满足则封顶且无翻倍）起生效；`computeDailyProvisionsConsumption` 与 `computeProjectedOutput` 新增上下文参数及 `extractTownSummary` 若扩展参数均须保持可选默认（Lv.0 / 1.0×），确保现有单测及 `guide.test.ts` 零破坏。\n- `bridge.ts` 从 `ShapePlan` 提取城堡/大教堂/大集市相连方块数与高度时，须兼容 `economy.system.test.ts` / `blueprint.test.ts` 中局部覆写 `roles`/`structures` 的测试用 `ShapePlan`；`economy.system.ts` 的 `bridge.getState()` 须深拷贝 `upgrades`、`loadLedger()` 须对缺省 `upgrades` 清洗兜底，黎明银币不足支付维护费时扣至 0、发出赤字/欠费提示并暂停当日改造加成；`CharterHudOptions` 新增即时存档回调（如 `onUpgradesChanged`）须保持可选。\n3. 【HUD 1280×800 布局与 i18n AST 门禁】\n- `hud.ts` 与 `hud.css` 新增阶层徽章与【旧城改造】按钮后，须控制顶部条保持单行紧凑（在 `max-width: calc(100vw - 340px)` 内不滚动裁切操作按钮，且不与 `.lc-corner-left/.lc-corner-right` 或 `top: 56px` 的 `.lc-charter-scroll` 重叠）；新增浮卡须与 `resCardEl/decreesCardEl/stewardCardEl` 互斥、纳入 `hasOpenPopover()/closePopover()` 与 `.lc-flying` 隐藏规则。\n- `tools/translate/lines.ts` 会将匹配 `/[A-Za-z]{2,}/` 的 UI 字符串判为裸英文（包括 `Lv.1` 这类带两个字母的缩写），所有 `Lv.{lv}` 与新增标签均须用静态字面量 `t('...')` 包裹。",
+  "riskFlags": [
+    "missing_scroll_test_for_CharterBridge_and_TownSummary_extension",
+    "missing_blueprint_test_for_projectedDelta_context",
+    "tier1_morale_cap_must_not_break_existing_tests",
+    "economy_style_requires_flat_StyleValue_keys",
+    "hud_1280_top_bar_fit_and_i18n_Lv_literal_check"
+  ],
+  "requiresStaticVisualGate": true
+}

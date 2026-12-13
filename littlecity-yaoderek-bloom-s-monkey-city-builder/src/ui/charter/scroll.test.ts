@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import type { CharterBridge, CharterNotice } from '@/life/economy/bridge';
+import type {
+  CharterBridge,
+  CharterMonuments,
+  CharterNotice,
+  CharterUpgradesStatus,
+} from '@/life/economy/bridge';
 import {
   buildChapterGoals,
   chapterTitle,
@@ -134,6 +139,10 @@ function emptySummary(overrides: Partial<TownSummary> = {}): TownSummary {
     hasBreadChain: false,
     hasCathedralOrKeep: false,
     festivalOrWeddingTriggered: false,
+    hasMarketStall: false,
+    hasGreenery: false,
+    hasPavedRoad: false,
+    hasSecurity: false,
     ...overrides,
   };
 }
@@ -234,6 +243,60 @@ function makeFakeBridge(initial?: Partial<LedgerState>) {
       advice: 'all_clear',
       log: [],
     }),
+    getTierStatus: () => ({
+      tier: 1,
+      population: summary.population,
+      foodMultiplier: 1,
+      moraleCap: 100,
+      taxMultiplier: 1,
+      blockResidentialGrowth: false,
+      needsMet: true,
+      needs: {
+        well: summary.hasWell,
+        breadAndStall: false,
+        greeneryAndSecurity: false,
+        monument: summary.hasCathedralOrKeep,
+      },
+    }),
+    getMonuments: (): CharterMonuments => ({
+      castle: { active: false, blocks: 0, height: 0, multiplier: 1 },
+      cathedral: { active: false, blocks: 0, height: 0, multiplier: 1 },
+      market: { active: false, blocks: 0, height: 0, multiplier: 1 },
+    }),
+    getUpgradesStatus: (): CharterUpgradesStatus => ({
+      paidToday: true,
+      totalDailyUpkeep: 0,
+      slots: {
+        district: {
+          kind: 'district',
+          level: state.upgrades.district,
+          maxLevel: 3,
+          nextCost: { materials: 12, florins: 10 },
+          canAfford: true,
+          currentUpkeep: 0,
+          nextUpkeep: 2,
+        },
+        workshop: {
+          kind: 'workshop',
+          level: state.upgrades.workshop,
+          maxLevel: 3,
+          nextCost: { materials: 14, florins: 12 },
+          canAfford: true,
+          currentUpkeep: 0,
+          nextUpkeep: 3,
+        },
+        artillery: {
+          kind: 'artillery',
+          level: state.upgrades.artillery,
+          maxLevel: 3,
+          nextCost: { materials: 15, florins: 14 },
+          canAfford: true,
+          currentUpkeep: 0,
+          nextUpkeep: 3,
+        },
+      },
+    }),
+    performUpgrade: () => true,
     setStewardConfig: (patch) => {
       state = { ...state, steward: { ...state.steward, ...patch } };
       return true;
@@ -317,6 +380,10 @@ describe('CharterScroll 4-Act checklist, Escape priority, and Victory/Defeat mod
     expect(formatCharterNotice({ kind: 'zone_growth', day: 3, detail: '1,2' })).toContain('3');
     expect(formatCharterNotice({ kind: 'zone_growth', day: 4, detail: '1,0' })).toContain('4');
     expect(formatCharterNotice({ kind: 'zone_growth', day: 5, detail: '0,2' })).toContain('5');
+    expect(formatCharterNotice({ kind: 'upgrade_done', day: 6, detail: 'workshop:2' })).toContain('2');
+    expect(formatCharterNotice({ kind: 'upgrades_unpaid', day: 7, detail: '8' })).toContain('8');
+    expect(formatCharterNotice({ kind: 'tier_up', day: 8, detail: '2' })).toContain('2');
+    expect(formatCharterNotice({ kind: 'tier_blocked', day: 9, detail: '3' })).toContain('3');
   });
 
   test('renders via textContent only, respects Escape priority, and wires Victory/Defeat actions', () => {

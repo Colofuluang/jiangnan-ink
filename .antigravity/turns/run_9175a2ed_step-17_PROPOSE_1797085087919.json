@@ -1,0 +1,126 @@
+{
+  "stepId": "step-17",
+  "summarySentences": [
+    "在 src/style/economy.ts 与纯函数层 src/world/ledger.ts 注册并实现四阶居民需求引擎 evaluateCitizenTier（1–12 流民 / 13–25 镇民 / 26–42 自由市民 / 43–60 王室贵族），按阶层将日粮耗倍率提升至 1.0× / 1.2× / 1.35× / 1.5×，并在 src/life/economy/bridge.ts 与 economy.system.ts 校验面包集市、绿化治安与丰碑需求（缺项时封顶民心、税收减半并阻断居住区自生长）。",
+    "在 LedgerState 与 src/world/charter-save.ts 新增街区翻新、工坊精工、重装火炮塔三项升阶改造（Lv.0→3）及向后兼容 CharterSaveV1 持久化，实现递增建材/银币升阶扣费与高阶每日银币维护费计算，在 economy.system.ts 黎明结算扣除日常维护费并将工坊提产与火炮防卫加成接入 computeProjectedOutput 与实时收益。",
+    "在 src/life/economy/bridge.ts 基于 ShapePlan 相连方块数量与高度实时计算城堡要塞、圣堂大教堂与商业大集市的模块化丰碑倍率，在 src/ui/charter/hud.ts、hud.css、scroll.ts 及 src/app/main.ts 增设阶层需求徽章、丰碑倍率展示、即时持久化的【旧城改造】浮卡与 Esc 优先关闭，并同步补齐 8 语种静态 t('...') 译文、单元单测与 Playwright E2E。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/style/economy.ts",
+      "action": "modify",
+      "reason": "注册四阶居民人口阈值/粮耗倍率/民心上限、三项旧城升阶改造 Lv.0→3 递增造价与日常维护费、以及丰碑体量倍率数值参数"
+    },
+    {
+      "path": "src/world/ledger.ts",
+      "action": "modify",
+      "reason": "新增 UpgradesState、CitizenTierEvaluation、evaluateCitizenTier、递增升阶开销与日常维护费纯函数，并在 computeDailyProvisionsConsumption 中接入阶层粮耗倍率（严禁引入 @/resolve/*）"
+    },
+    {
+      "path": "src/world/ledger.test.ts",
+      "action": "modify",
+      "reason": "补充四阶需求判定、跨阶粮耗倍率、升阶递增造价/维护费及丰碑纯函数计算单测"
+    },
+    {
+      "path": "src/world/charter-save.ts",
+      "action": "modify",
+      "reason": "在 CharterSaveV1 序列化与 parseCharterPayload 中持久化并向后兼容解析 upgrades 字段（旧存档缺省回退 Lv.0）"
+    },
+    {
+      "path": "src/world/charter-save.test.ts",
+      "action": "modify",
+      "reason": "验证旧城改造进度持久化还原及无 upgrades 字段旧版 v:1 存档平滑兼容"
+    },
+    {
+      "path": "src/life/economy/bridge.ts",
+      "action": "modify",
+      "reason": "从 ShapePlan 提取街区绿化治安与城堡/大教堂/大集市相连方块体量（块数与高度）计算模块化丰碑倍率，扩展 CharterBridge 暴露阶层状态、旧城改造与丰碑倍率并接入 computeProjectedOutput"
+    },
+    {
+      "path": "src/life/economy/economy.system.ts",
+      "action": "modify",
+      "reason": "在特许经营运行时执行阶层粮耗/民心封顶/税收惩罚与停长房约束、黎明扣除改造维护费、应用工坊与丰碑收益倍率，并暴露 performUpgrade 接口（沙盒模式 100% 静默）"
+    },
+    {
+      "path": "src/life/economy/economy.system.test.ts",
+      "action": "modify",
+      "reason": "验证四阶需求未满足时锁民心与停长房、递增开销升阶扣费与黎明维护费扣减、以及丰碑与工坊倍率对产出的实时影响"
+    },
+    {
+      "path": "src/app/blueprint.ts",
+      "action": "modify",
+      "reason": "在草稿 projectedDelta 预演中同步透传当前阶层、旧城改造与丰碑倍率上下文，确保动工前后预演口径一致"
+    },
+    {
+      "path": "src/app/main.ts",
+      "action": "modify",
+      "reason": "连接 HUD 执行【旧城改造】后的即时存档回调，确保升级状态与资源余额立即持久化"
+    },
+    {
+      "path": "src/ui/charter/hud.ts",
+      "action": "modify",
+      "reason": "新增顶部阶层需求徽章、阶层需求明细、模块化丰碑倍率展示及带递增造价/维护费预览的【旧城改造】交互浮卡（纯 el + textContent，纳入 Esc 优先关闭）"
+    },
+    {
+      "path": "src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "补充阶层徽章、需求达标/未达标状态、丰碑倍率与旧城改造升级浮卡手绘风样式及 1280px 紧凑防重叠适配"
+    },
+    {
+      "path": "src/ui/charter/hud.test.ts",
+      "action": "modify",
+      "reason": "补充阶层需求面板、旧城改造按钮交互、维护费显示及 Esc 关闭单测"
+    },
+    {
+      "path": "src/ui/charter/scroll.ts",
+      "action": "modify",
+      "reason": "新增旧城改造完成与阶层晋升/需求受限经营提示文案格式化（静态字面量 t('...')）"
+    },
+    {
+      "path": "src/i18n/locales/de.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案德语译文"
+    },
+    {
+      "path": "src/i18n/locales/es.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案西班牙语译文"
+    },
+    {
+      "path": "src/i18n/locales/fr.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案法语译文"
+    },
+    {
+      "path": "src/i18n/locales/ja.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案日语译文"
+    },
+    {
+      "path": "src/i18n/locales/ko.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案韩语译文"
+    },
+    {
+      "path": "src/i18n/locales/pt.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案葡萄牙语译文"
+    },
+    {
+      "path": "src/i18n/locales/tr.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案土耳其语译文"
+    },
+    {
+      "path": "src/i18n/locales/zh.json",
+      "action": "modify",
+      "reason": "补齐 Step 16 新增界面文案简体中文译文"
+    },
+    {
+      "path": "tests/e2e/charter.e2e.test.ts",
+      "action": "modify",
+      "reason": "新增 Playwright E2E 验证跨阶层需求收紧锁民心停长房、执行旧城升阶改造、维护费与丰碑倍率展示及刷新持久化恢复"
+    }
+  ],
+  "selfCheckPlan": "1. 在源码目录执行 `dot_clean -m .` 并确认 `node -v >= 22.12`；2. 运行 `npm run typecheck`、`npm run lint`、`npm run translate`（校验九语种 0 missing / 0 stale / 0 bare）、`npm test`、`npx vitest run --project e2e tests/e2e/charter.e2e.test.ts` 与 `npm run build` 全绿；3. 浏览器打开 `?mode=charter` 检查 `window.__lcCharter` 阶层状态、需求锁民心/停长房约束、点击顶部【旧城改造】升阶扣费与日常维护费实时变化、拼接大教堂/城堡/集市方块观察丰碑倍率跃升及刷新页面后状态持久化，并确认沙盒模式 100% 隐藏且无干扰。"
+}

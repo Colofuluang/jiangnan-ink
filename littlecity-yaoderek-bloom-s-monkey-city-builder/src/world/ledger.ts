@@ -9,6 +9,48 @@ export type CharterMode = 'charter' | 'sandbox';
 export type CharterSpeed = 0 | 1 | 2 | 4;
 export type CharterChapter = 1 | 2 | 3 | 4;
 export type CharterOutcome = 'playing' | 'victory' | 'defeat_depopulated' | 'defeat_unrest';
+export type CitizenTier = 1 | 2 | 3 | 4;
+export type UpgradeKind = 'district' | 'workshop' | 'artillery';
+export type UpgradeLevel = 0 | 1 | 2 | 3;
+
+export interface UpgradesState {
+  district: UpgradeLevel;
+  workshop: UpgradeLevel;
+  artillery: UpgradeLevel;
+}
+
+/** Default all-Lv.0 configuration for Old-Town Upgrades. */
+export function createDefaultUpgrades(): UpgradesState {
+  return {
+    district: 0,
+    workshop: 0,
+    artillery: 0,
+  };
+}
+
+function clampUpgradeLevel(raw: unknown): UpgradeLevel {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  const lv = Math.max(0, Math.min(ECONOMY.upgradeMaxLevel, Math.floor(raw)));
+  return (lv === 1 || lv === 2 || lv === 3 ? lv : 0) as UpgradeLevel;
+}
+
+/** Validate and clamp untrusted Old-Town Upgrades payloads cleanly to Lv.0..3. */
+export function sanitizeUpgrades(raw: unknown): UpgradesState {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return createDefaultUpgrades();
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    district: clampUpgradeLevel(obj.district),
+    workshop: clampUpgradeLevel(obj.workshop),
+    artillery: clampUpgradeLevel(obj.artillery),
+  };
+}
+
+/** Deep-clone an UpgradesState object. */
+export function cloneUpgrades(upgrades: Readonly<UpgradesState> | null | undefined): UpgradesState {
+  return sanitizeUpgrades(upgrades);
+}
 
 export interface StewardConfig {
   autoFeed: boolean;
@@ -42,6 +84,7 @@ export interface LedgerState {
   raidedOnce: boolean;
   steward: StewardConfig;
   zones: ZonesState;
+  upgrades: UpgradesState;
 }
 
 export interface StorageSummary {
@@ -67,6 +110,38 @@ export interface TownSummary extends StorageSummary {
   readonly hasBreadChain: boolean;
   readonly hasCathedralOrKeep: boolean;
   readonly festivalOrWeddingTriggered: boolean;
+  readonly hasMarketStall?: boolean;
+  readonly hasGreenery?: boolean;
+  readonly hasPavedRoad?: boolean;
+  readonly hasSecurity?: boolean;
+}
+
+export interface CitizenTierNeeds {
+  readonly well: boolean;
+  readonly breadAndStall: boolean;
+  readonly greeneryAndSecurity: boolean;
+  readonly monument: boolean;
+}
+
+export interface CitizenTierEvaluation {
+  readonly tier: CitizenTier;
+  readonly population: number;
+  readonly foodMultiplier: number;
+  readonly moraleCap: number;
+  readonly taxMultiplier: number;
+  readonly blockResidentialGrowth: boolean;
+  readonly needsMet: boolean;
+  readonly needs: CitizenTierNeeds;
+}
+
+export interface UpgradeCost {
+  readonly materials: number;
+  readonly florins: number;
+}
+
+export interface MonumentMassInput {
+  readonly blocks: number;
+  readonly height: number;
 }
 
 export interface BlueprintCostDiff {
@@ -100,6 +175,7 @@ export function createInitialLedger(
     raidedOnce: false,
     steward: createDefaultStewardConfig(),
     zones: createEmptyZones(),
+    upgrades: createDefaultUpgrades(),
   };
 }
 
@@ -246,11 +322,196 @@ export function canAffordBlueprint(
   return ledger.materials >= diff.netMaterials && ledger.florins >= diff.florins;
 }
 
-/** Compute dawn provisions consumption for `population` at winter coldness `cold`. */
-export function computeDailyProvisionsConsumption(population: number, cold: number): number {
+/** Return the citizen tier (1..4) and daily ration multiplier for a population count. */
+export function citizenTierForPopulation(population: number): {
+  readonly tier: CitizenTier;
+  readonly foodMultiplier: number;
+} {
+  const pop = Math.max(0, Math.floor(population));
+  if (pop <= ECONOMY.tier1MaxPop) {
+    return { tier: 1, foodMultiplier: ECONOMY.tier1FoodMultiplier };
+  }
+  if (pop <= ECONOMY.tier2MaxPop) {
+    return { tier: 2, foodMultiplier: ECONOMY.tier2FoodMultiplier };
+  }
+  if (pop <= ECONOMY.tier3MaxPop) {
+    return { tier: 3, foodMultiplier: ECONOMY.tier3FoodMultiplier };
+  }
+  return { tier: 4, foodMultiplier: ECONOMY.tier4FoodMultiplier };
+}
+
+/**
+ * Evaluate 4-tier citizen demand progression:
+ * - Tier 1 (1–12): 1.0x food, no morale/tax penalty.
+ * - Tier 2 (13–25): 1.2x food; requires bread chain + market stall (else morale cap 65 & 0.5x tax).
+ * - Tier 3 (26–42): 1.35x food; adds greenery + paved road + security (else morale cap 70 & block residential growth).
+ * - Tier 4 (43–60): 1.5x food; adds cathedral/keep monument (fulfilled -> 2.0x tax; unmet -> morale cap 75).
+ */
+export function evaluateCitizenTier(
+  summary: Pick<
+    TownSummary,
+    | 'population'
+    | 'hasWell'
+    | 'hasBreadChain'
+    | 'hasCathedralOrKeep'
+    | 'hasMarketStall'
+    | 'hasGreenery'
+    | 'hasPavedRoad'
+    | 'hasSecurity'
+  >,
+): CitizenTierEvaluation {
+  const pop = Math.max(0, Math.floor(summary.population));
+  const { tier, foodMultiplier } = citizenTierForPopulation(pop);
+
+  const needs: CitizenTierNeeds = {
+    well: summary.hasWell,
+    breadAndStall: summary.hasBreadChain && Boolean(summary.hasMarketStall),
+    greeneryAndSecurity:
+      Boolean(summary.hasGreenery) && Boolean(summary.hasPavedRoad) && Boolean(summary.hasSecurity),
+    monument: summary.hasCathedralOrKeep,
+  };
+
+  let moraleCap: number = ECONOMY.prosperityMax;
+  let taxMultiplier = 1;
+  let blockResidentialGrowth = false;
+  let needsMet = true;
+
+  if (tier >= 2 && !needs.breadAndStall) {
+    moraleCap = Math.min(moraleCap, ECONOMY.tier2PenaltyMoraleCap);
+    taxMultiplier = ECONOMY.tier2PenaltyTaxMultiplier;
+    needsMet = false;
+  }
+  if (tier >= 3 && !needs.greeneryAndSecurity) {
+    moraleCap = Math.min(moraleCap, ECONOMY.tier3PenaltyMoraleCap);
+    blockResidentialGrowth = true;
+    needsMet = false;
+  }
+  if (tier >= 4) {
+    if (!needs.monument) {
+      moraleCap = Math.min(moraleCap, ECONOMY.tier4PenaltyMoraleCap);
+      needsMet = false;
+    } else if (needsMet) {
+      taxMultiplier = ECONOMY.tier4FulfilledTaxMultiplier;
+    }
+  }
+  if (tier === 1 && pop > 0 && !needs.well) {
+    needsMet = false;
+  }
+
+  return {
+    tier,
+    population: pop,
+    foodMultiplier,
+    moraleCap,
+    taxMultiplier,
+    blockResidentialGrowth,
+    needsMet,
+    needs,
+  };
+}
+
+/** Lookup escalating materials + florins cost for the next Old-Town Upgrade level (null at Lv.3). */
+export function getUpgradeCost(kind: UpgradeKind, currentLevel: UpgradeLevel): UpgradeCost | null {
+  const level = clampUpgradeLevel(currentLevel);
+  if (level >= ECONOMY.upgradeMaxLevel) return null;
+  switch (kind) {
+    case 'district':
+      return {
+        materials: ECONOMY.districtUpgradeMaterials[level] ?? 0,
+        florins: ECONOMY.districtUpgradeFlorins[level] ?? 0,
+      };
+    case 'workshop':
+      return {
+        materials: ECONOMY.workshopUpgradeMaterials[level] ?? 0,
+        florins: ECONOMY.workshopUpgradeFlorins[level] ?? 0,
+      };
+    case 'artillery':
+      return {
+        materials: ECONOMY.artilleryUpgradeMaterials[level] ?? 0,
+        florins: ECONOMY.artilleryUpgradeFlorins[level] ?? 0,
+      };
+  }
+}
+
+/** Lookup daily florin upkeep for a single Old-Town Upgrade slot at `level`. */
+export function getUpgradeDailyUpkeep(kind: UpgradeKind, level: UpgradeLevel): number {
+  const lv = clampUpgradeLevel(level);
+  switch (kind) {
+    case 'district':
+      return ECONOMY.districtDailyUpkeep[lv] ?? 0;
+    case 'workshop':
+      return ECONOMY.workshopDailyUpkeep[lv] ?? 0;
+    case 'artillery':
+      return ECONOMY.artilleryDailyUpkeep[lv] ?? 0;
+  }
+}
+
+/** Compute combined daily florin upkeep across all three Old-Town Upgrades. */
+export function computeTotalUpgradesUpkeep(upgrades: Readonly<UpgradesState>): number {
+  return (
+    getUpgradeDailyUpkeep('district', upgrades.district) +
+    getUpgradeDailyUpkeep('workshop', upgrades.workshop) +
+    getUpgradeDailyUpkeep('artillery', upgrades.artillery)
+  );
+}
+
+/** Check whether ledger balances cover an Old-Town Upgrade step. */
+export function canAffordUpgrade(
+  ledger: Pick<LedgerState, 'materials' | 'florins'>,
+  cost: UpgradeCost,
+): boolean {
+  return ledger.materials >= cost.materials && ledger.florins >= cost.florins;
+}
+
+/** Compute active output multiplier from Workshop Craftsmanship level (1.0 .. 1.6). */
+export function getWorkshopOutputMultiplier(level: UpgradeLevel): number {
+  return Number((1 + clampUpgradeLevel(level) * ECONOMY.workshopOutputBonusPerLevel).toFixed(2));
+}
+
+/** Compute active tax/retail multiplier from District Renewal level (1.0 .. 1.3). */
+export function getDistrictTaxMultiplier(level: UpgradeLevel): number {
+  return Number((1 + clampUpgradeLevel(level) * ECONOMY.districtTaxBonusPerLevel).toFixed(2));
+}
+
+/** Compute active raid acceleration bonus from Heavy Artillery level (0 .. 0.75). */
+export function getArtilleryDefenseBonus(level: UpgradeLevel): number {
+  return Number((clampUpgradeLevel(level) * ECONOMY.artilleryRaidSpeedBonusPerLevel).toFixed(2));
+}
+
+/** Compute modular monument multiplier from connected block count and vertical height. */
+export function computeMonumentMultiplier(
+  kind: 'castle' | 'cathedral' | 'market',
+  mass: MonumentMassInput,
+): number {
+  const blocks = Math.max(0, Math.floor(mass.blocks));
+  const height = Math.max(0, Math.floor(mass.height));
+  if (blocks <= 0 || height <= 0) return 1;
+  let perBlock = ECONOMY.monumentCastlePerBlock;
+  let perHeight = ECONOMY.monumentCastlePerHeight;
+  if (kind === 'cathedral') {
+    perBlock = ECONOMY.monumentCathedralPerBlock;
+    perHeight = ECONOMY.monumentCathedralPerHeight;
+  } else if (kind === 'market') {
+    perBlock = ECONOMY.monumentMarketPerBlock;
+    perHeight = ECONOMY.monumentMarketPerHeight;
+  }
+  const raw = 1 + blocks * perBlock + height * perHeight;
+  return Number(Math.min(ECONOMY.monumentMaxMultiplier, raw).toFixed(2));
+}
+
+/** Compute dawn provisions consumption for `population` at winter coldness `cold` and citizen tier multiplier. */
+export function computeDailyProvisionsConsumption(
+  population: number,
+  cold: number,
+  tierFoodMultiplier?: number,
+): number {
   const pop = Math.max(0, population);
-  const mult = cold > ECONOMY.winterColdThreshold ? ECONOMY.winterFoodMultiplier : 1;
-  return Math.ceil(pop * ECONOMY.dailyFoodPerPerson * mult);
+  const winterMult = cold > ECONOMY.winterColdThreshold ? ECONOMY.winterFoodMultiplier : 1;
+  const tierMult =
+    tierFoodMultiplier !== undefined && Number.isFinite(tierFoodMultiplier) && tierFoodMultiplier > 0
+      ? tierFoodMultiplier
+      : citizenTierForPopulation(pop).foodMultiplier;
+  return Math.ceil(pop * ECONOMY.dailyFoodPerPerson * winterMult * tierMult);
 }
 
 /** Advance and return the highest unlocked Charter chapter (1..4) without regressing. */

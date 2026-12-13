@@ -10,7 +10,7 @@ import {
   readCharterTownFile,
   saveCharterState,
 } from '@/world/charter-save';
-import { createInitialLedger, type LedgerState } from '@/world/ledger';
+import { createDefaultUpgrades, createInitialLedger, type LedgerState } from '@/world/ledger';
 import { createEmptyZones } from '@/world/zones';
 import { encodeTown, readTownFile, townFileText, type TownStorage } from '@/world/save';
 import { applyEdit, emptyWorld } from '@/world/world';
@@ -56,6 +56,7 @@ describe('charter .town envelope round-trip & compatibility', () => {
       raidedOnce: true,
       steward: { autoFeed: true, autoRepair: false, autoRepel: true },
       zones: { residential: [500, 501], agro: [600, 601] },
+      upgrades: { district: 2, workshop: 1, artillery: 3 },
     };
 
     const text = charterTownFileText(world, ledger);
@@ -156,10 +157,11 @@ describe('charter .town envelope round-trip & compatibility', () => {
       raidedOnce: false,
       steward: { autoFeed: false, autoRepair: false, autoRepel: false },
       zones: createEmptyZones(),
+      upgrades: createDefaultUpgrades(),
     });
   });
 
-  test('loads legacy v1 charter payload omitting steward and zones with empty defaults', () => {
+  test('loads legacy v1 charter payload omitting steward, zones, and upgrades with Lv.0 defaults', () => {
     const world = makeSampleWorld(19);
     const hash = computeWorldHash(world);
     const legacy = {
@@ -184,6 +186,22 @@ describe('charter .town envelope round-trip & compatibility', () => {
     expect(loaded?.chapter).toBe(2);
     expect(loaded?.steward).toEqual({ autoFeed: false, autoRepair: false, autoRepel: false });
     expect(loaded?.zones).toEqual({ residential: [], agro: [] });
+    expect(loaded?.upgrades).toEqual({ district: 0, workshop: 0, artillery: 0 });
+  });
+
+  test('sanitizes corrupt upgrades payloads to Lv.0..3 bounds', () => {
+    const world = makeSampleWorld(31);
+    const hash = computeWorldHash(world);
+    const loaded = parseCharterPayload(
+      {
+        v: 1,
+        worldHash: hash,
+        mode: 'charter',
+        upgrades: { district: 9, workshop: -1, artillery: 2.8 },
+      },
+      hash,
+    );
+    expect(loaded?.upgrades).toEqual({ district: 3, workshop: 0, artillery: 2 });
   });
 
   test('sanitizes corrupt zones payloads while preserving valid mutually exclusive columns', () => {

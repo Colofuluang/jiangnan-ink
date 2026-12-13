@@ -8,11 +8,12 @@
   z-index: 12;
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 3px 6px;
-  max-width: calc(100vw - 340px);
-  overflow-x: auto;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 4px;
+  max-width: calc(100vw - 280px);
   scrollbar-width: none;
 }
 .lc-charter-top::-webkit-scrollbar {
@@ -22,12 +23,12 @@
 .lc-charter-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 5px;
+  gap: 2px;
+  padding: 1.5px 4px;
   border-radius: 10px 8px 11px 9px / 9px 11px 8px 10px;
   background: var(--lc-soft);
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 600;
 }
 
@@ -42,7 +43,7 @@
 }
 
 .lc-charter-rate {
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
   opacity: 0.78;
 }
@@ -60,8 +61,8 @@
 .lc-charter-speeds {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding-left: 4px;
+  gap: 2px;
+  padding-left: 3px;
   border-left: 1px solid var(--lc-soft);
 }
 
@@ -73,11 +74,16 @@
   background: var(--lc-card);
   color: var(--lc-ink);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
-  padding: 2px 5px;
+  padding: 2px 4px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.lc-charter-top .lc-charter-btn {
+  font-size: 9.5px;
+  padding: 1.5px 4px;
 }
 
 .lc-charter-btn:hover:not(:disabled) {
@@ -451,17 +457,74 @@
 }
 
 .lc-charter-decrees-card,
-.lc-charter-steward-card {
+.lc-charter-steward-card,
+.lc-charter-upgrades-card {
   position: fixed;
   top: max(54px, calc(env(safe-area-inset-top) + 44px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
-  width: min(410px, calc(100vw - 24px));
+  width: min(430px, calc(100vw - 24px));
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.lc-charter-upgrades-upkeep {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--lc-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lc-charter-upgrades-upkeep.lc-warn {
+  background: rgba(229, 107, 88, 0.18);
+  color: var(--lc-refuse);
+}
+
+.lc-charter-upgrade-head,
+.lc-charter-upgrade-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.lc-charter-upgrade-name {
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.lc-charter-upgrade-lv {
+  padding: 1px 6px;
+  border-radius: 7px;
+  background: var(--lc-pick);
+  border: 1px solid var(--lc-ink);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.lc-charter-upgrade-cost {
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.lc-charter-monuments-box {
+  border-top: 1px solid var(--lc-soft);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lc-charter-monument-row {
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 600;
 }
 
 .lc-charter-steward-advice {
@@ -690,6 +753,7 @@
 .lc-flying .lc-charter-res-card,
 .lc-flying .lc-charter-decrees-card,
 .lc-flying .lc-charter-steward-card,
+.lc-flying .lc-charter-upgrades-card,
 .lc-flying .lc-charter-piece-card,
 .lc-flying .lc-charter-raid-alert,
 .lc-flying .lc-charter-guide-banner,
@@ -704,7 +768,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  z-index: 5;
+  z-index: 2;
   pointer-events: none;
   overflow: visible;
 }
@@ -734,7 +798,7 @@
   position: fixed;
   top: max(116px, calc(env(safe-area-inset-top) + 106px));
   left: max(10px, env(safe-area-inset-left));
-  z-index: 12;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -785,13 +849,17 @@
 @media (max-width: 640px) {
   .lc-charter-top {
     top: max(54px, env(safe-area-inset-top));
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
     max-width: calc(100vw - 16px);
     padding: 4px 8px;
     gap: 6px;
   }
   .lc-charter-res-card,
   .lc-charter-decrees-card,
-  .lc-charter-steward-card {
+  .lc-charter-steward-card,
+  .lc-charter-upgrades-card {
     top: max(96px, calc(env(safe-area-inset-top) + 86px));
   }
   .lc-charter-raid-alert {

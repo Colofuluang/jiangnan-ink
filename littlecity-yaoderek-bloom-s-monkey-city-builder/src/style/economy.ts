@@ -104,6 +104,45 @@ export const ECONOMY = defineStyle('economy', {
   stewardUnlockPop: 12,
   stewardFoodRatio: 1.5,
   stewardRaidMinFlorins: 30,
+
+  // Four-tier citizen demand thresholds, food multipliers, and caps
+  tier1MaxPop: 12,
+  tier2MaxPop: 25,
+  tier3MaxPop: 42,
+  tier1FoodMultiplier: 1,
+  tier2FoodMultiplier: 1.2,
+  tier3FoodMultiplier: 1.35,
+  tier4FoodMultiplier: 1.5,
+  tier2PenaltyMoraleCap: 65,
+  tier2PenaltyTaxMultiplier: 0.5,
+  tier3PenaltyMoraleCap: 70,
+  tier4PenaltyMoraleCap: 75,
+  tier4FulfilledTaxMultiplier: 2,
+
+  // Old-Town Upgrades (Lv.0 -> 3): escalating costs & daily florins upkeep
+  upgradeMaxLevel: 3,
+  districtUpgradeMaterials: [12, 22, 36] as readonly number[],
+  districtUpgradeFlorins: [10, 20, 34] as readonly number[],
+  districtDailyUpkeep: [0, 2, 5, 9] as readonly number[],
+  districtMoraleBonusPerLevel: 1,
+  districtTaxBonusPerLevel: 0.1,
+  workshopUpgradeMaterials: [14, 24, 38] as readonly number[],
+  workshopUpgradeFlorins: [12, 22, 36] as readonly number[],
+  workshopDailyUpkeep: [0, 3, 6, 10] as readonly number[],
+  workshopOutputBonusPerLevel: 0.2,
+  artilleryUpgradeMaterials: [15, 26, 40] as readonly number[],
+  artilleryUpgradeFlorins: [14, 25, 40] as readonly number[],
+  artilleryDailyUpkeep: [0, 3, 7, 12] as readonly number[],
+  artilleryRaidSpeedBonusPerLevel: 0.25,
+
+  // Modular monument mass multipliers (connected blocks + height)
+  monumentCastlePerBlock: 0.03,
+  monumentCastlePerHeight: 0.1,
+  monumentCathedralPerBlock: 0.04,
+  monumentCathedralPerHeight: 0.12,
+  monumentMarketPerBlock: 0.03,
+  monumentMarketPerHeight: 0.1,
+  monumentMaxMultiplier: 3,
 });
 
 export interface PieceCost {

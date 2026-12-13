@@ -23,7 +23,10 @@ interface CharterWindow {
     keeper?: { readonly current: string | null };
     autosave?: { flush(): void };
     terrain(): { readonly height: ArrayLike<number> };
-    world(): { readonly blocks: ReadonlyMap<number, { readonly kind?: string }> };
+    world(): {
+      readonly blocks: ReadonlyMap<number, { readonly kind?: string }>;
+      readonly floors: ReadonlyMap<number, string>;
+    };
     edit?(e: unknown): boolean;
     charter?: {
       blueprint: {
@@ -45,6 +48,11 @@ interface CharterWindow {
       readonly speed: number;
       readonly chapter: number;
       readonly day: number;
+      readonly upgrades: {
+        readonly district: number;
+        readonly workshop: number;
+        readonly artillery: number;
+      };
     };
     loadLedger(next: Record<string, unknown>): void;
     getDefenseStatus(): {
@@ -61,6 +69,24 @@ interface CharterWindow {
         readonly autoRepel: boolean;
       };
       readonly advice: string;
+    };
+    getTierStatus(): {
+      readonly tier: number;
+      readonly population: number;
+      readonly foodMultiplier: number;
+      readonly moraleCap: number;
+      readonly taxMultiplier: number;
+      readonly blockResidentialGrowth: boolean;
+      readonly needsMet: boolean;
+    };
+    getMonuments(): {
+      readonly castle: { readonly active: boolean; readonly blocks: number; readonly height: number; readonly multiplier: number };
+      readonly cathedral: { readonly active: boolean; readonly blocks: number; readonly height: number; readonly multiplier: number };
+      readonly market: { readonly active: boolean; readonly blocks: number; readonly height: number; readonly multiplier: number };
+    };
+    getUpgradesStatus(): {
+      readonly paidToday: boolean;
+      readonly totalDailyUpkeep: number;
     };
     getZones(): {
       readonly residential: readonly number[];
@@ -327,13 +353,24 @@ describe('Little Harbor Charter E2E', () => {
     await page.waitForSelector('[data-charter-res="defense"]', { state: 'visible' });
     expect(await page.getAttribute('[data-charter-res="defense"]', 'data-charter-defense-level')).toBe('none');
 
-    // Verify top Charter bar does not overlap top-left or top-right corner buttons at 1280x800
+    // Verify top Charter bar does not overlap top-left or top-right corner buttons at 1280px,
+    // the Old-Town Upgrades button is not clipped horizontally, and the menu sits above the zone bar
     const overlap = await page.evaluate(() => {
       const top = document.querySelector('[data-ui="charter-top"]')?.getBoundingClientRect();
       const left = document.querySelector('.lc-corner-left')?.getBoundingClientRect();
       const right = document.querySelector('.lc-corner-right')?.getBoundingClientRect();
-      if (!top || !left || !right) return true;
-      return top.left < left.right || top.right > right.left;
+      const upgrades = document.querySelector('[data-charter-upgrades="true"]')?.getBoundingClientRect();
+      const menu = document.querySelector('[data-ui="menu"]');
+      const zones = document.querySelector('[data-ui="charter-zones"]');
+      if (!top || !left || !right || !upgrades || !menu || !zones) return true;
+      const menuZ = Number(getComputedStyle(menu).zIndex) || 0;
+      const zonesZ = Number(getComputedStyle(zones).zIndex) || 0;
+      return (
+        top.left < left.right ||
+        top.right > right.left ||
+        upgrades.right > top.right + 1 ||
+        zonesZ >= menuZ
+      );
     });
     expect(overlap).toBe(false);
 
@@ -345,22 +382,24 @@ describe('Little Harbor Charter E2E', () => {
     await page.click('[data-charter-res-close="true"]');
     await page.waitForSelector('[data-ui="charter-resource-card"]', { state: 'hidden' });
 
-    // Build 3 houses + 1 tower via BlueprintSession so town qualifies for watchtower & real raid summon
+    // Build 3 houses + 1 tower at coastal elevation (h <= 3) via BlueprintSession so town qualifies for watchtower & real raid summon
     const built = await page.evaluate(() => {
       const w = window as unknown as CharterWindow;
       const lc = w.__lc!;
       const terrain = lc.terrain();
       const blocks = lc.world().blocks;
       let count = 0;
-      for (let z = 12; z < 36 && count < 4; z += 2) {
-        for (let x = 12; x < 36 && count < 4; x += 2) {
-          const h = terrain.height[x + z * 48] ?? 0;
-          if (h < 1 || h >= 10) continue;
-          const cell = x | (z << 6) | (h << 12);
-          if (blocks.has(cell)) continue;
-          const kind = count === 0 ? 'tower' : 'house';
-          if (lc.charter!.blueprint.stage({ type: 'placeBlock', cell, kind, color: 0, from: null }).ok) {
-            count++;
+      for (const maxH of [3, 9]) {
+        for (let z = 8; z < 40 && count < 4; z += 2) {
+          for (let x = 8; x < 40 && count < 4; x += 2) {
+            const h = terrain.height[x + z * 48] ?? 0;
+            if (h < 1 || h > maxH) continue;
+            const cell = x | (z << 6) | (h << 12);
+            if (blocks.has(cell)) continue;
+            const kind = count === 0 ? 'tower' : 'house';
+            if (lc.charter!.blueprint.stage({ type: 'placeBlock', cell, kind, color: 0, from: null }).ok) {
+              count++;
+            }
           }
         }
       }
@@ -451,6 +490,12 @@ describe('Little Harbor Charter E2E', () => {
       () => (window as unknown as CharterWindow).__lcCharter!.getState(),
     );
     expect(afterTimber.florins).toBe(initial.florins - 10);
+
+    // Top up treasury enough to also test daily Market Festival decree (12 florins)
+    await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      c.loadLedger({ ...c.getState(), florins: 20 });
+    });
 
     // Market Festival: 12 florins -> +15 morale, disabled for rest of the day
     await page.click('[data-charter-decree="festival"]');
@@ -586,11 +631,45 @@ describe('Little Harbor Charter E2E', () => {
       await page.getAttribute('[data-charter-zone-brush="residential"]', 'aria-pressed'),
     ).toBe('true');
 
-    // Drag across the island center to paint residential zone tiles without modifying draftWorld
-    await page.mouse.move(620, 390);
+    // Find two pairs of adjacent land tiles projected onto screen coordinates via worldToScreen
+    const targets = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow & {
+        __lc?: CharterWindow['__lc'] & {
+          view: { worldToScreen(p: readonly [number, number, number]): [number, number] };
+        };
+      };
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      const hits: Array<[number, number]> = [];
+      for (let z = 12; z < 36 && hits.length < 4; z += 2) {
+        for (let x = 12; x < 36 && hits.length < 4; x += 2) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          const hNext = terrain.height[x + 1 + z * 48] ?? 0;
+          if (h < 1 || h >= 10 || hNext < 1 || hNext >= 10) continue;
+          const p0 = lc.view.worldToScreen([x + 0.5, h * 0.8, z + 0.5]);
+          const p1 = lc.view.worldToScreen([x + 1.5, hNext * 0.8, z + 0.5]);
+          if (
+            p0[0] > 180 &&
+            p0[0] < 960 &&
+            p0[1] > 120 &&
+            p0[1] < 640 &&
+            p1[0] > 180 &&
+            p1[0] < 960 &&
+            p1[1] > 120 &&
+            p1[1] < 640
+          ) {
+            hits.push(p0, p1);
+          }
+        }
+      }
+      return hits;
+    });
+    expect(targets.length).toBeGreaterThanOrEqual(4);
+
+    // Drag across land tiles to paint residential zone without modifying draftWorld
+    await page.mouse.move(targets[0]![0], targets[0]![1]);
     await page.mouse.down();
-    await page.mouse.move(650, 405, { steps: 6 });
-    await page.mouse.move(680, 415, { steps: 6 });
+    await page.mouse.move(targets[1]![0], targets[1]![1], { steps: 6 });
     await page.mouse.up();
 
     await page.waitForFunction(() => {
@@ -598,11 +677,11 @@ describe('Little Harbor Charter E2E', () => {
       return (w.__lcCharter?.getZones().residential.length ?? 0) > 0;
     });
 
-    // Drag-paint an agro patch slightly offset
+    // Drag-paint an agro patch on the second pair of land tiles
     await page.click('[data-charter-zone-brush="agro"]');
-    await page.mouse.move(580, 420);
+    await page.mouse.move(targets[2]![0], targets[2]![1]);
     await page.mouse.down();
-    await page.mouse.move(605, 435, { steps: 5 });
+    await page.mouse.move(targets[3]![0], targets[3]![1], { steps: 6 });
     await page.mouse.up();
 
     await page.waitForFunction(() => {
@@ -655,10 +734,6 @@ describe('Little Harbor Charter E2E', () => {
       const w = window as unknown as CharterWindow & {
         __lc?: CharterWindow['__lc'] & {
           signals?: { hold(m: string): void; advance(dt: number): number };
-          world(): {
-            readonly blocks: ReadonlyMap<number, { readonly kind?: string }>;
-            readonly floors: ReadonlyMap<number, string>;
-          };
         };
         __lcCharter?: CharterWindow['__lcCharter'] & {
           paintZones(cols: readonly number[], brush: string): boolean;
@@ -749,14 +824,7 @@ describe('Little Harbor Charter E2E', () => {
 
     const after = await page.evaluate(
       ({ draftResCell, draftAgroCell }) => {
-        const w = window as unknown as CharterWindow & {
-          __lc?: CharterWindow['__lc'] & {
-            world(): {
-              readonly blocks: ReadonlyMap<number, { readonly kind?: string }>;
-              readonly floors: ReadonlyMap<number, string>;
-            };
-          };
-        };
+        const w = window as unknown as CharterWindow;
         const world = w.__lc!.world();
         let houses = 0;
         let trees = 0;
@@ -796,6 +864,241 @@ describe('Little Harbor Charter E2E', () => {
     expect(after.committedDraftRes).toBe(false);
     expect(after.committedDraftAgro).toBe(false);
     expect(after.noticeText.length).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('4-tier demands cap morale and block Tier 3 growth, Old-Town Upgrades persist across reload, and modular monument multipliers display live', async () => {
+    const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
+
+    // Grant resources & build a 3x3 plaza + 2 stalls (Grand Market monument) + tall houses to reach Tier 3 (26+ pop) without greenery/security
+    const setupOk = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow & {
+        __lc?: CharterWindow['__lc'] & {
+          edit?(e: unknown): boolean;
+          world(): {
+            readonly blocks: ReadonlyMap<number, { readonly kind?: string }>;
+            readonly floors: ReadonlyMap<number, string>;
+          };
+        };
+        __lcCharter?: CharterWindow['__lcCharter'] & {
+          paintZones(cols: readonly number[], brush: string): boolean;
+        };
+      };
+      const lc = w.__lc!;
+      const terrain = lc.terrain();
+      // Find a flat 3x3 land patch at x=10..36, z=10..36 with flat outer-edge cells for 2 stalls
+      let plazaX = -1;
+      let plazaZ = -1;
+      let plazaH = 1;
+      for (let z = 10; z < 36 && plazaX < 0; z++) {
+        for (let x = 10; x < 36 && plazaX < 0; x++) {
+          const h = terrain.height[x + z * 48] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          let flat = true;
+          for (let dz = 0; dz < 3 && flat; dz++) {
+            for (let dx = 0; dx < 3; dx++) {
+              const nh = terrain.height[x + dx + (z + dz) * 48] ?? 0;
+              const c = (x + dx) | ((z + dz) << 6) | (nh << 12);
+              if (nh !== h || lc.world().blocks.has(c)) {
+                flat = false;
+                break;
+              }
+            }
+          }
+          if (!flat) continue;
+          const leftH = terrain.height[x - 1 + (z + 1) * 48] ?? 0;
+          const rightH = terrain.height[x + 3 + (z + 1) * 48] ?? 0;
+          const leftC = (x - 1) | ((z + 1) << 6) | (h << 12);
+          const rightC = (x + 3) | ((z + 1) << 6) | (h << 12);
+          if (
+            leftH === h &&
+            rightH === h &&
+            !lc.world().blocks.has(leftC) &&
+            !lc.world().blocks.has(rightC)
+          ) {
+            plazaX = x;
+            plazaZ = z;
+            plazaH = h;
+          }
+        }
+      }
+      if (plazaX < 0) return false;
+      for (let dz = 0; dz < 3; dz++) {
+        for (let dx = 0; dx < 3; dx++) {
+          lc.edit?.({
+            type: 'placeFloor',
+            cell: (plazaX + dx) | ((plazaZ + dz) << 6) | (plazaH << 12),
+            floor: 'plaza',
+          });
+        }
+      }
+      // Place 2 outer-edge stalls adjacent to the 3x3 plaza
+      const stall1Ok = lc.edit?.({
+        type: 'placeBlock',
+        cell: (plazaX - 1) | ((plazaZ + 1) << 6) | (plazaH << 12),
+        kind: 'stall',
+        color: 0,
+        from: null,
+      });
+      const stall2Ok = lc.edit?.({
+        type: 'placeBlock',
+        cell: (plazaX + 3) | ((plazaZ + 1) << 6) | (plazaH << 12),
+        kind: 'stall',
+        color: 0,
+        from: null,
+      });
+      if (!stall1Ok || !stall2Ok) return false;
+
+      // Place tall stacked houses along open walkable columns to reach Tier 3 (26+ citizens) with no garden/fountain/tower
+      let housesPlaced = 0;
+      const resCols: number[] = [];
+      for (let z = 8; z < 40 && housesPlaced < 18; z += 2) {
+        for (let x = 8; x < 40 && housesPlaced < 18; x += 2) {
+          if (x >= plazaX - 2 && x <= plazaX + 4 && z >= plazaZ - 2 && z <= plazaZ + 4) continue;
+          const col = x + z * 48;
+          const h = terrain.height[col] ?? 0;
+          if (h < 1 || h >= 9) continue;
+          const baseCell = x | (z << 6) | (h << 12);
+          if (lc.world().blocks.has(baseCell)) continue;
+          // Ensure at least one flat empty neighbor cell so front door is never shut-in
+          const hasWalkableNeighbor = [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ].some(([dx, dz]) => {
+            const nx = x + dx;
+            const nz = z + dz;
+            if (nx < 1 || nx >= 47 || nz < 1 || nz >= 47) return false;
+            const nh = terrain.height[nx + nz * 48] ?? 0;
+            return nh === h && !lc.world().blocks.has(nx | (nz << 6) | (nh << 12));
+          });
+          if (!hasWalkableNeighbor) continue;
+          if (lc.edit?.({ type: 'placeBlock', cell: baseCell, kind: 'house', color: 0, from: null })) {
+            lc.edit?.({
+              type: 'placeBlock',
+              cell: x | (z << 6) | ((h + 1) << 12),
+              kind: 'house',
+              color: 0,
+              from: null,
+            });
+            lc.edit?.({
+              type: 'placeBlock',
+              cell: x | (z << 6) | ((h + 2) << 12),
+              kind: 'house',
+              color: 0,
+              from: null,
+            });
+            housesPlaced++;
+          }
+        }
+      }
+      for (let z = 12; z < 36 && resCols.length < 4; z++) {
+        for (let x = 12; x < 36 && resCols.length < 4; x++) {
+          const col = x + z * 48;
+          const h = terrain.height[col] ?? 0;
+          if (h < 1 || h >= 10) continue;
+          const c = x | (z << 6) | (h << 12);
+          if (!lc.world().blocks.has(c) && !lc.world().floors.has(c)) resCols.push(col);
+        }
+      }
+      w.__lcCharter!.paintZones(resCols, 'residential');
+      return housesPlaced >= 10 && resCols.length >= 2;
+    });
+    expect(setupOk).toBe(true);
+
+    // Wait for crowd & tier to reach Tier 3 (26+ citizens) and assert morale capped at 70 & blockResidentialGrowth
+    await page.waitForFunction(() => {
+      const t = (window as unknown as CharterWindow).__lcCharter?.getTierStatus();
+      return (t?.tier ?? 1) >= 3;
+    });
+    await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      c.loadLedger({ ...c.getState(), materials: 120, florins: 100, provisions: 100, prosperity: 95 });
+    });
+
+    const tierSnapshot = await page.evaluate(() => {
+      const c = (window as unknown as CharterWindow).__lcCharter!;
+      return {
+        tier: c.getTierStatus(),
+        prosperity: c.getState().prosperity,
+        monuments: c.getMonuments(),
+      };
+    });
+    expect(tierSnapshot.tier.tier).toBeGreaterThanOrEqual(3);
+    expect(tierSnapshot.tier.moraleCap).toBeLessThanOrEqual(70);
+    expect(tierSnapshot.tier.blockResidentialGrowth).toBe(true);
+    expect(tierSnapshot.prosperity).toBeLessThanOrEqual(70);
+    expect(tierSnapshot.monuments.market.active).toBe(true);
+    expect(tierSnapshot.monuments.market.multiplier).toBeGreaterThan(1);
+
+    // Count houses before dawn; advance to Day 2 dawn and verify Tier 3 unmet blocks residential zone growth
+    const housesBeforeDawn = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      let n = 0;
+      for (const b of w.__lc!.world().blocks.values()) if (b.kind === 'house') n++;
+      return n;
+    });
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __lc?: { signals?: { hold(m: string): void; advance(dt: number): number } };
+      };
+      w.__lc!.signals!.hold('day');
+      w.__lc!.signals!.advance(0.05);
+    });
+    await page.waitForTimeout(60);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __lc?: { signals?: { hold(m: string): void; advance(dt: number): number } };
+      };
+      w.__lc!.signals!.hold('dawn');
+      w.__lc!.signals!.advance(0.05);
+    });
+    await page.waitForFunction(
+      () => ((window as unknown as CharterWindow).__lcCharter?.getState().day ?? 1) >= 2,
+    );
+    const housesAfterDawn = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      let n = 0;
+      for (const b of w.__lc!.world().blocks.values()) if (b.kind === 'house') n++;
+      return n;
+    });
+    expect(housesAfterDawn).toBe(housesBeforeDawn);
+
+    // Open Old-Town Upgrades card, check monument multiplier text, upgrade Workshop Lv.0->1, Esc closes, reload persists
+    await page.click('[data-charter-upgrades="true"]');
+    await page.waitForSelector('[data-ui="charter-upgrades-card"]', { state: 'visible' });
+    const marketText = await page.textContent('[data-charter-monument="market"]');
+    expect(marketText).toContain(String(tierSnapshot.monuments.market.multiplier));
+
+    await page.click('[data-charter-upgrade="workshop"]');
+    await page.waitForFunction(
+      () => (window as unknown as CharterWindow).__lcCharter?.getState().upgrades.workshop === 1,
+    );
+    expect(
+      await page.evaluate(
+        () => (window as unknown as CharterWindow).__lcCharter!.getUpgradesStatus().totalDailyUpkeep,
+      ),
+    ).toBe(3);
+
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-ui="charter-upgrades-card"]', { state: 'hidden' });
+
+    await page.reload();
+    await page.waitForFunction(() => {
+      const w = window as unknown as CharterWindow;
+      return w.__lc !== undefined && w.__lc.ui !== null && w.__lcCharter !== undefined;
+    });
+    const afterReload = await page.evaluate(
+      () => (window as unknown as CharterWindow).__lcCharter!.getState(),
+    );
+    expect(afterReload.upgrades.workshop).toBe(1);
+
+    // Switch to Sandbox -> upgrades UI & tier badge hidden completely
+    await page.click('[data-ui="menu-button"]');
+    await page.click('[data-menu="charter-mode"]');
+    await page.waitForSelector('[data-ui="charter-top"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-upgrades-card"]', { state: 'hidden' });
     expect(errors).toEqual([]);
   });
 });

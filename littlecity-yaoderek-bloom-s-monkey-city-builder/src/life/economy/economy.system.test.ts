@@ -12,13 +12,14 @@ import economySystem from '@/life/economy/economy.system';
 import type { ErrandStepDoneEvent } from '@/life/economy/events';
 import { mischiefOf } from '@/life/mischief/director';
 import { createCrowd } from '@/life/people/crowd';
-import { townOf } from '@/life/people/testing';
+import { resolved, townOf } from '@/life/people/testing';
 import type { Raid } from '@/life/raid/raid';
 import { raidsOf } from '@/life/raid/raids';
 import { createSignals } from '@/life/signals';
 import { RAID } from '@/style/raid';
 import { packRuin } from '@/world/damage';
 import { createInitialLedger } from '@/world/ledger';
+import { applyEdit } from '@/world/world';
 
 function makeFakeStage(): LifeStage {
   const handle = (): InstanceHandle => ({
@@ -927,5 +928,221 @@ describe('economy.system charter runtime simulation', () => {
     expect(bridge.getZones()).toEqual({ residential: [], agro: [] });
 
     economySystem.dispose?.(state, { stage, signals, seed: 107 });
+  });
+
+  test('enforces 4-tier morale cap, tax halving, Tier 3 residential growth lock, and tier ration multipliers', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(121);
+    const town = townOf((b) => {
+      for (let i = 0; i < 8; i++) {
+        b.house(8 + i * 3, 10, { floors: 3 });
+      }
+      b.path(7, 12, 32, 12);
+    });
+    const crowd = createCrowd({ cap: 60 });
+    crowd.sync(town.shape, town.dressing, signals.time);
+    crowd.setEffectiveCap(60);
+    setCrowd(stage, crowd);
+
+    // Ensure at least 14 active citizens (Tier 2: 13..25) by checking or adjusting crowd
+    const activeCount = crowd.people.filter((p) => !p.shutIn && !p.leaving && p.mode !== 'gone').length;
+    expect(activeCount).toBeGreaterThanOrEqual(13);
+
+    const state = economySystem.create({ stage, signals, seed: 121 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    let lastResLimit = -1;
+    bridge.connectWorldHooks({
+      growZones: (_day, _zones, limits) => {
+        lastResLimit = limits.residential;
+        return { houses: 0, agro: 1 };
+      },
+    });
+
+    // Tier 2 without bakery/stall: morale capped at 65, market:buy halved (4 -> 2), food = ceil(pop * 1.2)
+    bridge.loadLedger({
+      ...createInitialLedger('charter', 60),
+      provisions: 60,
+      prosperity: 90,
+      florins: 20,
+      zones: { residential: [columnIndex(10, 15)], agro: [columnIndex(11, 15)] },
+    });
+    economySystem.sync?.(state, { shape: town.shape, dressing: town.dressing }, null, {
+      stage,
+      signals,
+      seed: 121,
+    });
+    const tier2 = bridge.getTierStatus();
+    expect(tier2.tier).toBe(2);
+    expect(tier2.moraleCap).toBe(65);
+    expect(tier2.taxMultiplier).toBe(0.5);
+    expect(bridge.getState().prosperity).toBe(65);
+
+    signals.emit('errandStepDone', makeErrandEvent({ tag: 'market:buy' }));
+    expect(bridge.getState().florins).toBe(22); // 20 + round(4 * 0.5)
+
+    // Dawn settles Tier 2 ration (1.2x)
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 121 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 121 });
+    expect(bridge.getState().provisions).toBe(60 - Math.ceil(activeCount * 1.2));
+    expect(lastResLimit).toBe(1); // Tier 2 still allows residential growth
+
+    // Expand crowd to 28 active citizens (Tier 3: 26..42) with Tier 2 bakery/stall met, but no greenery/security
+    const bigTown = townOf((b) => {
+      for (let i = 0; i < 10; i++) {
+        b.house(6 + i * 3, 10, { floors: 4 });
+        b.house(6 + i * 3, 14, { floors: 4 });
+      }
+      b.path(5, 12, 36, 12);
+      b.put('windmill', 4, 11);
+      b.put('stall', 4, 13);
+    });
+    crowd.sync(bigTown.shape, bigTown.dressing, signals.time);
+    const pop3 = crowd.people.filter((p) => !p.shutIn && !p.leaving && p.mode !== 'gone').length;
+    expect(pop3).toBeGreaterThanOrEqual(26);
+
+    economySystem.sync?.(state, { shape: bigTown.shape, dressing: bigTown.dressing }, null, {
+      stage,
+      signals,
+      seed: 121,
+    });
+    bridge.loadLedger({
+      ...bridge.getState(),
+      provisions: 80,
+      prosperity: 90,
+      zones: { residential: [columnIndex(10, 18)], agro: [columnIndex(11, 18)] },
+    });
+    expect(bridge.getTierStatus().tier).toBe(3);
+    expect(bridge.getTierStatus().blockResidentialGrowth).toBe(true);
+    expect(bridge.getState().prosperity).toBe(70);
+
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 121 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 121 });
+    expect(lastResLimit).toBe(0); // Tier 3 unmet requirements block residential growth
+    expect(notices.some((n) => n.kind === 'tier_blocked')).toBe(true);
+
+    setCrowd(stage, null);
+    economySystem.dispose?.(state, { stage, signals, seed: 121 });
+  });
+
+  test('runs escalating old-town upgrades, dawn upkeep suspension, workshop/artillery bonuses, and monument multipliers', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(131);
+    const baseTown = townOf((b) => {
+      for (let x = 12; x <= 14; x++) {
+        for (let z = 12; z <= 14; z++) {
+          b.plaza(x, z);
+        }
+      }
+      b.house(18, 15, { floors: 2 });
+      b.path(11, 15, 19, 15);
+    });
+    let marketWorld = baseTown.world;
+    for (const [x, z, kind] of [
+      [11, 13, 'stall'],
+      [15, 13, 'stall'],
+      [18, 12, 'windmill'],
+    ] as const) {
+      marketWorld = applyEdit(marketWorld, baseTown.terrain, {
+        type: 'placeBlock',
+        cell: key(x, 1, z),
+        kind,
+        color: 0,
+        from: null,
+      });
+    }
+    const town = resolved(marketWorld, baseTown.terrain);
+    const state = economySystem.create({ stage, signals, seed: 131 });
+    const bridge = charterOf(stage)!;
+    const notices: CharterNotice[] = [];
+    bridge.onNotice((n) => notices.push(n));
+
+    // Sandbox rejects performUpgrade
+    expect(bridge.performUpgrade('workshop')).toBe(false);
+
+    bridge.setMode('charter');
+    bridge.loadLedger({
+      ...createInitialLedger('charter', 60),
+      materials: 60,
+      florins: 50,
+    });
+    economySystem.sync?.(state, { shape: town.shape, dressing: town.dressing }, null, {
+      stage,
+      signals,
+      seed: 131,
+    });
+
+    // Modular Grand Market monument multiplier > 1 from 3x3 plaza + 2 stalls
+    const monuments = bridge.getMonuments();
+    expect(monuments.market.active).toBe(true);
+    expect(monuments.market.blocks).toBeGreaterThanOrEqual(11);
+    expect(monuments.market.multiplier).toBeGreaterThan(1);
+
+    // Upgrade workshop Lv.0 -> 1 (14T, 12F) and artillery Lv.0 -> 1 (15T, 14F)
+    expect(bridge.performUpgrade('workshop')).toBe(true);
+    expect(bridge.getState().materials).toBe(46);
+    expect(bridge.getState().florins).toBe(38);
+    expect(bridge.getState().upgrades.workshop).toBe(1);
+    expect(notices.some((n) => n.kind === 'upgrade_done' && n.detail === 'workshop:1')).toBe(true);
+
+    // Workshop Lv.1 (+20%) boosts bread:deliver (6 -> 7)
+    signals.emit('errandStepDone', makeErrandEvent({ tag: 'bread:deliver', planHasBreadLift: true }));
+    expect(bridge.getState().provisions).toBe(35 + 7);
+
+    // Market monument scales retail florins (2 * marketMult > 2)
+    const florinsBeforeSale = bridge.getState().florins;
+    signals.emit('errandStepDone', makeErrandEvent({ tag: 'bread:buy' }));
+    expect(bridge.getState().florins).toBeGreaterThanOrEqual(florinsBeforeSale + 3);
+
+    // Upgrade artillery Lv.0 -> 1 (15T, 14F); projected output reflects upkeep (3 + 3 = 6F/d)
+    expect(bridge.performUpgrade('artillery')).toBe(true);
+    expect(bridge.getUpgradesStatus().totalDailyUpkeep).toBe(6);
+    expect(bridge.getProjectedOutput().florinsOut).toBe(6);
+    expect(bridge.getDefenseStatus().level).toBe('garrison');
+
+    // Artillery accelerates raid ashore timer
+    const raids = raidsOf(stage);
+    const raid = { n: 5, beat: 'ashore', t: 0, burnWant: 8, burnt: 0 } as unknown as Raid;
+    raids.current = raid;
+    economySystem.update(state, 0.4, signals, { stage, signals, seed: 131 });
+    expect(raid.t).toBeGreaterThan(0);
+    raids.current = null;
+
+    // Dawn with sufficient florins pays 6F upkeep and keeps bonuses active
+    const flBeforeDawn = bridge.getState().florins;
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 131 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 131 });
+    expect(bridge.getState().florins).toBe(flBeforeDawn - 6);
+    expect(bridge.getUpgradesStatus().paidToday).toBe(true);
+
+    // Next dawn with 0 florins triggers upgrades_unpaid and suspends workshop bonus (6 -> 6 instead of 7)
+    bridge.loadLedger({ ...bridge.getState(), florins: 0, provisions: 10 });
+    signals.hold('day');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 131 });
+    signals.hold('dawn');
+    signals.advance(0.05);
+    economySystem.update(state, 0.05, signals, { stage, signals, seed: 131 });
+    expect(bridge.getUpgradesStatus().paidToday).toBe(false);
+    expect(notices.some((n) => n.kind === 'upgrades_unpaid')).toBe(true);
+
+    signals.emit('errandStepDone', makeErrandEvent({ tag: 'bread:deliver', planHasBreadLift: true }));
+    expect(bridge.getState().provisions).toBe(10 + 6); // paused bonus falls back to base 6
+
+    economySystem.dispose?.(state, { stage, signals, seed: 131 });
   });
 });

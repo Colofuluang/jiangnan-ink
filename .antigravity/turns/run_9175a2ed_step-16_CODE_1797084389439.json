@@ -1,0 +1,30 @@
+{
+  "summary": "完成 Step 15（step-16）核心代码与测试实现：1）前期难度回调：调整 src/style/economy.ts 港口购木为 10 银币 → +16 建材并关闭每 2 日无条件免费潮汐馈赠，同步更新 economy.system.ts 与对应单测/E2E 断言；2）领主划区涂画与边缘高亮：新建第 2 层纯函数模块 src/world/zones.ts 及单测，经 ledger.ts 与 charter-save.ts 持久化至 CharterSaveV1，并在 hud.ts、hud.css、interface.ts、zones-overlay.ts 实现仅 charter 模式生效的划区画笔、拖拽涂擦（不写入 draftWorld）、Esc 优先退出与 pointer-events: none SVG 边缘高亮；3）有机自生长引擎：在 bridge.ts、economy.system.ts、main.ts、scroll.ts 挂载黎明 growZones 钩子，避让 draftWorld、铺设连通 path（1 层高差自动凿石阶）并通过 preview+buildNav 校验 shutIn=0，农林区轮替长出 tree/garden，补齐八语种译文。注：22:21-22:24 期间 targeted unit（45/45）与 charter.e2e.test.ts（11/11）全数通过；随后外部并发流程已推进 HEAD 至 489e34a 并在工作区写入了 step-17 变更，为避免破坏 step-17 工作区文件，未回滚外部改动，全量 npm run check 在 22:35 因并发 step-17 增量代码（blueprint.test.ts/lines.test.ts/hud.test.ts）报错终止。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/style/economy.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/zones.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/zones.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/ledger.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/charter-save.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/world/charter-save.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/bridge.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/zones-overlay.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/scroll.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/scroll.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/interface.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/main.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts"
+  ]
+}

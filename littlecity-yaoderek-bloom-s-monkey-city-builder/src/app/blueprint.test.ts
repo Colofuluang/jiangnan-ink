@@ -276,4 +276,36 @@ describe('diffSpatialRecipes 6-recipe predictor', () => {
 
     cleanup();
   });
+
+  test('propagates active workshop upgrade and modular market monument multipliers into projectedDelta', () => {
+    const { bridge, session, cleanup } = makeCharterSetup(43, 500, 150);
+
+    // Stage 3-tile pier + fish stall + 3x3 plaza + 2 outer-edge stalls (active Market Square monument + fishery)
+    session.stage({ type: 'placeBlock', cell: key(1, 0, 10), kind: 'dock', color: 0, from: null });
+    session.stage({ type: 'placeBlock', cell: key(2, 0, 10), kind: 'dock', color: 0, from: null });
+    session.stage({ type: 'placeBlock', cell: key(3, 0, 10), kind: 'dock', color: 0, from: null });
+    session.stage({ type: 'placeBlock', cell: key(4, 1, 10), kind: 'stall', color: 0, from: null });
+    for (let x = 12; x <= 14; x++) {
+      for (let z = 12; z <= 14; z++) {
+        session.stage({ type: 'placeFloor', cell: key(x, 1, z), floor: 'plaza' });
+      }
+    }
+    session.stage({ type: 'placeBlock', cell: key(11, 1, 13), kind: 'stall', color: 0, from: null });
+    session.stage({ type: 'placeBlock', cell: key(15, 1, 13), kind: 'stall', color: 0, from: null });
+
+    const beforeUpgrade = session.snapshot().projectedDelta;
+    // Fishery (6) + 2 fallback plaza stalls (8) = 14 before workshop upgrade
+    expect(beforeUpgrade.foodNet).toBe(14);
+
+    // Upgrade workshop to Lv.1 (+20% food & timber from staffed mills/piers)
+    expect(bridge.performUpgrade('workshop')).toBe(true);
+
+    const delta = session.snapshot().projectedDelta;
+    // Staffed food = round(14 * 1.2) = 17 (vs 14 without workshop)
+    expect(delta.foodNet).toBe(17);
+    // Market square + 3 retail stalls: base florins = 4*3 + 15 = 27, amplified by modular market monument multiplier (> 1.0x)
+    expect(delta.florinsNet).toBeGreaterThan(27);
+
+    cleanup();
+  });
 });

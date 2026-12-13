@@ -868,6 +868,12 @@ charterHud = createCharterHud({
       persistCharter();
     }
   },
+  onUpgradesChanged: () => {
+    if (autosave.enabled && charterOf(view.stage)?.getState().mode === 'charter') {
+      keeper.save(game.world);
+      persistCharter();
+    }
+  },
   onZoneBrushChange: () => {
     ui?.sync();
   },

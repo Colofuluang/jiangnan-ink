@@ -1,0 +1,9 @@
+{
+  "summary": "定位并修复了 Step 16 验收失败的 4 项问题与 2 项 1280×800 视觉缺陷：1）src/ui/charter/hud.css 将 .lc-charter-top 放宽为 calc(100vw - 280px)、允许折行居中并收紧内距/字号，使英文模式下 Steward 与 Upgrades 按钮在 1280px 视口完整展示不被裁剪，并将 .lc-charter-zones（z-index: 3）与 .lc-charter-zones-overlay（z-index: 2）置于 .lc-menu（z-index: 4）之下，消除菜单遮挡；2）src/app/blueprint.test.ts 补全渔业鱼摊并按市场摊位回退面包产能校验 Workshop Lv.1 前后 foodNet（14→17）与市场丰碑倍率；3）src/life/economy/economy.system.test.ts 调整 economySystem.sync 先于 bridge.loadLedger 执行，避免旧 shape 下按 Tier 2 上限 65 提前截断 prosperity 导致 Tier 3 上限 70 断言失败；4）tests/e2e/charter.e2e.test.ts 修复哨塔/房屋低海拔选址以确保可触发袭击、校验广场外缘两格平坦放置双摊位激活市场丰碑、补足可达邻格的 3 层住宅使人口稳定跨入 Tier 3，并补充菜单与分区栏 z-index 断言。全部门禁（typecheck、lint、translate --bare 0 missing/0 stale/0 bare、unit 192 files / 2477 passed / 6 skipped、charter.e2e 12/12 passed、vite build）均已通过。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/blueprint.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/life/economy/economy.system.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts"
+  ]
+}

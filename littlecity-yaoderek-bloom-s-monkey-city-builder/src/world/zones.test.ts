@@ -18,10 +18,10 @@ function steppedTerrain() {
   // Carve water at column (5, 5) and high peak (>= 10) at (6, 6)
   (t.height as Uint8Array)[columnIndex(5, 5)] = 0;
   (t.height as Uint8Array)[columnIndex(6, 6)] = 10;
-  // Create a 1-level step along x >= 15 (height 3) vs x < 15 (height 2)
+  // Create a 1-level step along x >= 15 (height 2) vs x < 15 (height 1)
   for (let z = 10; z <= 18; z++) {
     for (let x = 15; x <= 18; x++) {
-      (t.height as Uint8Array)[columnIndex(x, z)] = 3;
+      (t.height as Uint8Array)[columnIndex(x, z)] = 2;
     }
   }
   return t;
@@ -102,10 +102,10 @@ describe('Charter zoning mask, boundaries, and deterministic growth planner', ()
   test('rankResidentialCandidates connects to existing path across 1-level steps and avoids draftWorld', () => {
     const t = steppedTerrain();
     let committed = emptyWorld(77);
-    // Existing path at (14, 2, 12) right below the step to (15, 3, 12)
+    // Existing path at (14, 1, 12) right below the step to (15, 2, 12)
     committed = applyEdit(committed, t, {
       type: 'placeFloor',
-      cell: key(14, 2, 12),
+      cell: key(14, 1, 12),
       floor: 'path',
     });
 
@@ -116,17 +116,17 @@ describe('Charter zoning mask, boundaries, and deterministic growth planner', ()
     ];
     const zones = paintZones(createEmptyZones(), cols, 'residential', t);
 
-    // Stage an uncommitted house on (16, 3, 12) and fence on (17, 3, 12) in draftWorld
+    // Stage an uncommitted house on (16, 2, 12) and fence on (17, 2, 12) in draftWorld
     let draft = applyEdit(committed, t, {
       type: 'placeBlock',
-      cell: key(16, 3, 12),
+      cell: key(16, 2, 12),
       kind: 'house',
       color: 0,
       from: null,
     });
     draft = applyEdit(draft, t, {
       type: 'placeEdge',
-      edge: edgeOf(key(17, 3, 12), N),
+      edge: edgeOf(key(17, 2, 12), N),
       kind: 'fence',
     });
 
@@ -136,7 +136,7 @@ describe('Charter zoning mask, boundaries, and deterministic growth planner', ()
 
     const cands = rankResidentialCandidates(committed, t, zones, 2, blocked);
     expect(cands).toHaveLength(1);
-    expect(cands[0]!.houseCell).toBe(key(15, 3, 12));
+    expect(cands[0]!.houseCell).toBe(key(15, 2, 12));
     // Must not place on draft columns 16 or 17
     for (const pc of cands[0]!.pathCells) {
       expect(blocked.has(columnIndex(pc & 63, (pc >> 6) & 63))).toBe(false);

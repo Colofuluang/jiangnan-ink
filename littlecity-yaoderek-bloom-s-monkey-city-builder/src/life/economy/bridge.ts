@@ -1,24 +1,36 @@
 // Shared per-stage bridge and TownSummary extraction for Little Harbor Charter.
 
-import { DIR4, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
+import { DIR4, NO_CELL, edgeCells, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
 import type { Tag } from '@/core/vocab';
 import type { Terrain } from '@/core/world';
 import type { LifeStage } from '@/life/api';
 import { plazas } from '@/resolve/facts/plazas.fact';
-import type { ShapePlan, StructureId } from '@/resolve/plan';
+import type { ShapePlan, Structure, StructureId } from '@/resolve/plan';
 import { ECONOMY } from '@/style/economy';
 import { isRuin } from '@/world/damage';
 import {
+  citizenTierForPopulation,
   computeDailyProvisionsConsumption,
+  computeMonumentMultiplier,
   computeStorageCaps,
+  computeTotalUpgradesUpkeep,
+  createDefaultUpgrades,
+  evaluateCitizenTier,
+  getDistrictTaxMultiplier,
+  getWorkshopOutputMultiplier,
   isStewardUnlocked,
   type BlueprintCostDiff,
   type CharterMode,
   type CharterOutcome,
+  type CitizenTierEvaluation,
   type LedgerState,
   type StewardConfig,
   type StorageCaps,
   type TownSummary,
+  type UpgradeCost,
+  type UpgradeKind,
+  type UpgradeLevel,
+  type UpgradesState,
 } from '@/world/ledger';
 import type { Crowd } from '../people/crowd';
 import type { ZoneBrush, ZonesState } from '@/world/zones';
@@ -37,7 +49,11 @@ export type CharterNoticeKind =
   | 'steward_feed'
   | 'steward_repair'
   | 'steward_repel'
-  | 'zone_growth';
+  | 'zone_growth'
+  | 'upgrade_done'
+  | 'upgrades_unpaid'
+  | 'tier_up'
+  | 'tier_blocked';
 
 export type StewardActionKind = 'feed' | 'repair' | 'repel';
 
@@ -124,6 +140,37 @@ export interface CharterDefenseStatus {
   readonly canRepel: boolean;
   readonly repelCost: number;
   readonly raidFocus: readonly [number, number, number] | null;
+  readonly artilleryLevel?: UpgradeLevel;
+  readonly castleMultiplier?: number;
+}
+
+export interface MonumentTierDetail {
+  readonly active: boolean;
+  readonly blocks: number;
+  readonly height: number;
+  readonly multiplier: number;
+}
+
+export interface CharterMonuments {
+  readonly castle: MonumentTierDetail;
+  readonly cathedral: MonumentTierDetail;
+  readonly market: MonumentTierDetail;
+}
+
+export interface UpgradeSlotStatus {
+  readonly kind: UpgradeKind;
+  readonly level: UpgradeLevel;
+  readonly maxLevel: number;
+  readonly nextCost: UpgradeCost | null;
+  readonly canAfford: boolean;
+  readonly currentUpkeep: number;
+  readonly nextUpkeep: number;
+}
+
+export interface CharterUpgradesStatus {
+  readonly paidToday: boolean;
+  readonly totalDailyUpkeep: number;
+  readonly slots: Readonly<Record<UpgradeKind, UpgradeSlotStatus>>;
 }
 
 export interface CharterDecreeStatus {
@@ -161,6 +208,10 @@ export interface CharterBridge {
   getDefenseStatus(): CharterDefenseStatus;
   getDecreeStatus(): CharterDecreeStatus;
   getStewardStatus(): StewardStatus;
+  getTierStatus(): CitizenTierEvaluation;
+  getMonuments(): CharterMonuments;
+  getUpgradesStatus(): CharterUpgradesStatus;
+  performUpgrade(kind: UpgradeKind): boolean;
   setStewardConfig(patch: Partial<StewardConfig>): boolean;
   getZones(): ZonesState;
   setZones(zones: ZonesState): boolean;
@@ -259,28 +310,271 @@ export function countKind(shape: ShapePlan | null, kind: string): number {
   return n;
 }
 
-function hasActiveMarketSquare(shape: ShapePlan | null): boolean {
-  if (!shape) return false;
+function structureSampleCells(s: Structure): readonly CellKey[] {
+  if (s.cells.length > 0) return s.cells;
+  const out: CellKey[] = [];
+  for (const e of s.edges) {
+    const [a, b] = edgeCells(e);
+    out.push(a);
+    if (b !== NO_CELL) out.push(b);
+  }
+  return out;
+}
+
+function cellsNear(a: readonly CellKey[], b: readonly CellKey[], maxXzDist = 2): boolean {
+  for (const ca of a) {
+    const ax = keyX(ca);
+    const az = keyZ(ca);
+    for (const cb of b) {
+      if (Math.abs(ax - keyX(cb)) + Math.abs(az - keyZ(cb)) <= maxXzDist) return true;
+    }
+  }
+  return false;
+}
+
+function expandConnectedRoleGroup(
+  shape: ShapePlan,
+  seeds: readonly StructureId[],
+  allowedRoles: ReadonlySet<string>,
+): Set<StructureId> {
+  const group = new Set<StructureId>(seeds);
+  const queue = [...seeds];
+  const candidates: Array<{ sid: StructureId; cells: readonly CellKey[] }> = [];
+  for (const [sid, r] of shape.roles) {
+    if (!allowedRoles.has(r.role) || group.has(sid)) continue;
+    const s = shape.structures.get(sid);
+    if (!s) continue;
+    const cells = structureSampleCells(s);
+    if (cells.length > 0) candidates.push({ sid, cells });
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const curSid = queue[head]!;
+    const curStruct = shape.structures.get(curSid);
+    if (!curStruct) continue;
+    const curCells = structureSampleCells(curStruct);
+    if (curCells.length === 0) continue;
+    for (const cand of candidates) {
+      if (group.has(cand.sid)) continue;
+      if (cellsNear(curCells, cand.cells, 2)) {
+        group.add(cand.sid);
+        queue.push(cand.sid);
+      }
+    }
+  }
+  return group;
+}
+
+function measureStructureGroup(
+  shape: ShapePlan,
+  sids: ReadonlySet<StructureId>,
+): { readonly blocks: number; readonly height: number } {
+  let blocks = 0;
+  let maxHeight = 0;
+  for (const sid of sids) {
+    const s = shape.structures.get(sid);
+    if (!s) continue;
+    if (s.cells.length > 0) {
+      blocks += s.cells.length;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const c of s.cells) {
+        const y = keyY(c);
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      if (maxY >= minY) {
+        maxHeight = Math.max(maxHeight, maxY - minY + 1);
+      }
+    } else if (s.edges.length > 0) {
+      blocks += s.edges.length;
+      maxHeight = Math.max(maxHeight, 1);
+    }
+  }
+  return { blocks, height: maxHeight };
+}
+
+const CASTLE_COMPANION_ROLES = new Set(['keep', 'castle-turret', 'curtain-wall', 'gatehouse']);
+const CATHEDRAL_COMPANION_ROLES = new Set([
+  'chapel',
+  'steeple',
+  'temple',
+  'flying-buttress',
+  'podium',
+]);
+const MARKET_COMPANION_ROLES = new Set([
+  'market-stall',
+  'fish-stall',
+  'flower-stall',
+  'shop',
+  'bridge-shop',
+  'inn',
+  'stoa',
+  'town-hall',
+  'plinth',
+]);
+
+function activeMarketSquares(shape: ShapePlan | null) {
+  if (!shape || !shape.facts) return [];
   const squares = plazas(shape.facts).list.filter((p) => p.square);
-  if (squares.length === 0) return false;
+  if (squares.length === 0) return [];
   const stallCells: CellKey[] = [];
   for (const [cell, block] of shape.world.blocks) {
     if (block.kind === 'stall') stallCells.push(cell);
   }
-  if (stallCells.length < 2) return false;
+  if (stallCells.length < 2) return [];
+  const active: Array<{ cells: readonly CellKey[]; edgeStalls: readonly CellKey[] }> = [];
   for (const sq of squares) {
     const plazaSet = new Set<CellKey>(sq.cells);
-    let edgeStalls = 0;
+    const edgeStalls: CellKey[] = [];
     for (const cell of stallCells) {
       if (plazaSet.has(cell)) continue;
       const x = keyX(cell);
       const y = keyY(cell);
       const z = keyZ(cell);
-      if (DIR4.some(([dx, dz]) => plazaSet.has(key(x + dx, y, z + dz)))) edgeStalls++;
+      if (DIR4.some(([dx, dz]) => plazaSet.has(key(x + dx, y, z + dz)))) edgeStalls.push(cell);
     }
-    if (edgeStalls >= 2) return true;
+    if (edgeStalls.length >= 2) active.push({ cells: sq.cells, edgeStalls });
   }
-  return false;
+  return active;
+}
+
+function hasActiveMarketSquare(shape: ShapePlan | null): boolean {
+  return activeMarketSquares(shape).length > 0;
+}
+
+/**
+ * Extract Castle Fortress, Grand Cathedral, and Grand Market Bazaar modular monument
+ * mass (connected block count and vertical height) and real-time multipliers from ShapePlan.
+ */
+export function computeMonuments(shape: ShapePlan | null): CharterMonuments {
+  const empty: MonumentTierDetail = { active: false, blocks: 0, height: 0, multiplier: 1 };
+  if (!shape) {
+    return { castle: empty, cathedral: empty, market: empty };
+  }
+
+  // 1. Castle Fortress: physical marble keep (or >= 4-cell keep) + connected turrets/walls/gatehouses
+  const keepSeeds: StructureId[] = [];
+  for (const [sid, r] of shape.roles) {
+    if (r.role !== 'keep') continue;
+    const s = shape.structures.get(sid);
+    if (s && (s.kind === 'marble' || s.cells.length >= 4)) {
+      keepSeeds.push(sid);
+    }
+  }
+  let castle: MonumentTierDetail = empty;
+  if (keepSeeds.length > 0) {
+    const castleGroup = expandConnectedRoleGroup(shape, keepSeeds, CASTLE_COMPANION_ROLES);
+    const mass = measureStructureGroup(shape, castleGroup);
+    if (mass.blocks > 0) {
+      castle = {
+        active: true,
+        blocks: mass.blocks,
+        height: mass.height,
+        multiplier: computeMonumentMultiplier('castle', mass),
+      };
+    }
+  }
+
+  // 2. Grand Cathedral: chapel with steeple (or adjacent steeple) or temple + connected spires/buttresses
+  const cathedralSeeds: StructureId[] = [];
+  for (const [sid, r] of shape.roles) {
+    if (r.role === 'temple') {
+      if (shape.structures.has(sid)) cathedralSeeds.push(sid);
+      continue;
+    }
+    if (r.role === 'chapel') {
+      const s = shape.structures.get(sid);
+      if (!s) continue;
+      if (shape.tags.get(sid)?.has('has-steeple')) {
+        cathedralSeeds.push(sid);
+        continue;
+      }
+      // Also support chapels adjacent to a steeple role
+      for (const [otherSid, otherRole] of shape.roles) {
+        if (otherRole.role !== 'steeple') continue;
+        const os = shape.structures.get(otherSid);
+        if (os && cellsNear(s.cells, os.cells, 2)) {
+          cathedralSeeds.push(sid);
+          break;
+        }
+      }
+    }
+  }
+  let cathedral: MonumentTierDetail = empty;
+  if (cathedralSeeds.length > 0) {
+    const cathedralGroup = expandConnectedRoleGroup(
+      shape,
+      cathedralSeeds,
+      CATHEDRAL_COMPANION_ROLES,
+    );
+    const mass = measureStructureGroup(shape, cathedralGroup);
+    if (mass.blocks > 0) {
+      cathedral = {
+        active: true,
+        blocks: mass.blocks,
+        height: mass.height,
+        multiplier: computeMonumentMultiplier('cathedral', mass),
+      };
+    }
+  }
+
+  // 3. Grand Market Bazaar: active 3x3+ plaza + adjacent stalls/shops/inns/stoa/town-hall
+  const markets = activeMarketSquares(shape);
+  let market: MonumentTierDetail = empty;
+  if (markets.length > 0) {
+    const plazaCells = new Set<CellKey>();
+    const allMarketCells: CellKey[] = [];
+    for (const m of markets) {
+      for (const c of m.cells) {
+        if (!plazaCells.has(c)) {
+          plazaCells.add(c);
+          allMarketCells.push(c);
+        }
+      }
+    }
+    const companionSids = new Set<StructureId>();
+    for (const [sid, r] of shape.roles) {
+      if (!MARKET_COMPANION_ROLES.has(r.role)) continue;
+      const s = shape.structures.get(sid);
+      if (s && cellsNear(allMarketCells, structureSampleCells(s), 2)) {
+        companionSids.add(sid);
+      }
+    }
+    const compMass = measureStructureGroup(shape, companionSids);
+    const countedSet = new Set<CellKey>(plazaCells);
+    for (const sid of companionSids) {
+      const s = shape.structures.get(sid);
+      if (s) for (const c of s.cells) countedSet.add(c);
+    }
+    // Include outer-edge stalls even if ungrouped or lacking a role entry
+    let extraEdgeStalls = 0;
+    for (const m of markets) {
+      for (const cell of m.edgeStalls) {
+        if (!countedSet.has(cell)) {
+          countedSet.add(cell);
+          extraEdgeStalls++;
+        }
+      }
+    }
+    const blocks = plazaCells.size + compMass.blocks + extraEdgeStalls;
+    const height = Math.max(1, compMass.height);
+    market = {
+      active: true,
+      blocks,
+      height,
+      multiplier: computeMonumentMultiplier('market', { blocks, height }),
+    };
+  }
+
+  return { castle, cathedral, market };
+}
+
+export interface ProjectedOutputOpts {
+  readonly assumeFullLabor?: boolean;
+  readonly upgrades?: Readonly<UpgradesState>;
+  readonly upgradesPaid?: boolean;
+  readonly tier?: CitizenTierEvaluation;
+  readonly monuments?: CharterMonuments;
 }
 
 /**
@@ -291,7 +585,7 @@ export function computeProjectedOutput(
   shape: ShapePlan | null,
   population: number,
   isWinter: boolean,
-  opts?: { readonly assumeFullLabor?: boolean },
+  opts?: ProjectedOutputOpts,
 ): ProjectedOutput {
   const barns = countRole(shape, 'barn');
   const warehouses = countRole(shape, 'warehouse');
@@ -333,6 +627,15 @@ export function computeProjectedOutput(
   const laborRatio =
     opts?.assumeFullLabor || laborNeeded === 0 ? 1 : Math.min(1, laborAvailable / laborNeeded);
 
+  const upgrades = opts?.upgrades ?? createDefaultUpgrades();
+  const upgradesActive = opts?.upgradesPaid !== false;
+  const workshopMult = upgradesActive ? getWorkshopOutputMultiplier(upgrades.workshop) : 1;
+  const districtTaxMult = upgradesActive ? getDistrictTaxMultiplier(upgrades.district) : 1;
+  const monuments = opts?.monuments ?? computeMonuments(shape);
+  const tierFoodMult =
+    opts?.tier?.foodMultiplier ?? citizenTierForPopulation(laborAvailable).foodMultiplier;
+  const tierTaxMult = opts?.tier?.taxMultiplier ?? 1;
+
   const passiveGardenFood = Math.min(
     ECONOMY.gardenFoodDailyCap,
     Math.floor(gardenCount / ECONOMY.gardenFoodPerTiles),
@@ -341,10 +644,11 @@ export function computeProjectedOutput(
     breadChains * ECONOMY.breadDeliverMilled * 2 +
     Math.max(0, breadOutlets - mills) * ECONOMY.breadDeliverFallback * 2 +
     fishChains * ECONOMY.fishDeliver * 2;
-  const foodIn = Math.round(passiveGardenFood + staffedFood * laborRatio);
+  const foodIn = Math.round(passiveGardenFood + staffedFood * laborRatio * workshopMult);
   const foodOut = computeDailyProvisionsConsumption(
     laborAvailable,
     isWinter ? ECONOMY.winterColdThreshold + 0.1 : 0,
+    tierFoodMult,
   );
   const foodNet = foodIn - foodOut;
 
@@ -354,15 +658,17 @@ export function computeProjectedOutput(
   );
   const passiveSupply = Math.floor(ECONOMY.seasonSupplyMaterials / 3);
   const staffedTimber = harbourChains * ECONOMY.tradeUnloadPerItem * 3;
-  const timberIn = Math.round(passiveForest + passiveSupply + staffedTimber * laborRatio);
+  const timberIn = Math.round(passiveForest + passiveSupply + staffedTimber * laborRatio * workshopMult);
   const timberOut = 0;
   const timberNet = timberIn;
 
   const staffedFlorins =
     retailSpots * ECONOMY.retailSaleFlorins * 2 +
     (hasMarketSquare ? ECONOMY.marketDayTaxFlorins : 0);
-  const florinsIn = Math.round(staffedFlorins * laborRatio);
-  const florinsOut = keepCount * ECONOMY.keepUpkeepFlorins;
+  const florinsIn = Math.round(
+    staffedFlorins * laborRatio * monuments.market.multiplier * districtTaxMult * tierTaxMult,
+  );
+  const florinsOut = keepCount * ECONOMY.keepUpkeepFlorins + computeTotalUpgradesUpkeep(upgrades);
   const florinsNet = florinsIn - florinsOut;
 
   const caps = computeStorageCaps({ barns, warehouses });
@@ -415,7 +721,7 @@ export function computeStewardAdvice(
   return 'all_clear';
 }
 
-export { isStewardUnlocked };
+export { isStewardUnlocked, evaluateCitizenTier };
 
 export function hasLighthouse(shape: ShapePlan | null): boolean {
   return hasRole(shape, 'lighthouse') || hasKind(shape, 'lighthouse');
@@ -482,6 +788,42 @@ export function extractTownSummary(
     (hasRole(shape, 'chapel') && (hasTag(shape, 'has-steeple') || hasRole(shape, 'steeple'))) ||
     hasKeep(shape);
 
+  let hasStallBlock = false;
+  let gardenCount = 0;
+  let pathCount = 0;
+  let plazaCount = 0;
+  if (shape) {
+    for (const b of shape.world.blocks.values()) {
+      if (b.kind === 'stall') {
+        hasStallBlock = true;
+        break;
+      }
+    }
+    for (const f of shape.world.floors.values()) {
+      if (f === 'garden') gardenCount++;
+      else if (f === 'path') pathCount++;
+      else if (f === 'plaza') plazaCount++;
+    }
+  }
+  const hasMarketStall =
+    hasStallBlock ||
+    hasMarketPlaza ||
+    hasRole(shape, 'market-stall') ||
+    hasRole(shape, 'fish-stall') ||
+    hasRole(shape, 'flower-stall') ||
+    hasRole(shape, 'shop') ||
+    hasRole(shape, 'bridge-shop');
+  const hasGreenery =
+    gardenCount > 0 ||
+    hasWell ||
+    hasRole(shape, 'park-lawn') ||
+    hasRole(shape, 'flower-garden') ||
+    hasRole(shape, 'herb-garden') ||
+    hasRole(shape, 'kitchen-garden');
+  const hasPavedRoad = hasMarketPlaza || plazaCount > 0 || pathCount >= 4;
+  const hasSecurity =
+    smithies > 0 || hasWatchtower(shape) || hasKeep(shape) || hasLighthouse(shape);
+
   return {
     barns,
     warehouses,
@@ -496,5 +838,9 @@ export function extractTownSummary(
     hasBreadChain,
     hasCathedralOrKeep,
     festivalOrWeddingTriggered,
+    hasMarketStall,
+    hasGreenery,
+    hasPavedRoad,
+    hasSecurity,
   };
 }

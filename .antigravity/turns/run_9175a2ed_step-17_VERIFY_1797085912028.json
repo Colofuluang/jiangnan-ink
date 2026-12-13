@@ -1,0 +1,8 @@
+{
+  "stepId": "step-17",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "FAIL",
+  "visualNotes": "构建与静态门禁通过，但实机界面布局与自动化测试存在阻断缺陷：1）构建与静态检查：npm run typecheck、npm run lint（0 warnings）、npm run translate -- --bare（998 lines，0 missing/stale/bare）与 npm run build（1134 modules，5.45s）全部通过；Stage 0 冻结文件零修改。2）测试结果（存在失败）：npm test（vitest unit，192 files）结果为 189 passed / 3 failed（2474 passed | 6 skipped | 3 failed），其中 Step 16 新增用例 src/app/blueprint.test.ts:300（delta.foodNet expected 7, received 10）与 src/life/economy/economy.system.test.ts:1021（prosperity expected 70, received 65，Tier 3 测试城镇未满足 Tier 2 面包/摊位导致上限取 min(65,70)=65）失败，另有既有重测 src/life/raid/raid.test.ts:59 在并发跑批下 200000ms 超时；E2E npx vitest run --project e2e tests/e2e/charter.e2e.test.ts 为 10/12 passed、2/12 failed（第 366 行 1280px 顶部条裁剪断言失败；第 975 行 waitForFunction 等待 tier >= 3 超时 30000ms）。3）实机页面核验（Vite http://127.0.0.1:5179/，Playwright 1280×800）：consoleErrors=[]、networkErrors=[]。正向功能确认：阶层徽章（T1 ✓ / 1阶 ✓）、阶层与丰碑指引卡、【旧城改造与丰碑倍率】浮卡（Lv.0→1 扣 12T·10F、维护费更新 2F/d）、Esc 关闭、刷新持久化、中文界面顶部条（scrollWidth=911=clientWidth）及沙盒隐藏均正常。阻断视觉/交互缺陷：a) 英文 1280×800 下 [data-ui='charter-top']（clientWidth: 958, scrollWidth: 1035）横向溢出裁剪，右端 Steward 按钮文字截断（right=1130.6 > top.right=1120）且 Upgrades 按钮完全溢出裁出视口（right=1191.2 > 1120）；b) 打开左上角菜单 [data-ui='menu']（z-index: 4, top:60..617 left:10..272）时，划区工具栏 [data-ui='charter-zones']（z-index: 12, top:116..225 left:10..104.1）直接覆盖在菜单选项上方遮挡交互。"
+}

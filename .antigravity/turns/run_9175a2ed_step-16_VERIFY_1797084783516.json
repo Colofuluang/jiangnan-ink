@@ -1,0 +1,8 @@
+{
+  "stepId": "step-16",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "FAIL",
+  "visualNotes": "构建与基础门禁通过，但实机界面与交互核验存在阻断缺陷：1）构建与测试：当前工作区执行 npm run typecheck、npm run lint（0 warnings）、npm run build（1134 modules）、npm run translate -- --bare（953 lines, 0 missing/stale/bare）、src/world/zones.test.ts（5/5）与 tests/e2e/charter.e2e.test.ts（11/11）均通过（注：全量 192 个 unit 测试文件中其余 191 个在早前基线跑通，仅 zones.test.ts 修复后做了定向复跑，未全量重跑所有 192 个 unit 文件）。2）实机页面正向表现（1280×800，?mode=charter&season=spring）：consoleErrors=[]、networkErrors=[]；10F→+16 购木提示、取消每 2 日潮汐白送、划区涂画与非阻挡 SVG 边缘高亮、Esc 退出画笔、刷新持久化与沙盒模式隐藏均已生效，Day 2 黎明正常在居住区铺路建起 1 座 house（shutInCount=0）并在农林区长出树木/菜圃且未提交草稿格未被覆盖。3）实机阻断缺陷：a) 打开左上角菜单（.lc-menu, z-index: 4）时，划区工具栏（[data-ui='charter-zones'], z-index: 12, top:116 left:10）直接覆盖在菜单上方遮挡选项，且顶部条 [data-ui='charter-top'] 在 1280px 宽度下右侧 Steward 按钮发生裁剪；b) 持有未提交蓝图草稿（4 建材）跨越黎明 growZones/regrowTrees（game.amend）后，BlueprintSession.currentEntry() 未对 cur.world 做 rebase 同步，实机底部草稿条错误显示“Free adjustment (no timber cost)”（refundMaterials 误算为 4、netMaterials 误算为 0）；c) src/world/zones.ts 中 draftBlockedColumns(draftWorld) 把已提交建筑与道路一并视作阻塞格，草稿未提交期间会阻断自生长路径连通既有道路。"
+}

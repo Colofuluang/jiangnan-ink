@@ -3,7 +3,7 @@
 
 import { DIR4, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
 import type { Edit, EditResult, Terrain, World } from '@/core/world';
-import { computeProjectedOutput, type CharterBridge } from '@/life/economy/bridge';
+import { computeMonuments, computeProjectedOutput, type CharterBridge } from '@/life/economy/bridge';
 import { plazas } from '@/resolve/facts/plazas.fact';
 import type { ShapePlan, StructureId } from '@/resolve/plan';
 import { ECONOMY } from '@/style/economy';
@@ -321,8 +321,25 @@ export function createBlueprintSession(
         const pop = metrics?.population ?? 0;
         const isWinter = metrics?.isWinter ?? false;
         const assumeFullLabor = pop === 0;
-        const before = computeProjectedOutput(game.shape, pop, isWinter, { assumeFullLabor });
-        const after = computeProjectedOutput(previewShape, pop, isWinter, { assumeFullLabor });
+        const charterState = bridge?.getState?.();
+        const tier = bridge?.getTierStatus?.();
+        const upgradesStatus = bridge?.getUpgradesStatus?.();
+        const beforeMonuments = bridge?.getMonuments?.();
+        const afterMonuments = computeMonuments(previewShape);
+        const sharedOpts = {
+          assumeFullLabor,
+          upgrades: charterState?.upgrades,
+          upgradesPaid: upgradesStatus?.paidToday ?? true,
+          tier,
+        };
+        const before = computeProjectedOutput(game.shape, pop, isWinter, {
+          ...sharedOpts,
+          monuments: beforeMonuments,
+        });
+        const after = computeProjectedOutput(previewShape, pop, isWinter, {
+          ...sharedOpts,
+          monuments: afterMonuments,
+        });
         projectedDelta = {
           foodNet: after.foodNet - before.foodNet,
           timberNet: after.timberNet - before.timberNet,
