@@ -120,6 +120,7 @@ interface CharterWindow {
     };
     getSummary(): {
       readonly shutInCount: number;
+      readonly hasWell?: boolean;
     };
     getSeaChart?(): {
       readonly seed: number;
@@ -499,36 +500,41 @@ describe('Little Harbor Charter E2E', () => {
     expect(errors).toEqual([]);
   });
 
-  test('clicking goal offers one-click preview draft staging and Enter commit without premature deduction', async () => {
+  test('clicking goal stages composite preview draft immediately without premature deduction and commits on Enter', async () => {
     const { page, errors } = await openCharterPage('/?mode=charter&season=spring');
 
     const initialMaterials = await page.evaluate(
       () => (window as unknown as CharterWindow).__lcCharter!.getState().materials,
     );
 
-    // Click Act 1 well goal -> guide banner + preview draft button appear
+    // Click Act 1 well goal -> guide banner + area overlay + confirm button appear while bottom draft bar stays suppressed
     await page.click('[data-charter-goal="well"]');
     await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'visible' });
-    await page.waitForSelector('[data-charter-preview-draft="true"]', { state: 'visible' });
-
-    // Click "Preview Draft Here": pin & guide banner hide, bottom draft bar appears, materials stay untouched
-    await page.click('[data-charter-preview-draft="true"]');
-    await page.waitForSelector('[data-ui="charter-pin"]', { state: 'hidden' });
-    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
-    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'visible' });
-
-    const beforeEnterMaterials = await page.evaluate(
-      () => (window as unknown as CharterWindow).__lcCharter!.getState().materials,
-    );
-    expect(beforeEnterMaterials).toBe(initialMaterials);
-
-    // Press Enter to commit the previewed draft and deduct timber
-    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-ui="charter-guide-overlay"]', { state: 'visible' });
+    await page.waitForSelector('[data-charter-confirm-build="true"]', { state: 'visible' });
     await page.waitForSelector('[data-ui="charter-draft"]', { state: 'hidden' });
-    const afterEnterMaterials = await page.evaluate(
-      () => (window as unknown as CharterWindow).__lcCharter!.getState().materials,
+
+    const stagedState = await page.evaluate(() => {
+      const w = window as unknown as CharterWindow;
+      return {
+        dirty: w.__lc?.charter?.blueprint.dirty ?? false,
+        materials: w.__lcCharter!.getState().materials,
+      };
+    });
+    expect(stagedState.dirty).toBe(true);
+    expect(stagedState.materials).toBe(initialMaterials);
+
+    // Press Enter to confirm auto-build and deduct timber without leaving stale guide/draft bars
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-ui="charter-guide-banner"]', { state: 'hidden' });
+    await page.waitForSelector('[data-ui="charter-draft"]', { state: 'hidden' });
+    await page.waitForFunction(
+      (prevMat) => {
+        const c = (window as unknown as CharterWindow).__lcCharter!;
+        return c.getState().materials < prevMat && Boolean(c.getSummary().hasWell);
+      },
+      initialMaterials,
     );
-    expect(afterEnterMaterials).toBeLessThan(initialMaterials);
     expect(errors).toEqual([]);
   });
 

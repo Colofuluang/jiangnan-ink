@@ -1,6 +1,7 @@
-// Interactive goal placement locator and non-blocking canvas pin + guidance banner for Charter mode.
+// Interactive goal placement locator, composite area planner, and non-blocking canvas overlay + guidance bar for Charter mode.
 // Strictly uses el() + textContent (zero innerHTML concatenation) and static literal t('...') keys.
 
+import type { ProjectedDelta, RecipeDiff } from '@/app/blueprint';
 import { CELL_H, DIR4, SIZE_X, SIZE_Z, columnIndex, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
 import type { FloorKind, PlacedKind } from '@/core/kinds';
 import type { Edit, Terrain, World } from '@/core/world';
@@ -8,12 +9,16 @@ import { t } from '@/i18n';
 import { hasKind, hasRole } from '@/life/economy/bridge';
 import type { Crowd } from '@/life/people/crowd';
 import type { TownView } from '@/render/api';
+import { plazas } from '@/resolve/facts/plazas.fact';
 import type { ShapePlan, StructureId } from '@/resolve/plan';
 import { isRuin } from '@/world/damage';
-import type { TownSummary } from '@/world/ledger';
+import { STALL } from '@/style/props';
+import type { BlueprintCostDiff, TownSummary } from '@/world/ledger';
 import { applyEdit, canApply } from '@/world/world';
+import { extractZoneBoundaryEdges, type ZoneKind } from '@/world/zones';
 import { el } from '../dom';
 import type { ItemId } from '../pieces';
+import { recipeLabel } from './hud';
 
 export type CharterGoalId =
   | 'pop'
@@ -31,10 +36,14 @@ export type CharterGoalId =
   | 'chop_trees';
 
 export interface GuidedPlan {
+  readonly goalId: CharterGoalId;
   readonly item: ItemId;
   readonly cell: CellKey | null;
   readonly banner: string;
   readonly draftEdits: readonly Edit[];
+  readonly areaCols: readonly number[];
+  readonly zoneBrush?: ZoneKind;
+  readonly zoneCols?: readonly number[];
 }
 
 export interface GuideSearchContext {
@@ -45,29 +54,63 @@ export interface GuideSearchContext {
   readonly summary: TownSummary;
 }
 
+export interface CharterGuideDraftMetrics {
+  readonly cost: BlueprintCostDiff;
+  readonly affordable: boolean;
+  readonly projectedDelta: ProjectedDelta;
+  readonly recipes?: RecipeDiff;
+  readonly hasDraft: boolean;
+}
+
+export interface CharterGuideShowMeta {
+  readonly areaCols?: readonly number[];
+  readonly zoneBrush?: ZoneKind;
+  readonly zoneCols?: readonly number[];
+  readonly terrain?: Terrain;
+  readonly metrics?: CharterGuideDraftMetrics | null;
+}
+
 export interface CharterGuideOptions {
   readonly root: HTMLElement;
   readonly view: TownView;
+  readonly getTerrain?: () => Terrain;
+  readonly onConfirmBuild?: () => void;
+  readonly onCancel?: () => void;
   readonly onPreviewDraft?: (edits: readonly Edit[]) => void;
 }
 
 export interface CharterGuide {
+  readonly overlayEl: Element;
   readonly pinEl: HTMLElement;
   readonly bannerEl: HTMLElement;
-  show(cell: CellKey | null, banner: string, draftEdits?: readonly Edit[]): void;
+  show(
+    cell: CellKey | null,
+    banner: string,
+    draftEdits?: readonly Edit[],
+    meta?: CharterGuideShowMeta,
+  ): void;
+  updateMetrics(metrics: CharterGuideDraftMetrics | null): void;
   update(): void;
   clear(): void;
   isActive(): boolean;
   dispose(): void;
 }
 
-function setHidden(node: HTMLElement, hidden: boolean): void {
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const CENTER_X = Math.floor(SIZE_X / 2);
+const CENTER_Z = Math.floor(SIZE_Z / 2);
+
+function setHidden(node: Element, hidden: boolean): void {
   if (hidden) node.setAttribute('hidden', '');
   else node.removeAttribute('hidden');
 }
 
-const CENTER_X = Math.floor(SIZE_X / 2);
-const CENTER_Z = Math.floor(SIZE_Z / 2);
+function createOverlayEl<K extends keyof SVGElementTagNameMap>(tag: K): Element {
+  if (typeof document.createElementNS === 'function') {
+    return document.createElementNS(SVG_NS, tag);
+  }
+  return document.createElement(tag);
+}
 
 interface TownConnectivity {
   readonly hasBuildings: boolean;
@@ -122,8 +165,7 @@ function buildTownConnectivity(world: World, terrain: Terrain): TownConnectivity
     if (block.kind === 'tree') continue;
     const x = keyX(cell);
     const z = keyZ(cell);
-    const col = columnIndex(x, z);
-    seeds.push(col);
+    seeds.push(columnIndex(x, z));
     sumX += x;
     sumZ += z;
   }
@@ -199,12 +241,87 @@ function scoreLandColumn(
   return score;
 }
 
+function scorePatchBase(
+  terrain: Terrain,
+  cols: readonly number[],
+  cx: number,
+  cz: number,
+  h: number,
+  conn: TownConnectivity,
+  anchor?: { readonly x: number; readonly z: number; readonly h?: number },
+): number {
+  let touchesSame = false;
+  let touchesStep = false;
+  for (const col of cols) {
+    if (conn.sameHeightSet.has(col)) touchesSame = true;
+    else if (conn.stepSet.has(col)) touchesStep = true;
+  }
+  let score = 0;
+  if (anchor?.h !== undefined) {
+    if (h === anchor.h) score += 1_500_000;
+    else if (Math.abs(h - anchor.h) <= 1) score += 300_000;
+  }
+  if (conn.hasBuildings) {
+    if (touchesSame) score += 1_000_000;
+    else if (touchesStep) score += 250_000;
+  }
+  const ax = anchor?.x ?? conn.anchor.x;
+  const az = anchor?.z ?? conn.anchor.z;
+  score -= h * 150;
+  score -= (cx - ax) ** 2 + (cz - az) ** 2;
+  return score;
+}
+
+function tryPlace(
+  sim: World,
+  terrain: Terrain,
+  edit: Edit,
+  out: Edit[],
+): World | null {
+  if (!canApply(sim, terrain, edit).ok) return null;
+  out.push(edit);
+  return applyEdit(sim, terrain, edit);
+}
+
+function collectPlanAreaCols(
+  edits: readonly Edit[],
+  zoneCols?: readonly number[],
+  fallbackCell?: CellKey | null,
+): number[] {
+  const set = new Set<number>();
+  for (const e of edits) {
+    if ('cell' in e) {
+      set.add(columnIndex(keyX(e.cell), keyZ(e.cell)));
+    }
+  }
+  if (zoneCols) {
+    for (const col of zoneCols) set.add(col);
+  }
+  if (set.size === 0 && fallbackCell != null) {
+    set.add(columnIndex(keyX(fallbackCell), keyZ(fallbackCell)));
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+function isNearDock(world: World, x: number, z: number, reach = STALL.dockReach): boolean {
+  for (const [cell, block] of world.blocks) {
+    if (block.kind !== 'dock') continue;
+    if (Math.abs(keyX(cell) - x) + Math.abs(keyZ(cell) - z) <= reach) return true;
+  }
+  return false;
+}
+
+function isMarketStallCell(world: World, cell: CellKey): boolean {
+  return world.floors.get(cell) !== 'garden' && !isNearDock(world, keyX(cell), keyZ(cell));
+}
+
 function findBestLandBlock(
   world: World,
   terrain: Terrain,
   kind: PlacedKind,
   conn: TownConnectivity,
   anchor?: { readonly x: number; readonly z: number; readonly h?: number },
+  predicate?: (cell: CellKey) => boolean,
 ): { readonly cell: CellKey | null; readonly edits: readonly Edit[] } {
   let bestCell: CellKey | null = null;
   let bestEdit: Edit | null = null;
@@ -216,6 +333,7 @@ function findBestLandBlock(
       const h = terrain.height[col] ?? 0;
       if (!isLandHeight(h)) continue;
       const cell = key(x, h, z);
+      if (predicate && !predicate(cell)) continue;
       const edit: Edit = { type: 'placeBlock', cell, kind, color: 0, from: null };
       if (!canApply(world, terrain, edit).ok) continue;
       const score = scoreLandColumn(terrain, x, z, h, conn, anchor);
@@ -261,7 +379,201 @@ function findBestFloorEdit(
   return bestCell !== null && bestEdit ? { cell: bestCell, edits: [bestEdit] } : { cell: null, edits: [] };
 }
 
-function findFlat3x3PlazaEdits(
+function findFlatColsInRect(
+  terrain: Terrain,
+  x0: number,
+  z0: number,
+  w: number,
+  d: number,
+  h: number,
+): number[] | null {
+  if (x0 < 1 || z0 < 1 || x0 + w >= SIZE_X || z0 + d >= SIZE_Z) return null;
+  const cols: number[] = [];
+  for (let dz = 0; dz < d; dz++) {
+    for (let dx = 0; dx < w; dx++) {
+      const col = columnIndex(x0 + dx, z0 + dz);
+      if ((terrain.height[col] ?? 0) !== h) return null;
+      cols.push(col);
+    }
+  }
+  return cols;
+}
+
+/** Plan a connected residential zone + multi-house + path street cluster for Population goals. */
+function findResidentialClusterPlan(
+  world: World,
+  terrain: Terrain,
+  conn: TownConnectivity,
+): { readonly cell: CellKey | null; readonly edits: readonly Edit[]; readonly zoneCols: readonly number[] } {
+  let bestScore = -Infinity;
+  let bestCell: CellKey | null = null;
+  let bestEdits: Edit[] = [];
+  let bestZoneCols: number[] = [];
+
+  const tryRectPattern = (x0: number, z0: number, horizontal: boolean): void => {
+    const w = horizontal ? 4 : 3;
+    const d = horizontal ? 3 : 4;
+    const h = terrain.height[columnIndex(x0, z0)] ?? 0;
+    if (!isLandHeight(h)) return;
+    const cols = findFlatColsInRect(terrain, x0, z0, w, d, h);
+    if (!cols) return;
+
+    const pathOffsets: readonly (readonly [number, number])[] = horizontal
+      ? [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+          [3, 1],
+        ]
+      : [
+          [1, 0],
+          [1, 1],
+          [1, 2],
+          [1, 3],
+        ];
+    const houseOffsets: readonly (readonly [number, number])[] = horizontal
+      ? [
+          [0, 0],
+          [2, 0],
+          [1, 2],
+          [3, 2],
+        ]
+      : [
+          [0, 0],
+          [0, 2],
+          [2, 1],
+          [2, 3],
+        ];
+
+    let sim = world;
+    const edits: Edit[] = [];
+    for (const [dx, dz] of pathOffsets) {
+      const cell = key(x0 + dx, h, z0 + dz);
+      if (sim.floors.get(cell) === 'path' || sim.floors.get(cell) === 'plaza') continue;
+      const next = tryPlace(sim, terrain, { type: 'placeFloor', cell, floor: 'path' }, edits);
+      if (next) sim = next;
+    }
+
+    let firstHouse: CellKey | null = null;
+    let houseCount = 0;
+    for (const [dx, dz] of houseOffsets) {
+      if (houseCount >= 3) break;
+      const cell = key(x0 + dx, h, z0 + dz);
+      const next = tryPlace(
+        sim,
+        terrain,
+        { type: 'placeBlock', cell, kind: 'house', color: 'auto', from: null },
+        edits,
+      );
+      if (next) {
+        sim = next;
+        if (firstHouse === null) firstHouse = cell;
+        houseCount++;
+      }
+    }
+
+    if (firstHouse === null || houseCount < 2) return;
+    const score =
+      scorePatchBase(terrain, cols, x0 + w / 2, z0 + d / 2, h, conn) +
+      houseCount * 50_000 +
+      edits.length * 100;
+    if (score > bestScore || (score === bestScore && (bestCell === null || firstHouse < bestCell))) {
+      bestScore = score;
+      bestCell = firstHouse;
+      bestEdits = edits;
+      bestZoneCols = cols;
+    }
+  };
+
+  for (let z0 = 1; z0 < SIZE_Z - 3; z0++) {
+    for (let x0 = 1; x0 < SIZE_X - 3; x0++) {
+      tryRectPattern(x0, z0, true);
+      tryRectPattern(x0, z0, false);
+    }
+  }
+
+  if (bestCell !== null) {
+    return { cell: bestCell, edits: bestEdits, zoneCols: bestZoneCols };
+  }
+
+  // Fallback on rugged terrain: anchor on best legal house tile and collect connected same-height neighbors
+  const single = findBestLandBlock(world, terrain, 'house', conn);
+  if (single.cell === null) return { cell: null, edits: [], zoneCols: [] };
+
+  const ax = keyX(single.cell);
+  const ah = keyY(single.cell);
+  const az = keyZ(single.cell);
+  const zoneSet = new Set<number>([columnIndex(ax, az)]);
+  const queue: number[] = [columnIndex(ax, az)];
+  for (let head = 0; head < queue.length && zoneSet.size < 9; head++) {
+    const col = queue[head]!;
+    const cx = col % SIZE_X;
+    const cz = Math.floor(col / SIZE_X);
+    for (const [dx, dz] of DIR4) {
+      const nx = cx + dx;
+      const nz = cz + dz;
+      if (nx < 1 || nx >= SIZE_X - 1 || nz < 1 || nz >= SIZE_Z - 1) continue;
+      const ncol = columnIndex(nx, nz);
+      if (zoneSet.has(ncol) || (terrain.height[ncol] ?? 0) !== ah) continue;
+      zoneSet.add(ncol);
+      queue.push(ncol);
+      if (zoneSet.size >= 9) break;
+    }
+  }
+
+  const edits: Edit[] = [];
+  let sim = world;
+  let pathCell: CellKey | null = null;
+  for (const [dx, dz] of DIR4) {
+    const nx = ax + dx;
+    const nz = az + dz;
+    if ((terrain.height[columnIndex(nx, nz)] ?? 0) !== ah) continue;
+    const cand = key(nx, ah, nz);
+    const next = tryPlace(sim, terrain, { type: 'placeFloor', cell: cand, floor: 'path' }, edits);
+    if (next) {
+      sim = next;
+      pathCell = cand;
+      break;
+    }
+  }
+  const houseNext = tryPlace(
+    sim,
+    terrain,
+    { type: 'placeBlock', cell: single.cell, kind: 'house', color: 'auto', from: null },
+    edits,
+  );
+  if (houseNext && pathCell !== null) {
+    sim = houseNext;
+    const px = keyX(pathCell);
+    const pz = keyZ(pathCell);
+    for (const [dx, dz] of DIR4) {
+      const nx = px + dx;
+      const nz = pz + dz;
+      if ((terrain.height[columnIndex(nx, nz)] ?? 0) !== ah) continue;
+      const candHouse = key(nx, ah, nz);
+      if (candHouse === single.cell) continue;
+      if (
+        tryPlace(
+          sim,
+          terrain,
+          { type: 'placeBlock', cell: candHouse, kind: 'house', color: 'auto', from: null },
+          edits,
+        )
+      ) {
+        break;
+      }
+    }
+  }
+
+  return {
+    cell: single.cell,
+    edits: edits.length > 0 ? edits : single.edits,
+    zoneCols: [...zoneSet].sort((a, b) => a - b),
+  };
+}
+
+/** Plan a 3x3 flat market plaza + 2 outer-edge stalls (Grand Market Square). */
+function findFlat3x3PlazaAndStallsEdits(
   world: World,
   terrain: Terrain,
   conn: TownConnectivity,
@@ -269,6 +581,22 @@ function findFlat3x3PlazaEdits(
   let bestCell: CellKey | null = null;
   let bestEdits: Edit[] = [];
   let bestScore = -Infinity;
+
+  // Prefer south & east visible perimeter positions spaced apart around the 3x3 plaza
+  const perimeterOffsets: readonly (readonly [number, number])[] = [
+    [-1, 2],
+    [1, 2],
+    [2, -1],
+    [2, 1],
+    [0, 2],
+    [2, 0],
+    [-2, 1],
+    [-2, -1],
+    [1, -2],
+    [-1, -2],
+    [-2, 0],
+    [0, -2],
+  ];
 
   for (let cz = 2; cz < SIZE_Z - 2; cz++) {
     for (let cx = 2; cx < SIZE_X - 2; cx++) {
@@ -304,7 +632,48 @@ function findFlat3x3PlazaEdits(
 
       if (!flat || edits.length !== 9) continue;
 
-      let score = 0;
+      let stallsPlaced = 0;
+      let lastStall: readonly [number, number] | null = null;
+      for (const [dx, dz] of perimeterOffsets) {
+        if (stallsPlaced >= 2) break;
+        const sx = cx + dx;
+        const sz = cz + dz;
+        if (sx < 1 || sx >= SIZE_X - 1 || sz < 1 || sz >= SIZE_Z - 1) continue;
+        if ((terrain.height[columnIndex(sx, sz)] ?? 0) !== h) continue;
+        if (lastStall && Math.abs(lastStall[0] - sx) + Math.abs(lastStall[1] - sz) < 2) continue;
+        const next = tryPlace(
+          sim,
+          terrain,
+          { type: 'placeBlock', cell: key(sx, h, sz), kind: 'stall', color: 0, from: null },
+          edits,
+        );
+        if (next) {
+          sim = next;
+          stallsPlaced++;
+          lastStall = [sx, sz];
+        }
+      }
+      if (stallsPlaced < 2) {
+        for (const [dx, dz] of perimeterOffsets) {
+          if (stallsPlaced >= 2) break;
+          const sx = cx + dx;
+          const sz = cz + dz;
+          if (sx < 1 || sx >= SIZE_X - 1 || sz < 1 || sz >= SIZE_Z - 1) continue;
+          if ((terrain.height[columnIndex(sx, sz)] ?? 0) !== h) continue;
+          const next = tryPlace(
+            sim,
+            terrain,
+            { type: 'placeBlock', cell: key(sx, h, sz), kind: 'stall', color: 0, from: null },
+            edits,
+          );
+          if (next) {
+            sim = next;
+            stallsPlaced++;
+          }
+        }
+      }
+
+      let score = stallsPlaced * 200_000;
       if (conn.hasBuildings) {
         if (touchesSame) score += 1_000_000;
         else if (touchesStep) score += 250_000;
@@ -324,7 +693,8 @@ function findFlat3x3PlazaEdits(
   return bestCell !== null ? { cell: bestCell, edits: bestEdits } : { cell: null, edits: [] };
 }
 
-function findShallowPierEdits(
+/** Plan a shallow-shore 3-tile pier + shoreline fish stall (+ optional shore path). */
+function findShallowPierAndFishStallEdits(
   world: World,
   terrain: Terrain,
   conn: TownConnectivity,
@@ -362,41 +732,102 @@ function findShallowPierEdits(
         }
         if (!openWater) continue;
 
-        for (const y of [1, 0]) {
-          let sim = world;
-          const edits: Edit[] = [];
-          let valid = true;
-          for (let k = 0; k < 3; k++) {
-            const cell = key(x + dx * k, y, z + dz * k);
-            const edit: Edit = { type: 'placeBlock', cell, kind: 'dock', color: 0, from: null };
-            if (!canApply(sim, terrain, edit).ok) {
-              valid = false;
-              break;
-            }
-            sim = applyEdit(sim, terrain, edit);
-            edits.push(edit);
+        let sim = world;
+        const edits: Edit[] = [];
+        let valid = true;
+        for (let k = 0; k < 3; k++) {
+          const cell = key(x + dx * k, 0, z + dz * k);
+          const next = tryPlace(
+            sim,
+            terrain,
+            { type: 'placeBlock', cell, kind: 'dock', color: 0, from: null },
+            edits,
+          );
+          if (!next) {
+            valid = false;
+            break;
           }
-          if (!valid || edits.length !== 3) continue;
+          sim = next;
+        }
+        if (!valid || edits.length !== 3) continue;
 
-          let score = 0;
-          if (conn.hasBuildings) {
-            if (conn.sameHeightSet.has(landCol)) score += 1_000_000;
-            else if (conn.stepSet.has(landCol)) score += 250_000;
-          }
-          score += flatNeighborCount(terrain, lx, lz, 1).same8 * 2_000;
-          score += y === 1 ? 500 : 0;
-          score -= (x - conn.anchor.x) ** 2 + (z - conn.anchor.z) ** 2;
+        // Score open lateral water & seaward clearance so real islands pick clean pier silhouettes
+        let lateralOpen = 0;
+        const perpX = dz;
+        const perpZ = dx;
+        for (let k = 1; k < 3; k++) {
+          const px = x + dx * k;
+          const pz = z + dz * k;
+          if ((terrain.height[columnIndex(px + perpX, pz + perpZ)] ?? 0) === 0) lateralOpen++;
+          if ((terrain.height[columnIndex(px - perpX, pz - perpZ)] ?? 0) === 0) lateralOpen++;
+        }
+        const tipX = x + dx * 3;
+        const tipZ = z + dz * 3;
+        if (tipX >= 0 && tipX < SIZE_X && tipZ >= 0 && tipZ < SIZE_Z) {
+          if ((terrain.height[columnIndex(tipX, tipZ)] ?? 0) === 0) lateralOpen++;
+        }
 
-          const firstCell = key(x, y, z);
-          if (
-            score > bestScore ||
-            (score === bestScore && (bestCell === null || firstCell < bestCell))
-          ) {
-            bestScore = score;
-            bestCell = firstCell;
-            bestEdits = edits;
+        // Attach shoreline fish stall (within <= 3 column steps of dock (x, z))
+        let hasStall = false;
+        for (const [sdx, sdz] of DIR4) {
+          const sx = lx + sdx;
+          const sz = lz + sdz;
+          if (sx < 1 || sx >= SIZE_X - 1 || sz < 1 || sz >= SIZE_Z - 1) continue;
+          if (sx === x && sz === z) continue;
+          const sh = terrain.height[columnIndex(sx, sz)] ?? 0;
+          if (!isLandHeight(sh)) continue;
+          if (Math.abs(sx - x) + Math.abs(sz - z) > 3) continue;
+          const stallCell = key(sx, sh, sz);
+          if (!canApply(sim, terrain, { type: 'placeBlock', cell: stallCell, kind: 'stall', color: 0, from: null }).ok) {
+            continue;
           }
-          break;
+          const shoreCell = key(lx, 1, lz);
+          if (sim.floors.get(shoreCell) !== 'path' && sim.floors.get(shoreCell) !== 'plaza') {
+            const withPath = tryPlace(sim, terrain, { type: 'placeFloor', cell: shoreCell, floor: 'path' }, edits);
+            if (withPath) sim = withPath;
+          }
+          const withStall = tryPlace(
+            sim,
+            terrain,
+            { type: 'placeBlock', cell: stallCell, kind: 'stall', color: 0, from: null },
+            edits,
+          );
+          if (withStall) {
+            sim = withStall;
+            hasStall = true;
+            break;
+          }
+        }
+
+        if (!hasStall) {
+          const shoreCell = key(lx, 1, lz);
+          const withStall = tryPlace(
+            sim,
+            terrain,
+            { type: 'placeBlock', cell: shoreCell, kind: 'stall', color: 0, from: null },
+            edits,
+          );
+          if (withStall) {
+            hasStall = true;
+          }
+        }
+
+        let score = (hasStall ? 200_000 : 0) + lateralOpen * 500;
+        if (conn.hasBuildings) {
+          if (conn.sameHeightSet.has(landCol)) score += 1_000_000;
+          else if (conn.stepSet.has(landCol)) score += 250_000;
+        }
+        score += flatNeighborCount(terrain, lx, lz, 1).same8 * 2_000;
+        score -= (x - conn.anchor.x) ** 2 + (z - conn.anchor.z) ** 2;
+
+        const firstCell = key(x, 0, z);
+        if (
+          score > bestScore ||
+          (score === bestScore && (bestCell === null || firstCell < bestCell))
+        ) {
+          bestScore = score;
+          bestCell = firstCell;
+          bestEdits = edits;
         }
       }
     }
@@ -405,47 +836,487 @@ function findShallowPierEdits(
   return bestCell !== null ? { cell: bestCell, edits: bestEdits } : { cell: null, edits: [] };
 }
 
-function findNativeTreeCell(world: World, terrain: Terrain): CellKey | null {
+/** Plan agro zone + 2x2 wheat field (garden) + windmill + bakery stall (+ path). */
+function findBreadChainPlan(
+  world: World,
+  terrain: Terrain,
+  shape: ShapePlan,
+  conn: TownConnectivity,
+): { readonly cell: CellKey | null; readonly edits: readonly Edit[]; readonly zoneCols: readonly number[] } {
+  const existingMill = findFirstKindCell(world, 'windmill');
+  if (existingMill !== null) {
+    const mx = keyX(existingMill);
+    const mh = keyY(existingMill);
+    const mz = keyZ(existingMill);
+    const edits: Edit[] = [];
+    let sim = world;
+    const zoneSet = new Set<number>([columnIndex(mx, mz)]);
+    let gardenCount = 0;
+
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) + Math.abs(dz) > 2 || (dx === 0 && dz === 0)) continue;
+        const gx = mx + dx;
+        const gz = mz + dz;
+        if (gx < 1 || gx >= SIZE_X - 1 || gz < 1 || gz >= SIZE_Z - 1) continue;
+        if ((terrain.height[columnIndex(gx, gz)] ?? 0) !== mh) continue;
+        zoneSet.add(columnIndex(gx, gz));
+        const gcell = key(gx, mh, gz);
+        if (sim.floors.get(gcell) === 'garden') {
+          gardenCount++;
+          continue;
+        }
+        if (gardenCount < 4) {
+          const next = tryPlace(sim, terrain, { type: 'placeFloor', cell: gcell, floor: 'garden' }, edits);
+          if (next) {
+            sim = next;
+            gardenCount++;
+          }
+        }
+      }
+    }
+
+    const stallPick = findBestLandBlock(
+      sim,
+      terrain,
+      'stall',
+      conn,
+      { x: mx, z: mz, h: mh },
+      (c) => isMarketStallCell(sim, c),
+    );
+    let focusCell: CellKey | null = stallPick.cell;
+    if (stallPick.edits.length > 0 && stallPick.cell !== null) {
+      tryPlace(sim, terrain, stallPick.edits[0]!, edits);
+    } else if (edits.length > 0 && 'cell' in edits[0]!) {
+      focusCell = edits[0].cell;
+    }
+
+    if (edits.length > 0) {
+      return {
+        cell: focusCell ?? existingMill,
+        edits,
+        zoneCols: [...zoneSet].sort((a, b) => a - b),
+      };
+    }
+  }
+
+  let bestScore = -Infinity;
   let bestCell: CellKey | null = null;
-  let bestDist = Infinity;
+  let bestEdits: Edit[] = [];
+  let bestZoneCols: number[] = [];
+
+  for (let z0 = 1; z0 < SIZE_Z - 3; z0++) {
+    for (let x0 = 1; x0 < SIZE_X - 4; x0++) {
+      const h = terrain.height[columnIndex(x0, z0)] ?? 0;
+      if (!isLandHeight(h)) continue;
+      const cols = findFlatColsInRect(terrain, x0, z0, 4, 3, h);
+      if (!cols) continue;
+
+      let sim = world;
+      const edits: Edit[] = [];
+      let fieldOk = true;
+      for (const [dx, dz] of [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+      ] as const) {
+        const next = tryPlace(
+          sim,
+          terrain,
+          { type: 'placeFloor', cell: key(x0 + dx, h, z0 + dz), floor: 'garden' },
+          edits,
+        );
+        if (!next) {
+          fieldOk = false;
+          break;
+        }
+        sim = next;
+      }
+      if (!fieldOk) continue;
+
+      const millCell = key(x0 + 2, h, z0);
+      const withMill = tryPlace(
+        sim,
+        terrain,
+        { type: 'placeBlock', cell: millCell, kind: 'windmill', color: 0, from: null },
+        edits,
+      );
+      if (!withMill) continue;
+      sim = withMill;
+
+      const withPath = tryPlace(
+        sim,
+        terrain,
+        { type: 'placeFloor', cell: key(x0 + 2, h, z0 + 1), floor: 'path' },
+        edits,
+      );
+      if (withPath) sim = withPath;
+
+      let hasBakery = false;
+      for (const [dx, dz] of [
+        [3, 1],
+        [2, 2],
+        [3, 0],
+      ] as const) {
+        const stallCell = key(x0 + dx, h, z0 + dz);
+        if (!isMarketStallCell(sim, stallCell)) continue;
+        const next = tryPlace(
+          sim,
+          terrain,
+          { type: 'placeBlock', cell: stallCell, kind: 'stall', color: 0, from: null },
+          edits,
+        );
+        if (next) {
+          hasBakery = true;
+          break;
+        }
+      }
+      if (!hasBakery) continue;
+
+      const score = scorePatchBase(terrain, cols, x0 + 2, z0 + 1, h, conn) + (hasRole(shape, 'windmill') ? 0 : 100_000);
+      if (score > bestScore || (score === bestScore && (bestCell === null || millCell < bestCell))) {
+        bestScore = score;
+        bestCell = millCell;
+        bestEdits = edits;
+        bestZoneCols = cols;
+      }
+    }
+  }
+
+  if (bestCell !== null) {
+    return { cell: bestCell, edits: bestEdits, zoneCols: bestZoneCols };
+  }
+
+  const single = findBestLandBlock(world, terrain, 'windmill', conn);
+  if (single.cell === null) return { cell: null, edits: [], zoneCols: [] };
+  const mx = keyX(single.cell);
+  const mh = keyY(single.cell);
+  const mz = keyZ(single.cell);
+  const edits: Edit[] = [single.edits[0]!];
+  let sim = applyEdit(world, terrain, single.edits[0]!);
+  const zoneSet = new Set<number>([columnIndex(mx, mz)]);
+  let gardenCount = 0;
+  for (let dz = -2; dz <= 2 && gardenCount < 4; dz++) {
+    for (let dx = -2; dx <= 2 && gardenCount < 4; dx++) {
+      if (dx === 0 && dz === 0) continue;
+      const gx = mx + dx;
+      const gz = mz + dz;
+      if (gx < 1 || gx >= SIZE_X - 1 || gz < 1 || gz >= SIZE_Z - 1) continue;
+      if ((terrain.height[columnIndex(gx, gz)] ?? 0) !== mh) continue;
+      const next = tryPlace(sim, terrain, { type: 'placeFloor', cell: key(gx, mh, gz), floor: 'garden' }, edits);
+      if (next) {
+        sim = next;
+        gardenCount++;
+        zoneSet.add(columnIndex(gx, gz));
+      }
+    }
+  }
+  const stall = findBestLandBlock(
+    sim,
+    terrain,
+    'stall',
+    conn,
+    { x: mx, z: mz, h: mh },
+    (c) => isMarketStallCell(sim, c),
+  );
+  if (stall.edits[0]) edits.push(stall.edits[0]);
+  return { cell: single.cell, edits, zoneCols: [...zoneSet].sort((a, b) => a - b) };
+}
+
+/** Plan a 3x2 farm barn + 3x2 field + agro zone for Food Stockpile goals. */
+function findBarnAndFieldPlan(
+  world: World,
+  terrain: Terrain,
+  shape: ShapePlan,
+  conn: TownConnectivity,
+): { readonly cell: CellKey | null; readonly edits: readonly Edit[]; readonly zoneCols: readonly number[] } {
+  const squares = plazas(shape.facts).list.filter((p) => p.square);
+  let bestScore = -Infinity;
+  let bestCell: CellKey | null = null;
+  let bestEdits: Edit[] = [];
+  let bestZoneCols: number[] = [];
+
+  for (let z0 = 1; z0 < SIZE_Z - 4; z0++) {
+    for (let x0 = 1; x0 < SIZE_X - 3; x0++) {
+      const h = terrain.height[columnIndex(x0, z0)] ?? 0;
+      if (!isLandHeight(h)) continue;
+      const cols = findFlatColsInRect(terrain, x0, z0, 3, 4, h);
+      if (!cols) continue;
+
+      let sim = world;
+      const edits: Edit[] = [];
+      let fieldOk = true;
+      const agroCols: number[] = [];
+      for (let dz = 0; dz < 2 && fieldOk; dz++) {
+        for (let dx = 0; dx < 3; dx++) {
+          const next = tryPlace(
+            sim,
+            terrain,
+            { type: 'placeFloor', cell: key(x0 + dx, h, z0 + dz), floor: 'garden' },
+            edits,
+          );
+          if (!next) {
+            fieldOk = false;
+            break;
+          }
+          sim = next;
+          agroCols.push(columnIndex(x0 + dx, z0 + dz));
+        }
+      }
+      if (!fieldOk) continue;
+
+      let barnOk = true;
+      let firstHouse: CellKey | null = null;
+      for (let dz = 2; dz < 4 && barnOk; dz++) {
+        for (let dx = 0; dx < 3; dx++) {
+          const hcell = key(x0 + dx, h, z0 + dz);
+          const next = tryPlace(
+            sim,
+            terrain,
+            { type: 'placeBlock', cell: hcell, kind: 'house', color: 0, from: null },
+            edits,
+          );
+          if (!next) {
+            barnOk = false;
+            break;
+          }
+          if (firstHouse === null) firstHouse = hcell;
+          sim = next;
+        }
+      }
+      if (!barnOk || firstHouse === null) continue;
+
+      const awayFromPlaza = squares.every((sq) =>
+        sq.cells.every((pc) => Math.abs(keyX(pc) - (x0 + 1)) > 6 || Math.abs(keyZ(pc) - (z0 + 2)) > 6),
+      );
+      const score = scorePatchBase(terrain, cols, x0 + 1, z0 + 2, h, conn) + (awayFromPlaza ? 300_000 : 0);
+      if (score > bestScore || (score === bestScore && (bestCell === null || firstHouse < bestCell))) {
+        bestScore = score;
+        bestCell = firstHouse;
+        bestEdits = edits;
+        bestZoneCols = agroCols;
+      }
+    }
+  }
+
+  if (bestCell !== null) {
+    return { cell: bestCell, edits: bestEdits, zoneCols: bestZoneCols };
+  }
+  return findBreadChainPlan(world, terrain, shape, conn);
+}
+
+/** Plan a 2-cell chapel + 3-storey steeple tower (21 timber, 0 florins) for Monument goals. */
+function findCathedralSteeplePlan(
+  world: World,
+  terrain: Terrain,
+  conn: TownConnectivity,
+): { readonly cell: CellKey | null; readonly edits: readonly Edit[] } {
+  let bestScore = -Infinity;
+  let bestCell: CellKey | null = null;
+  let bestEdits: Edit[] = [];
+
+  const tryFootprint = (
+    c0: readonly [number, number],
+    c1: readonly [number, number],
+    c2: readonly [number, number],
+    h: number,
+  ): void => {
+    const cols = [
+      columnIndex(c0[0], c0[1]),
+      columnIndex(c1[0], c1[1]),
+      columnIndex(c2[0], c2[1]),
+    ];
+    let sim = world;
+    const edits: Edit[] = [];
+    for (const [x, z] of [c0, c1]) {
+      const next = tryPlace(
+        sim,
+        terrain,
+        { type: 'placeBlock', cell: key(x, h, z), kind: 'house', color: 0, from: null },
+        edits,
+      );
+      if (!next) return;
+      sim = next;
+    }
+    const steepleBase = key(c2[0], h, c2[1]);
+    for (let dy = 0; dy < 3; dy++) {
+      const next = tryPlace(
+        sim,
+        terrain,
+        { type: 'placeBlock', cell: key(c2[0], h + dy, c2[1]), kind: 'tower', color: 0, from: null },
+        edits,
+      );
+      if (!next) return;
+      sim = next;
+    }
+
+    let isolatedFromNeighbors = true;
+    for (const [x, z] of [c0, c1, c2]) {
+      for (const [dx, dz] of DIR4) {
+        const nx = x + dx;
+        const nz = z + dz;
+        if (nx < 0 || nx >= SIZE_X || nz < 0 || nz >= SIZE_Z) continue;
+        const nh = terrain.height[columnIndex(nx, nz)] ?? 0;
+        const nb = world.blocks.get(key(nx, nh, nz));
+        if (nb && (nb.kind === 'house' || nb.kind === 'tower')) {
+          isolatedFromNeighbors = false;
+          break;
+        }
+      }
+      if (!isolatedFromNeighbors) break;
+    }
+
+    const score =
+      scorePatchBase(terrain, cols, (c0[0] + c1[0] + c2[0]) / 3, (c0[1] + c1[1] + c2[1]) / 3, h, conn) +
+      (isolatedFromNeighbors ? 250_000 : 0);
+    if (score > bestScore || (score === bestScore && (bestCell === null || steepleBase < bestCell))) {
+      bestScore = score;
+      bestCell = steepleBase;
+      bestEdits = edits;
+    }
+  };
+
+  for (let z = 1; z < SIZE_Z - 1; z++) {
+    for (let x = 1; x < SIZE_X - 1; x++) {
+      const h = terrain.height[columnIndex(x, z)] ?? 0;
+      if (!isLandHeight(h)) continue;
+      if (x + 2 < SIZE_X - 1 && findFlatColsInRect(terrain, x, z, 3, 1, h)) {
+        tryFootprint([x, z], [x + 1, z], [x + 2, z], h);
+      }
+      if (z + 2 < SIZE_Z - 1 && findFlatColsInRect(terrain, x, z, 1, 3, h)) {
+        tryFootprint([x, z], [x, z + 1], [x, z + 2], h);
+      }
+    }
+  }
+
+  if (bestCell !== null) return { cell: bestCell, edits: bestEdits };
+  return findMonumentClusterPlan(world, terrain, conn);
+}
+
+/** Plan a 2x2x3 marble keep (6 marble blocks) or stacked marble tower for Monument goals. */
+function findMonumentClusterPlan(
+  world: World,
+  terrain: Terrain,
+  conn: TownConnectivity,
+): { readonly cell: CellKey | null; readonly edits: readonly Edit[] } {
+  let bestScore = -Infinity;
+  let bestCell: CellKey | null = null;
+  let bestEdits: Edit[] = [];
+
+  for (let z0 = 1; z0 < SIZE_Z - 2; z0++) {
+    for (let x0 = 1; x0 < SIZE_X - 2; x0++) {
+      const h = terrain.height[columnIndex(x0, z0)] ?? 0;
+      if (!isLandHeight(h)) continue;
+      const cols = findFlatColsInRect(terrain, x0, z0, 2, 2, h);
+      if (!cols) continue;
+
+      let sim = world;
+      const edits: Edit[] = [];
+      let valid = true;
+      for (const [dx, dz] of [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+      ] as const) {
+        const next = tryPlace(
+          sim,
+          terrain,
+          { type: 'placeBlock', cell: key(x0 + dx, h, z0 + dz), kind: 'marble', color: 0, from: null },
+          edits,
+        );
+        if (!next) {
+          valid = false;
+          break;
+        }
+        sim = next;
+      }
+      if (!valid) continue;
+
+      for (const dy of [1, 2]) {
+        const next = tryPlace(
+          sim,
+          terrain,
+          { type: 'placeBlock', cell: key(x0, h + dy, z0), kind: 'marble', color: 0, from: null },
+          edits,
+        );
+        if (next) sim = next;
+      }
+
+      const rootCell = key(x0, h, z0);
+      const score = scorePatchBase(terrain, cols, x0 + 0.5, z0 + 0.5, h, conn) + edits.length * 10_000;
+      if (score > bestScore || (score === bestScore && (bestCell === null || rootCell < bestCell))) {
+        bestScore = score;
+        bestCell = rootCell;
+        bestEdits = edits;
+      }
+    }
+  }
+
+  if (bestCell !== null) return { cell: bestCell, edits: bestEdits };
+  return findBestLandBlock(world, terrain, 'marble', conn);
+}
+
+function findNativeTreeEdits(world: World, terrain: Terrain, limit = 5): {
+  readonly cell: CellKey | null;
+  readonly edits: readonly Edit[];
+} {
+  const candidates: Array<{ readonly cell: CellKey; readonly dist: number }> = [];
   for (const [cell, block] of world.blocks) {
     if (block.kind !== 'tree') continue;
     if (!canApply(world, terrain, { type: 'eraseBlock', cell }).ok) continue;
-    const d = (keyX(cell) - CENTER_X) ** 2 + (keyZ(cell) - CENTER_Z) ** 2;
-    if (d < bestDist || (d === bestDist && (bestCell === null || cell < bestCell))) {
-      bestDist = d;
-      bestCell = cell;
-    }
+    const dist = (keyX(cell) - CENTER_X) ** 2 + (keyZ(cell) - CENTER_Z) ** 2;
+    candidates.push({ cell, dist });
   }
-  return bestCell;
+  candidates.sort((a, b) => a.dist - b.dist || a.cell - b.cell);
+  const picked = candidates.slice(0, limit);
+  return {
+    cell: picked[0]?.cell ?? null,
+    edits: picked.map((c) => ({ type: 'eraseBlock', cell: c.cell })),
+  };
 }
 
-function findShutInCell(world: World, terrain: Terrain, shape: ShapePlan, crowd: Crowd | null): CellKey | null {
-  if (!crowd) return null;
+function findShutInEdits(
+  world: World,
+  terrain: Terrain,
+  shape: ShapePlan,
+  crowd: Crowd | null,
+): { readonly cell: CellKey | null; readonly edits: readonly Edit[] } {
+  if (!crowd) return { cell: null, edits: [] };
+  const edits: Edit[] = [];
+  const seen = new Set<CellKey>();
+  let firstCell: CellKey | null = null;
+  let sim = world;
+
   for (const person of crowd.people) {
     if (!person.shutIn || person.mode === 'gone' || person.raider) continue;
     const s = shape.structures.get(person.home);
     if (!s || s.cells.length === 0) continue;
+    let foundBlocker = false;
     for (const cell of s.cells) {
       const x = keyX(cell);
       const y = keyY(cell);
       const z = keyZ(cell);
-      for (const [dx, dz] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
+      for (const [dx, dz] of DIR4) {
         const adj = key(x + dx, y, z + dz);
-        const blocker = world.blocks.get(adj);
-        if (blocker && canApply(world, terrain, { type: 'eraseBlock', cell: adj }).ok) {
-          return adj;
+        if (seen.has(adj)) continue;
+        const blocker = sim.blocks.get(adj);
+        if (blocker && canApply(sim, terrain, { type: 'eraseBlock', cell: adj }).ok) {
+          seen.add(adj);
+          sim = applyEdit(sim, terrain, { type: 'eraseBlock', cell: adj });
+          edits.push({ type: 'eraseBlock', cell: adj });
+          if (firstCell === null) firstCell = adj;
+          foundBlocker = true;
+          break;
         }
       }
+      if (foundBlocker || edits.length >= 4) break;
     }
-    return s.cells[0] ?? null;
+    if (!foundBlocker && firstCell === null) firstCell = s.cells[0] ?? null;
+    if (edits.length >= 4) break;
   }
-  return null;
+  return { cell: firstCell, edits };
 }
 
 function findFirstRoleCell(shape: ShapePlan, role: string): CellKey | null {
@@ -460,6 +1331,13 @@ function findFirstRoleCell(shape: ShapePlan, role: string): CellKey | null {
   return shape.structures.get(targetSid)?.cells[0] ?? null;
 }
 
+function findFirstKindCell(world: World, kind: PlacedKind): CellKey | null {
+  for (const [cell, block] of world.blocks) {
+    if (block.kind === kind) return cell;
+  }
+  return null;
+}
+
 function findRuinCell(world: World): CellKey | null {
   for (const [cell, b] of world.blocks) {
     if (isRuin(b.ruin)) return cell;
@@ -468,8 +1346,9 @@ function findRuinCell(world: World): CellKey | null {
 }
 
 /**
- * Compute a 100% legal recommended tile (`canApply`-verified), tray piece/tool,
- * localized guidance banner, and composite preview draft edits for any Charter goal.
+ * Compute a 100% legal recommended construction area (`canApply`-verified composite
+ * blueprint `draftEdits`, associated `zoneBrush`/`zoneCols`, tray piece, and banner)
+ * for any Charter goal.
  */
 export function findGuidedPlan(goalId: CharterGoalId, ctx: GuideSearchContext): GuidedPlan {
   const { world, terrain, shape, crowd, summary } = ctx;
@@ -477,31 +1356,58 @@ export function findGuidedPlan(goalId: CharterGoalId, ctx: GuideSearchContext): 
 
   switch (goalId) {
     case 'pop': {
-      const pick = findBestLandBlock(world, terrain, 'house', conn);
+      const pick = findResidentialClusterPlan(world, terrain, conn);
       return {
+        goalId,
         item: 'house',
         cell: pick.cell,
-        banner: t('Selected House — click the highlighted spot to build homes with clear doorways.'),
+        banner: t('Population Plan: Connected residential zone + multi-house street cluster.'),
         draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, pick.zoneCols, pick.cell),
+        zoneBrush: pick.zoneCols.length > 0 ? 'residential' : undefined,
+        zoneCols: pick.zoneCols,
       };
     }
     case 'well': {
       const pick = findBestLandBlock(world, terrain, 'fountain', conn);
+      const edits: Edit[] = [...pick.edits];
+      if (pick.cell !== null && pick.edits[0]) {
+        let sim = applyEdit(world, terrain, pick.edits[0]);
+        const fx = keyX(pick.cell);
+        const fy = keyY(pick.cell);
+        const fz = keyZ(pick.cell);
+        let extras = 0;
+        for (const [dx, dz] of DIR4) {
+          if (extras >= 2) break;
+          const nx = fx + dx;
+          const nz = fz + dz;
+          if ((terrain.height[columnIndex(nx, nz)] ?? 0) !== fy) continue;
+          const next = tryPlace(sim, terrain, { type: 'placeFloor', cell: key(nx, fy, nz), floor: 'path' }, edits);
+          if (next) {
+            sim = next;
+            extras++;
+          }
+        }
+      }
       return {
+        goalId,
         item: 'fountain',
         cell: pick.cell,
-        banner: t('Selected Fountain — place it on the highlighted land tile to build a fresh well.'),
-        draftEdits: pick.edits,
+        banner: t('Well Plan: Freshwater fountain with paved town footpath.'),
+        draftEdits: edits,
+        areaCols: collectPlanAreaCols(edits, undefined, pick.cell),
       };
     }
     case 'fishing': {
       if (!hasRole(shape, 'pier')) {
-        const pick = findShallowPierEdits(world, terrain, conn);
+        const pick = findShallowPierAndFishStallEdits(world, terrain, conn);
         return {
+          goalId,
           item: 'dock',
           cell: pick.cell,
-          banner: t('Selected Dock — extend 3+ pier tiles out from the highlighted coast.'),
+          banner: t('Harbor Plan: 3-tile shallow pier + coastal fish stall & path.'),
           draftEdits: pick.edits,
+          areaCols: collectPlanAreaCols(pick.edits, undefined, pick.cell),
         };
       }
       const pierCell = findFirstRoleCell(shape, 'pier');
@@ -511,145 +1417,229 @@ export function findGuidedPlan(goalId: CharterGoalId, ctx: GuideSearchContext): 
           : undefined;
       const pick = findBestLandBlock(world, terrain, 'stall', conn, anchor);
       return {
+        goalId,
         item: 'stall',
         cell: pick.cell,
-        banner: t('Selected Stall — place a fish stall near your pier at the highlighted tile.'),
+        banner: t('Harbor Plan: Add a coastal fish stall beside your pier.'),
         draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, undefined, pick.cell),
       };
     }
     case 'unblock': {
-      const blocker = findShutInCell(world, terrain, shape, crowd);
-      if (blocker !== null && canApply(world, terrain, { type: 'eraseBlock', cell: blocker }).ok) {
+      const pick = findShutInEdits(world, terrain, shape, crowd);
+      if (pick.edits.length > 0) {
         return {
+          goalId,
           item: 'erase',
-          cell: blocker,
-          banner: t('Selected Erase — clear the obstacle blocking the highlighted house doorway.'),
-          draftEdits: [{ type: 'eraseBlock', cell: blocker }],
+          cell: pick.cell,
+          banner: t('Clear Doorways: Remove obstacles blocking house entrances.'),
+          draftEdits: pick.edits,
+          areaCols: collectPlanAreaCols(pick.edits, undefined, pick.cell),
         };
       }
       const fallback = findBestLandBlock(world, terrain, 'house', conn);
       return {
+        goalId,
         item: 'erase',
         cell: fallback.cell,
-        banner: t('Selected Erase — clear the obstacle blocking the highlighted house doorway.'),
+        banner: t('Clear Doorways: Keep at least one open tile in front of every house door.'),
         draftEdits: [],
+        areaCols: collectPlanAreaCols([], undefined, fallback.cell),
       };
     }
     case 'quay_market': {
-      const pick = findFlat3x3PlazaEdits(world, terrain, conn);
+      const pick = findFlat3x3PlazaAndStallsEdits(world, terrain, conn);
       return {
+        goalId,
         item: 'plaza',
         cell: pick.cell,
-        banner: t('Selected Plaza — lay a 3×3 market square with 2 stalls along its outer edge.'),
+        banner: t('Market Plan: 3×3 Grand Market plaza with 2 outer-edge stalls.'),
         draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, undefined, pick.cell),
       };
     }
     case 'treasury': {
+      if (!summary.hasMarketPlaza) {
+        const plazaPick = findFlat3x3PlazaAndStallsEdits(world, terrain, conn);
+        if (plazaPick.cell !== null) {
+          return {
+            goalId,
+            item: 'plaza',
+            cell: plazaPick.cell,
+            banner: t('Commerce Plan: 3×3 Market Square + dual stalls for steady florins.'),
+            draftEdits: plazaPick.edits,
+            areaCols: collectPlanAreaCols(plazaPick.edits, undefined, plazaPick.cell),
+          };
+        }
+      }
       const plazaCell = findFirstRoleCell(shape, 'plaza');
       const anchor =
         plazaCell !== null
           ? { x: keyX(plazaCell), z: keyZ(plazaCell), h: keyY(plazaCell) }
           : undefined;
-      const pick = findBestLandBlock(world, terrain, 'stall', conn, anchor);
+      const firstStall = findBestLandBlock(world, terrain, 'stall', conn, anchor);
+      const edits: Edit[] = [...firstStall.edits];
+      if (firstStall.edits[0]) {
+        const sim = applyEdit(world, terrain, firstStall.edits[0]);
+        const secondStall = findBestLandBlock(sim, terrain, 'stall', conn, anchor);
+        if (secondStall.edits[0]) edits.push(secondStall.edits[0]);
+      }
       return {
+        goalId,
         item: 'stall',
-        cell: pick.cell,
-        banner: t('Selected Stall — place market stalls beside plazas or harbors to earn florins.'),
-        draftEdits: pick.edits,
+        cell: firstStall.cell,
+        banner: t('Commerce Plan: Add market stalls beside your plaza to boost tax income.'),
+        draftEdits: edits,
+        areaCols: collectPlanAreaCols(edits, undefined, firstStall.cell),
       };
     }
     case 'bread_barn': {
-      if (!hasKind(shape, 'windmill')) {
-        const pick = findBestLandBlock(world, terrain, 'windmill', conn);
-        return {
-          item: 'windmill',
-          cell: pick.cell,
-          banner: t('Selected Mill — build a windmill at the highlighted tile, then add nearby homes.'),
-          draftEdits: pick.edits,
-        };
-      }
-      const millCell = findFirstRoleCell(shape, 'windmill');
-      const anchor =
-        millCell !== null ? { x: keyX(millCell), z: keyZ(millCell), h: keyY(millCell) } : undefined;
-      const pick = findBestLandBlock(world, terrain, 'stall', conn, anchor);
+      const pick = findBreadChainPlan(world, terrain, shape, conn);
       return {
-        item: 'stall',
+        goalId,
+        item: 'windmill',
         cell: pick.cell,
-        banner: t('Selected Stall — add a bakery/stall near your windmill to distribute bread.'),
+        banner: t('Bakery Plan: Agro zone + wheat field + windmill + bakery stall.'),
         draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, pick.zoneCols, pick.cell),
+        zoneBrush: pick.zoneCols.length > 0 ? 'agro' : undefined,
+        zoneCols: pick.zoneCols,
       };
     }
     case 'food_stockpile': {
-      const pick = findBestLandBlock(world, terrain, 'house', conn);
+      const pick = findBarnAndFieldPlan(world, terrain, shape, conn);
       return {
+        goalId,
         item: 'house',
         cell: pick.cell,
-        banner: t('Selected House — stack multi-storey homes or cluster farm houses into barns/warehouses.'),
+        banner: t('Granary Plan: 3×2 farm barn + 3×2 wheat field + agro zone.'),
         draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, pick.zoneCols, pick.cell),
+        zoneBrush: pick.zoneCols.length > 0 ? 'agro' : undefined,
+        zoneCols: pick.zoneCols,
       };
     }
     case 'raid_defense': {
       if (summary.ruinCount > 0) {
         const ruinCell = findRuinCell(world) ?? findBestLandBlock(world, terrain, 'house', conn).cell;
         return {
+          goalId,
           item: 'house',
           cell: ruinCell,
           banner: t('Ruins highlighted — keep enough timber in stock for builders to repair damage.'),
           draftEdits: [],
+          areaCols: collectPlanAreaCols([], undefined, ruinCell),
         };
       }
       const hasLight = hasRole(shape, 'lighthouse') || hasKind(shape, 'lighthouse');
       if (hasLight) {
-        const pick = findBestLandBlock(world, terrain, 'tower', conn);
+        const firstTower = findBestLandBlock(world, terrain, 'tower', conn);
+        const edits: Edit[] = [...firstTower.edits];
+        if (firstTower.cell !== null && firstTower.edits[0]) {
+          const sim = applyEdit(world, terrain, firstTower.edits[0]);
+          const topCell = key(keyX(firstTower.cell), keyY(firstTower.cell) + 1, keyZ(firstTower.cell));
+          tryPlace(sim, terrain, { type: 'placeBlock', cell: topCell, kind: 'tower', color: 0, from: null }, edits);
+        }
         return {
+          goalId,
           item: 'tower',
-          cell: pick.cell,
-          banner: t('Selected Tower — raise towers to fortify a keep before the autumn raid.'),
-          draftEdits: pick.edits,
+          cell: firstTower.cell,
+          banner: t('Defense Plan: Raise a 2-storey watchtower bastion before the raid.'),
+          draftEdits: edits,
+          areaCols: collectPlanAreaCols(edits, undefined, firstTower.cell),
         };
       }
-      const pick = findBestLandBlock(world, terrain, 'lighthouse', conn);
+      const lightPick = findBestLandBlock(world, terrain, 'lighthouse', conn);
+      const edits: Edit[] = [...lightPick.edits];
+      if (lightPick.cell !== null && lightPick.edits[0]) {
+        const sim = applyEdit(world, terrain, lightPick.edits[0]);
+        const towerPick = findBestLandBlock(sim, terrain, 'tower', conn, {
+          x: keyX(lightPick.cell),
+          z: keyZ(lightPick.cell),
+          h: keyY(lightPick.cell),
+        });
+        if (towerPick.edits[0]) edits.push(towerPick.edits[0]);
+      }
       return {
+        goalId,
         item: 'lighthouse',
-        cell: pick.cell,
-        banner: t('Selected Light — build a coastal lighthouse to warn of incoming raiders.'),
-        draftEdits: pick.edits,
+        cell: lightPick.cell,
+        banner: t('Defense Plan: Coastal lighthouse + watchtower early warning network.'),
+        draftEdits: edits,
+        areaCols: collectPlanAreaCols(edits, undefined, lightPick.cell),
       };
     }
     case 'monument': {
-      const pick = findBestLandBlock(world, terrain, 'marble', conn);
+      const pick = findCathedralSteeplePlan(world, terrain, conn);
       return {
-        item: 'marble',
+        goalId,
+        item: 'tower',
         cell: pick.cell,
-        banner: t('Selected Marble — build a grand cathedral steeple or stone keep at the highlight.'),
+        banner: t('Monument Plan: Cathedral chapel + 3-storey steeple.'),
         draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, undefined, pick.cell),
       };
     }
     case 'morale': {
       const pick = findBestFloorEdit(world, terrain, 'garden', conn);
+      const edits: Edit[] = [...pick.edits];
+      const zoneCols: number[] = [];
+      if (pick.cell !== null && pick.edits[0]) {
+        let sim = applyEdit(world, terrain, pick.edits[0]);
+        const gx = keyX(pick.cell);
+        const gh = keyY(pick.cell);
+        const gz = keyZ(pick.cell);
+        zoneCols.push(columnIndex(gx, gz));
+        for (const [dx, dz] of [
+          [1, 0],
+          [0, 1],
+          [1, 1],
+        ] as const) {
+          const nx = gx + dx;
+          const nz = gz + dz;
+          if ((terrain.height[columnIndex(nx, nz)] ?? 0) !== gh) continue;
+          const next = tryPlace(sim, terrain, { type: 'placeFloor', cell: key(nx, gh, nz), floor: 'garden' }, edits);
+          if (next) {
+            sim = next;
+            zoneCols.push(columnIndex(nx, nz));
+          }
+        }
+        if (!summary.hasWell) {
+          const well = findBestLandBlock(sim, terrain, 'fountain', conn, { x: gx, z: gz, h: gh });
+          if (well.edits[0]) edits.push(well.edits[0]);
+        }
+      }
       return {
+        goalId,
         item: 'garden',
         cell: pick.cell,
-        banner: t('Selected Garden — place gardens, street lamps, and wells to lift citizen morale.'),
-        draftEdits: pick.edits,
+        banner: t('Morale Plan: 2×2 town park garden & civic amenity cluster.'),
+        draftEdits: edits,
+        areaCols: collectPlanAreaCols(edits, zoneCols, pick.cell),
+        zoneBrush: zoneCols.length > 0 ? 'agro' : undefined,
+        zoneCols,
       };
     }
     case 'festival': {
-      const pick = findFlat3x3PlazaEdits(world, terrain, conn);
+      const pick = findFlat3x3PlazaAndStallsEdits(world, terrain, conn);
       return {
+        goalId,
         item: 'plaza',
         cell: pick.cell,
-        banner: t('Selected Plaza — host festivals in winter or build a chapel and market square.'),
+        banner: t('Festival Plan: 3×3 Market Square + dual stalls for town celebrations.'),
         draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, undefined, pick.cell),
       };
     }
     case 'chop_trees': {
-      const treeCell = findNativeTreeCell(world, terrain);
+      const pick = findNativeTreeEdits(world, terrain, 5);
       return {
+        goalId,
         item: 'erase',
-        cell: treeCell,
-        banner: t('Selected Erase — click highlighted native trees to harvest 50% timber refund.'),
-        draftEdits: treeCell !== null ? [{ type: 'eraseBlock', cell: treeCell }] : [],
+        cell: pick.cell,
+        banner: t('Timber Harvest: Clear highlighted native trees for 50% timber refund.'),
+        draftEdits: pick.edits,
+        areaCols: collectPlanAreaCols(pick.edits, undefined, pick.cell),
       };
     }
   }
@@ -659,6 +1649,26 @@ export function createCharterGuide(opts: CharterGuideOptions): CharterGuide {
   let targetCell: CellKey | null = null;
   let active = false;
   let currentDraftEdits: readonly Edit[] = [];
+  let currentAreaCols: readonly number[] = [];
+  let currentZoneBrush: ZoneKind | undefined;
+  let currentZoneCols: readonly number[] = [];
+  let currentTerrain: Terrain | null = null;
+  let currentMetrics: CharterGuideDraftMetrics | null = null;
+  let lastOverlaySig = '';
+  let lastMetricsSig = '';
+
+  const overlayEl = createOverlayEl('svg');
+  overlayEl.setAttribute('class', 'lc-charter-guide-overlay');
+  overlayEl.setAttribute('data-ui', 'charter-guide-overlay');
+  overlayEl.setAttribute('aria-hidden', 'true');
+  overlayEl.setAttribute('hidden', '');
+
+  const cellGroup = createOverlayEl('g');
+  const edgeGroup = createOverlayEl('g');
+  overlayEl.append(cellGroup, edgeGroup);
+
+  const cellPool: Element[] = [];
+  const edgePool: Element[] = [];
 
   const pinEl = el(
     'div',
@@ -673,22 +1683,38 @@ export function createCharterGuide(opts: CharterGuideOptions): CharterGuide {
   );
 
   const bannerText = el('span', { class: 'lc-charter-guide-text' });
-  const previewBtn = el('button', {
+
+  const confirmBtn = el('button', {
     class: 'lc-charter-btn lc-primary',
-    text: t('Preview Draft Here'),
+    text: t('Confirm Auto-Build (Enter)'),
     attrs: {
       type: 'button',
-      'data-charter-preview-draft': 'true',
+      'data-charter-confirm-build': 'true',
       hidden: '',
     },
     on: {
       click: () => {
-        if (currentDraftEdits.length > 0) {
-          opts.onPreviewDraft?.(currentDraftEdits);
-        }
+        if (opts.onConfirmBuild) opts.onConfirmBuild();
+        else if (currentDraftEdits.length > 0) opts.onPreviewDraft?.(currentDraftEdits);
       },
     },
   });
+
+  const cancelBtn = el('button', {
+    class: 'lc-charter-btn',
+    text: t('Cancel (Esc)'),
+    attrs: {
+      type: 'button',
+      'data-charter-cancel-guide': 'true',
+    },
+    on: {
+      click: () => {
+        if (opts.onCancel) opts.onCancel();
+        else api.clear();
+      },
+    },
+  });
+
   const closeBtn = el('button', {
     class: 'lc-charter-guide-close',
     text: '×',
@@ -698,9 +1724,30 @@ export function createCharterGuide(opts: CharterGuideOptions): CharterGuide {
       'data-charter-guide-close': 'true',
     },
     on: {
-      click: () => api.clear(),
+      click: () => {
+        if (opts.onCancel) opts.onCancel();
+        else api.clear();
+      },
     },
   });
+
+  const costEl = el('span', {
+    class: 'lc-charter-guide-cost',
+    attrs: { 'data-charter-guide-cost': 'true' },
+  });
+  const deltasEl = el('div', {
+    class: 'lc-charter-guide-deltas',
+    attrs: { 'data-charter-guide-deltas': 'true' },
+  });
+  const metricsRowEl = el(
+    'div',
+    {
+      class: 'lc-charter-guide-metrics',
+      attrs: { 'data-charter-guide-metrics': 'true', hidden: '' },
+    },
+    [costEl, deltasEl],
+  );
+
   const stairsTipEl = el('div', {
     class: 'lc-charter-guide-tip',
     text: t('Tip: Lay Path on both ends of a 1-step height difference to carve stone stairs automatically.'),
@@ -713,12 +1760,224 @@ export function createCharterGuide(opts: CharterGuideOptions): CharterGuide {
       attrs: { 'data-ui': 'charter-guide-banner', role: 'status', hidden: '' },
     },
     [
-      el('div', { class: 'lc-charter-guide-row' }, [bannerText, previewBtn, closeBtn]),
+      el('div', { class: 'lc-charter-guide-row' }, [
+        bannerText,
+        el('div', { class: 'lc-charter-guide-actions' }, [confirmBtn, cancelBtn, closeBtn]),
+      ]),
+      metricsRowEl,
       stairsTipEl,
     ],
   );
 
-  opts.root.append(pinEl, bannerEl);
+  opts.root.append(overlayEl as unknown as Node, pinEl, bannerEl);
+
+  const hideOverlay = (): void => {
+    if (lastOverlaySig === '' && overlayEl.hasAttribute('hidden')) return;
+    lastOverlaySig = '';
+    setHidden(overlayEl, true);
+    for (const p of cellPool) p.setAttribute('display', 'none');
+    for (const l of edgePool) l.setAttribute('display', 'none');
+  };
+
+  const projectArea = (): void => {
+    const terrain = currentTerrain ?? opts.getTerrain?.() ?? null;
+    if (!active || currentAreaCols.length === 0 || !terrain) {
+      hideOverlay();
+      return;
+    }
+    const w = opts.view.canvas.clientWidth || 1280;
+    const h = opts.view.canvas.clientHeight || 800;
+    const cam = opts.view.getCamera?.();
+    const camSig = cam ? `${cam.yaw}:${cam.pitch}:${cam.zoom}:${cam.target.join(',')}` : 'nocam';
+    const sig = `${currentZoneBrush ?? 'build'}|${currentAreaCols.join(',')}@${camSig}:${w}x${h}`;
+    if (sig === lastOverlaySig && !overlayEl.hasAttribute('hidden')) return;
+    lastOverlaySig = sig;
+
+    setHidden(overlayEl, false);
+    overlayEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    overlayEl.setAttribute('width', String(w));
+    overlayEl.setAttribute('height', String(h));
+
+    const project = (wx: number, wy: number, wz: number): readonly [number, number] | null => {
+      const [sx, sy] = opts.view.worldToScreen([wx, wy, wz]);
+      if (!Number.isFinite(sx) || !Number.isFinite(sy)) return null;
+      return [sx, sy];
+    };
+
+    const zoneCls =
+      currentZoneBrush === 'residential'
+        ? 'lc-guide-zone-residential'
+        : currentZoneBrush === 'agro'
+          ? 'lc-guide-zone-agro'
+          : 'lc-guide-zone-build';
+
+    let cellCount = 0;
+    for (const col of currentAreaCols) {
+      const x = col % SIZE_X;
+      const z = Math.floor(col / SIZE_X);
+      const y = Math.max(1, terrain.height[col] ?? 1) * CELL_H + 0.04;
+      const p0 = project(x, y, z);
+      const p1 = project(x + 1, y, z);
+      const p2 = project(x + 1, y, z + 1);
+      const p3 = project(x, y, z + 1);
+      if (!p0 || !p1 || !p2 || !p3) continue;
+      if (
+        Math.max(p0[0], p1[0], p2[0], p3[0]) < -40 ||
+        Math.min(p0[0], p1[0], p2[0], p3[0]) > w + 40 ||
+        Math.max(p0[1], p1[1], p2[1], p3[1]) < -40 ||
+        Math.min(p0[1], p1[1], p2[1], p3[1]) > h + 40
+      ) {
+        continue;
+      }
+      while (cellPool.length <= cellCount) {
+        const poly = createOverlayEl('polygon');
+        cellPool.push(poly);
+        cellGroup.append(poly);
+      }
+      const poly = cellPool[cellCount++]!;
+      poly.removeAttribute('display');
+      poly.setAttribute('class', `lc-guide-area-cell ${zoneCls}`);
+      poly.setAttribute('data-guide-cell', 'true');
+      poly.setAttribute(
+        'points',
+        `${p0[0].toFixed(1)},${p0[1].toFixed(1)} ${p1[0].toFixed(1)},${p1[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)} ${p3[0].toFixed(1)},${p3[1].toFixed(1)}`,
+      );
+    }
+    for (let i = cellCount; i < cellPool.length; i++) {
+      cellPool[i]!.setAttribute('display', 'none');
+    }
+
+    const edges = extractZoneBoundaryEdges({ residential: currentAreaCols, agro: [] }, terrain);
+    let edgeCount = 0;
+    for (const e of edges) {
+      const a = project(e.x0, e.y + 0.01, e.z0);
+      const b = project(e.x1, e.y + 0.01, e.z1);
+      if (!a || !b) continue;
+      if (
+        Math.max(a[0], b[0]) < -40 ||
+        Math.min(a[0], b[0]) > w + 40 ||
+        Math.max(a[1], b[1]) < -40 ||
+        Math.min(a[1], b[1]) > h + 40
+      ) {
+        continue;
+      }
+      while (edgePool.length <= edgeCount) {
+        const line = createOverlayEl('line');
+        edgePool.push(line);
+        edgeGroup.append(line);
+      }
+      const line = edgePool[edgeCount++]!;
+      line.removeAttribute('display');
+      line.setAttribute('class', `lc-guide-area-edge ${zoneCls}`);
+      line.setAttribute('data-guide-edge', 'true');
+      line.setAttribute('x1', a[0].toFixed(1));
+      line.setAttribute('y1', a[1].toFixed(1));
+      line.setAttribute('x2', b[0].toFixed(1));
+      line.setAttribute('y2', b[1].toFixed(1));
+    }
+    for (let i = edgeCount; i < edgePool.length; i++) {
+      edgePool[i]!.setAttribute('display', 'none');
+    }
+  };
+
+  const renderMetrics = (): void => {
+    const m = currentMetrics;
+    const hasZone = Boolean(currentZoneBrush && currentZoneCols.length > 0);
+    const hasConfirmable = currentDraftEdits.length > 0 || (m?.hasDraft ?? false) || hasZone;
+    setHidden(confirmBtn, !hasConfirmable);
+
+    if (!m && !hasZone) {
+      lastMetricsSig = '';
+      confirmBtn.disabled = false;
+      setHidden(metricsRowEl, true);
+      return;
+    }
+
+    const d = m?.projectedDelta;
+    const recUnlocked = m?.recipes?.unlocked.join(',') ?? '';
+    const recUpgraded = m?.recipes?.upgraded.join(',') ?? '';
+    const sig = `${m?.hasDraft ?? false}:${m?.affordable ?? true}:${m?.cost.netMaterials ?? 0}:${m?.cost.florins ?? 0}:${d?.foodNet ?? 0}:${d?.timberNet ?? 0}:${d?.florinsNet ?? 0}:${d?.foodCap ?? 0}:${d?.timberCap ?? 0}:${recUnlocked}:${recUpgraded}:${currentZoneBrush ?? ''}:${currentZoneCols.length}`;
+    if (sig === lastMetricsSig) return;
+    lastMetricsSig = sig;
+
+    setHidden(metricsRowEl, false);
+    const affordable = m ? m.affordable : true;
+    confirmBtn.disabled = !affordable && (m?.hasDraft ?? false);
+
+    const costParts: string[] = [];
+    if (m && m.hasDraft) {
+      if (m.cost.netMaterials > 0) {
+        costParts.push(t('Net Cost: {mat} timber', { mat: m.cost.netMaterials }));
+      } else if (m.cost.netMaterials < 0) {
+        costParts.push(t('Refund +{n} timber', { n: -m.cost.netMaterials }));
+      } else if (m.cost.florins === 0) {
+        costParts.push(t('Free adjustment (no timber cost)'));
+      }
+      if (m.cost.florins > 0) {
+        costParts.push(t('Surcharge +{n} florins', { n: m.cost.florins }));
+      }
+      if (!m.affordable) {
+        costParts.push(t('Insufficient funds'));
+      }
+    } else if (hasZone) {
+      costParts.push(t('Free zone planning'));
+    }
+    costEl.textContent = costParts.join(' · ');
+    costEl.classList.toggle('lc-refuse', !affordable);
+
+    const badges: HTMLElement[] = [];
+    if (d) {
+      if (d.foodNet > 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge lc-pos', text: t('Est Food +{n}/d ↑', { n: d.foodNet }) }));
+      } else if (d.foodNet < 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge lc-neg', text: t('Est Food {n}/d ↓', { n: d.foodNet }) }));
+      }
+      if (d.timberNet > 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge lc-pos', text: t('Est Timber +{n}/d ↑', { n: d.timberNet }) }));
+      } else if (d.timberNet < 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge lc-neg', text: t('Est Timber {n}/d ↓', { n: d.timberNet }) }));
+      }
+      if (d.florinsNet > 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge lc-pos', text: t('Est Florins +{n}/d ↑', { n: d.florinsNet }) }));
+      } else if (d.florinsNet < 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge lc-neg', text: t('Est Florins {n}/d ↓', { n: d.florinsNet }) }));
+      }
+      if (d.foodCap > 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge', text: t('Food Cap +{n}', { n: d.foodCap }) }));
+      }
+      if (d.timberCap > 0) {
+        badges.push(el('span', { class: 'lc-charter-projected-badge', text: t('Timber Cap +{n}', { n: d.timberCap }) }));
+      }
+    }
+    if (currentZoneBrush === 'residential' && currentZoneCols.length > 0) {
+      badges.push(
+        el('span', {
+          class: 'lc-charter-projected-badge lc-guide-zone-badge lc-res',
+          text: t('Residential +{n} tiles', { n: currentZoneCols.length }),
+        }),
+      );
+    } else if (currentZoneBrush === 'agro' && currentZoneCols.length > 0) {
+      badges.push(
+        el('span', {
+          class: 'lc-charter-projected-badge lc-guide-zone-badge lc-agro',
+          text: t('Agro +{n} tiles', { n: currentZoneCols.length }),
+        }),
+      );
+    }
+    if (m?.recipes) {
+      for (const id of m.recipes.unlocked) {
+        badges.push(
+          el('span', { class: 'lc-charter-recipe', text: t('Unlocked: {list}', { list: recipeLabel(id) }) }),
+        );
+      }
+      for (const id of m.recipes.upgraded) {
+        badges.push(
+          el('span', { class: 'lc-charter-recipe', text: t('Upgraded: {list}', { list: recipeLabel(id) }) }),
+        );
+      }
+    }
+    deltasEl.replaceChildren(...badges);
+  };
 
   const projectPin = (): void => {
     if (!active || targetCell === null) {
@@ -741,33 +2000,58 @@ export function createCharterGuide(opts: CharterGuideOptions): CharterGuide {
   };
 
   const api: CharterGuide = {
+    overlayEl,
     pinEl,
     bannerEl,
-    show(cell, banner, draftEdits = []) {
+    show(cell, banner, draftEdits = [], meta) {
       targetCell = cell;
       active = true;
       currentDraftEdits = draftEdits;
+      currentZoneBrush = meta?.zoneBrush;
+      currentZoneCols = meta?.zoneCols ?? [];
+      currentTerrain = meta?.terrain ?? null;
+      currentAreaCols = meta?.areaCols ?? collectPlanAreaCols(draftEdits, currentZoneCols, cell);
+      currentMetrics = meta?.metrics ?? null;
+      lastOverlaySig = '';
+      lastMetricsSig = '';
       bannerText.textContent = banner;
-      setHidden(previewBtn, draftEdits.length === 0);
+      renderMetrics();
       setHidden(bannerEl, false);
       projectPin();
+      projectArea();
+    },
+    updateMetrics(metrics) {
+      if (!active) return;
+      currentMetrics = metrics;
+      renderMetrics();
     },
     update() {
       if (!active) return;
       projectPin();
+      projectArea();
     },
     clear() {
       if (!active && targetCell === null && currentDraftEdits.length === 0) return;
       active = false;
       targetCell = null;
       currentDraftEdits = [];
-      setHidden(previewBtn, true);
+      currentAreaCols = [];
+      currentZoneBrush = undefined;
+      currentZoneCols = [];
+      currentTerrain = null;
+      currentMetrics = null;
+      lastOverlaySig = '';
+      lastMetricsSig = '';
+      setHidden(confirmBtn, true);
+      setHidden(metricsRowEl, true);
       setHidden(pinEl, true);
       setHidden(bannerEl, true);
+      hideOverlay();
     },
     isActive: () => active,
     dispose() {
       api.clear();
+      overlayEl.remove();
       pinEl.remove();
       bannerEl.remove();
     },

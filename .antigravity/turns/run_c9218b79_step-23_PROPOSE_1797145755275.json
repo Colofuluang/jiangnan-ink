@@ -1,0 +1,46 @@
+{
+  "stepId": "step-23",
+  "summarySentences": [
+    "1. 重构 src/ui/charter/guide.ts 的选址与引导引擎：为所有未完成目标生成包含复合建筑群 draftEdits 与关联划区掩码（zoneBrush / zoneCols）的完整规划方案（如人口圈定连通居住区+多栋民居与路网、渔港组合浅岸 3 格栈桥+岸边鱼摊、通商组合 3×3 广场+外缘双摊位、备荒组合农林区+麦田+风车+面包坊），并在画布上投影高亮推荐建设区域边界与目标定位标。",
+    "2. 联动 src/ui/charter/scroll.ts 与 src/app/main.ts：点击右侧任务列表任一未完成目标后，自动将复合蓝图写入 BlueprintSession 触发 3D 半透明预览并平滑移动镜头聚焦，在引导确认条实时展示净造价（建材/银币与余额校验）及预计日收益/仓储增量，同时提供【确认自动营建（Enter）】与【取消（Esc）】操作。",
+    "3. 打通扣费分步自动建城与分区持续生长闭环：点击【确认自动营建】或按 Enter 时通过 BlueprintSession 统一验资扣费，按建城时序分步调用 game.editRun 并生成脚手架落成动画（spawnZoneScaffold），同时将方案对应居住区/农林区写入 bridge.paintZones 衔接日内自生长脉冲，最后补充单测与多语种静态译文。"
+  ],
+  "plannedFiles": [
+    {
+      "path": "src/ui/charter/guide.ts",
+      "action": "modify",
+      "reason": "扩展 GuidedPlan 与 findGuidedPlan 生成复合建筑群蓝图及关联划区掩码，升级 CharterGuide 支持画布多格选区高亮投影、净造价/预计日收益增量展示与【确认自动营建（Enter）】触发。"
+    },
+    {
+      "path": "src/ui/charter/scroll.ts",
+      "action": "modify",
+      "reason": "更新右侧特许状目标点击交互提示与当前激活目标状态反馈，接入一键规划预览与自动营建闭环。"
+    },
+    {
+      "path": "src/app/main.ts",
+      "action": "modify",
+      "reason": "重构 activateCharterGuide 与 CharterGuide 回调：点击任务自动写入 BlueprintSession 触发 3D 预览，实现确认后扣费、分步自动落成脚手架筑城队列及同步写入 bridge.paintZones 分区持续生长，并完善 Enter/Esc 优先级。"
+    },
+    {
+      "path": "src/ui/charter/hud.css",
+      "action": "modify",
+      "reason": "补充画布推荐选区高亮轮廓、引导确认条造价/收益增量徽章及【确认自动营建（Enter）】按钮样式。"
+    },
+    {
+      "path": "src/ui/charter/guide.test.ts",
+      "action": "modify",
+      "reason": "新增人口/渔港/通商/备荒复合建筑群与划区方案生成、选区投影高亮、造价收益展示及确认自动营建单测。"
+    },
+    {
+      "path": "src/ui/charter/scroll.test.ts",
+      "action": "modify",
+      "reason": "补充任务目标点击触发复合选区规划联动的测试断言。"
+    },
+    {
+      "path": "src/i18n/locales/*.json",
+      "action": "modify",
+      "reason": "同步 Step 23 新增静态字面量 t('...') 文案至九语种 JSON，确保 translate 校验 0 missing / 0 stale / 0 bare。"
+    }
+  ],
+  "selfCheckPlan": "在源码目录执行 dot_clean -m . && npm run typecheck && npm run lint && npm test && npm run build 全绿；启动 Vite 开发服务器以 ?mode=charter 实机打开：依次点击第一/二/三幕右侧卷轴未完成目标（人口、渔港、通商、备荒），确认镜头自动聚焦、画布出现推荐选区高亮与复合 3D 半透明预览且显示净造价与预计日收益增量，按 Enter 或点击【确认自动营建】观察扣费、分步脚手架筑城落成及对应居住区/农林区自动写入并按 Step 22 脉冲持续生长。"
+}

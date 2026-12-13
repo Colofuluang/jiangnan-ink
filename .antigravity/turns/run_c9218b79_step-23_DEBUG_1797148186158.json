@@ -1,0 +1,19 @@
+{
+  "summary": "完成 Step 23 验收问题根因排查与最小化修复：1）在 src/ui/charter/hud.ts 新增 isDraftSuppressed 选项并在 src/app/main.ts 传入 () => charterGuide?.isActive() ?? false（同步调整 charterPieceCard.isDraftOpen），当任务引导确认条激活时抑制底部 [data-ui=\"charter-draft\"]，彻底消除双确认条并存、底部同步 commit 绕过脚手架队列及与托盘长度提示重叠问题；2）在 src/ui/charter/guide.ts 的 findBreadChainPlan 中新增 isNearDock / isMarketStallCell 校验（避让 STALL.dockReach <= 3 格的已有 dock 且避开 garden 地板），确保先建渔港后再点备荒目标时面包坊摊位稳定解析为 market-stall 并点亮 summary.hasBreadChain；3）新增 findCathedralSteeplePlan 作为第 4 幕 monument 首选方案（2 栋同色民居合并礼拜堂 + 3 层塔楼尖塔，总计 21 木材 / 0 银币），满足 ?mode=charter&chapter=4 初始 45 木材 / 20 银币预算并达成 hasCathedralOrKeep；4）更新 tests/e2e/charter.e2e.test.ts、src/ui/charter/guide.test.ts、src/ui/charter/hud.test.ts 与八语种静态译文，通过 npm run translate -- --tidy --bare（0 missing / 0 stale / 0 bare）、typecheck、lint、vitest unit（199/199 文件，2511 passed | 6 skipped）、charter E2E（16/16 passed）及 vite build（1141 modules）。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/main.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/tests/e2e/charter.e2e.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json"
+  ]
+}

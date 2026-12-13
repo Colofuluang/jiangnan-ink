@@ -70,7 +70,7 @@ import {
   createCharterBlessingsModal,
   type CharterBlessingsModal,
 } from '@/ui/charter/blessings';
-import { createCharterGuide, findGuidedPlan, type CharterGoalId, type CharterGuide } from '@/ui/charter/guide';
+import { createCharterGuide, findGuidedPlan, type CharterGoalId, type CharterGuide, type GuidedPlan } from '@/ui/charter/guide';
 import { createCharterPieceCard, type CharterPieceCard } from '@/ui/charter/piece-card';
 import { createCharterRaidFx, type CharterRaidFx } from '@/ui/charter/raid-fx';
 import { createCharterScroll, type CharterScroll } from '@/ui/charter/scroll';
@@ -315,6 +315,8 @@ function setCharterMode(nextMode: CharterMode): void {
   const bridge = charterOf(view.stage);
   if (!bridge) return;
   if (nextMode === 'sandbox') {
+    cancelAutoBuildQueue();
+    activeGuidedPlan = null;
     clearZoneScaffolds();
     if (blueprint.dirty) blueprint.clear();
     view.setGhost(null);
@@ -471,6 +473,71 @@ function tickZoneScaffolds(dt: number): void {
 function clearZoneScaffolds(): void {
   while (activeZoneScaffolds.length > 0) {
     activeZoneScaffolds.pop()!.handle.release();
+  }
+}
+
+const AUTO_BUILD_STEP_SEC = 0.14;
+let activeGuidedPlan: GuidedPlan | null = null;
+let autoBuildQueue: { readonly edits: Edit[]; timer: number } | null = null;
+
+function cancelAutoBuildQueue(): void {
+  autoBuildQueue = null;
+}
+
+function emitAutoBuildBatch(batch: readonly Edit[]): void {
+  if (batch.length === 0) return;
+  const applied = game.editRun(batch);
+  if (applied <= 0) return;
+  for (const e of batch) {
+    if (e.type === 'placeBlock') {
+      signals.emit('blockLanded', e.cell);
+      spawnZoneScaffold(e.cell);
+    }
+  }
+}
+
+function flushAutoBuildQueue(): void {
+  if (!autoBuildQueue) return;
+  const remaining = autoBuildQueue.edits.splice(0);
+  autoBuildQueue = null;
+  if (remaining.length > 0) {
+    emitAutoBuildBatch(remaining);
+    autosave.flush();
+    persistCharter();
+  }
+}
+
+function tickAutoBuildQueue(dt: number): void {
+  if (!autoBuildQueue || dt <= 0) return;
+  autoBuildQueue.timer -= dt;
+  while (autoBuildQueue && autoBuildQueue.timer <= 0) {
+    if (autoBuildQueue.edits.length === 0) {
+      autoBuildQueue = null;
+      autosave.flush();
+      persistCharter();
+      charterHud?.update();
+      charterScroll?.update();
+      charterPieceCard?.update();
+      ui?.sync();
+      break;
+    }
+    const first = autoBuildQueue.edits.shift()!;
+    const batch: Edit[] = [first];
+    if (first.type === 'placeFloor' && autoBuildQueue.edits[0]?.type === 'placeFloor') {
+      batch.push(autoBuildQueue.edits.shift()!);
+    }
+    emitAutoBuildBatch(batch);
+    charterHud?.update();
+    charterScroll?.update();
+    if (autoBuildQueue.edits.length === 0) {
+      autoBuildQueue = null;
+      autosave.flush();
+      persistCharter();
+      charterPieceCard?.update();
+      ui?.sync();
+      break;
+    }
+    autoBuildQueue.timer += AUTO_BUILD_STEP_SEC;
   }
 }
 
@@ -700,6 +767,8 @@ function connectCharterWorldHooks(): void {
     exportCurrentIsland: () => ({ townCode: encodeTown(game.world) }),
     createColonyTownCode: (seed: number) => encodeTown(freshIsland(seed).world),
     loadIslandWorld: (payload) => {
+      cancelAutoBuildQueue();
+      activeGuidedPlan = null;
       clearZoneScaffolds();
       if (blueprint.dirty) blueprint.clear();
       view.setGhost(null);
@@ -802,6 +871,8 @@ mischief.connect({
 
 /** A different town: life and the signals start over with its seed; the held time of day carries across. */
 function open(next: GameStart, importedCharter?: LedgerState | null): void {
+  cancelAutoBuildQueue();
+  activeGuidedPlan = null;
   clearZoneScaffolds();
   const targetMode: CharterMode = importedCharter
     ? importedCharter.mode
@@ -1024,9 +1095,11 @@ ui = createInterface({
       return changed;
     },
     onDraftChange: () => {
+      activeGuidedPlan = null;
       charterGuide?.clear();
       charterHud?.update();
       charterPieceCard?.update();
+      charterScroll?.update();
     },
     onEscape: () => {
       if (charterScroll?.hasOpenModal() && charterScroll.closeOnEscape()) return true;
@@ -1041,7 +1114,7 @@ ui = createInterface({
       if (charterHud?.closePopover()) return true;
       if (charterHud?.clearZoneBrush()) return true;
       if (charterGuide?.isActive()) {
-        charterGuide.clear();
+        cancelCharterGuide();
         return true;
       }
       if (charterScroll?.closeOnEscape()) return true;
@@ -1064,7 +1137,128 @@ ui = createInterface({
     },
   },
 });
+function syncCharterGuideMetrics(): void {
+  if (!charterGuide?.isActive() || !activeGuidedPlan) return;
+  if (!blueprint.dirty) {
+    charterGuide.updateMetrics(null);
+    return;
+  }
+  const snap = blueprint.snapshot();
+  charterGuide.updateMetrics({
+    cost: snap.cost,
+    affordable: snap.affordable,
+    projectedDelta: snap.projectedDelta,
+    recipes: snap.recipes,
+    hasDraft: true,
+  });
+}
+
+function cancelCharterGuide(): void {
+  activeGuidedPlan = null;
+  charterGuide?.clear();
+  if (blueprint.dirty) blueprint.clear();
+  ui?.sync();
+  charterHud?.update();
+  charterPieceCard?.update();
+  charterScroll?.update();
+}
+
+function confirmCharterGuideBuild(): void {
+  const bridge = charterOf(view.stage);
+  if (!bridge || bridge.getState().mode !== 'charter') return;
+  const plan = activeGuidedPlan;
+
+  if (blueprint.dirty) {
+    const snap = blueprint.snapshot();
+    if (!snap.affordable) {
+      const st = bridge.getState();
+      ui?.feedback.toast(
+        st.materials < snap.cost.netMaterials
+          ? t('Not enough timber.')
+          : t('Not enough florins.'),
+      );
+      return;
+    }
+
+    const orderedEdits: Edit[] = [];
+    if (plan && plan.draftEdits.length > 0) {
+      let testWorld = game.world;
+      for (const e of plan.draftEdits) {
+        if (!canApply(testWorld, game.terrain, e).ok) continue;
+        testWorld = applyEdit(testWorld, game.terrain, e);
+        orderedEdits.push(e);
+      }
+    }
+
+    if (orderedEdits.length > 0 && orderedEdits.length === snap.editCount) {
+      if (!bridge.applyBlueprintDiff(snap.cost)) {
+        ui?.feedback.toast(t('Not enough timber.'));
+        return;
+      }
+      blueprint.clear();
+      activeGuidedPlan = null;
+      charterGuide?.clear();
+      if (plan?.zoneBrush && plan.zoneCols && plan.zoneCols.length > 0) {
+        bridge.paintZones(plan.zoneCols, plan.zoneBrush, game.terrain);
+        charterZonesOverlay?.update();
+      }
+      autoBuildQueue = { edits: orderedEdits, timer: 0 };
+      tickAutoBuildQueue(0.001);
+      ui?.sync();
+      charterHud?.update();
+      charterPieceCard?.update();
+      charterScroll?.update();
+      autosave.flush();
+      persistCharter();
+      ui?.feedback.toast(
+        plan?.zoneBrush
+          ? t('Auto-build started! Zones painted for ongoing settlement growth.')
+          : t('Auto-build started!'),
+      );
+      return;
+    }
+
+    const res = blueprint.commit();
+    if (!res.ok) {
+      ui?.feedback.toast(
+        res.code === 'insufficient_florins' ? t('Not enough florins.') : t('Not enough timber.'),
+      );
+      return;
+    }
+    if (plan?.zoneBrush && plan.zoneCols && plan.zoneCols.length > 0) {
+      bridge.paintZones(plan.zoneCols, plan.zoneBrush, game.terrain);
+      charterZonesOverlay?.update();
+    }
+    activeGuidedPlan = null;
+    charterGuide?.clear();
+    ui?.sync();
+    charterHud?.update();
+    charterPieceCard?.update();
+    charterScroll?.update();
+    autosave.flush();
+    persistCharter();
+    ui?.feedback.toast(t('Construction completed.'));
+    return;
+  }
+
+  if (plan?.zoneBrush && plan.zoneCols && plan.zoneCols.length > 0) {
+    bridge.paintZones(plan.zoneCols, plan.zoneBrush, game.terrain);
+    charterZonesOverlay?.update();
+    activeGuidedPlan = null;
+    charterGuide?.clear();
+    charterHud?.update();
+    charterScroll?.update();
+    autosave.flush();
+    persistCharter();
+    ui?.feedback.toast(t('Zone planned! Settlers will grow this district automatically.'));
+    return;
+  }
+
+  cancelCharterGuide();
+}
+
 function activateCharterGuide(goalId: CharterGoalId): void {
+  flushAutoBuildQueue();
   const bridge = charterOf(view.stage);
   if (!bridge || bridge.getState().mode !== 'charter') return;
   const plan = findGuidedPlan(goalId, {
@@ -1074,29 +1268,72 @@ function activateCharterGuide(goalId: CharterGoalId): void {
     crowd: crowdOf(view.stage),
     summary: bridge.getSummary(),
   });
+  if (blueprint.dirty) blueprint.clear();
+  activeGuidedPlan = plan;
+  if (plan.draftEdits.length > 0) {
+    blueprint.stageAll(plan.draftEdits);
+  }
   ui?.tray.select(plan.item);
   if (plan.cell !== null) {
     ui?.glideTo([keyX(plan.cell) + 0.5, keyY(plan.cell), keyZ(plan.cell) + 0.5], 2.2);
   }
-  charterGuide?.show(plan.cell, plan.banner, plan.draftEdits);
+  const snap = blueprint.dirty ? blueprint.snapshot() : null;
+  charterGuide?.show(plan.cell, plan.banner, plan.draftEdits, {
+    areaCols: plan.areaCols,
+    zoneBrush: plan.zoneBrush,
+    zoneCols: plan.zoneCols,
+    terrain: game.terrain,
+    metrics: snap
+      ? {
+          cost: snap.cost,
+          affordable: snap.affordable,
+          projectedDelta: snap.projectedDelta,
+          recipes: snap.recipes,
+          hasDraft: true,
+        }
+      : null,
+  });
+  ui?.sync();
+  charterHud?.update();
+  charterPieceCard?.update();
+  charterScroll?.update();
 }
 
 charterGuide = createCharterGuide({
   root: ui.el,
   view,
-  onPreviewDraft: (edits) => {
-    const staged = blueprint.stageAll(edits);
-    if (staged > 0) {
-      charterGuide?.clear();
-      ui?.sync();
-      charterHud?.update();
-      charterPieceCard?.update();
-      ui?.feedback.toast(t('Draft staged! Press Enter to build or Esc to clear.'));
-    } else {
-      ui?.feedback.toast(t('Could not stage draft at this spot.'));
-    }
-  },
+  getTerrain: () => game.terrain,
+  onConfirmBuild: confirmCharterGuideBuild,
+  onCancel: cancelCharterGuide,
 });
+
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.isComposing || e.repeat) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code !== 'Enter') return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+      return;
+    }
+    if (charterOf(view.stage)?.getState().mode !== 'charter') return;
+    if (!charterGuide?.isActive()) return;
+    if (
+      (ui?.hasOpenPopup() ?? false) ||
+      (charterBlessings?.hasOpenModal() ?? false) ||
+      (charterSeaChart?.hasOpenModal() ?? false) ||
+      (charterScroll?.hasOpenModal() ?? false) ||
+      (charterHud?.hasOpenPopover() ?? false)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    confirmCharterGuideBuild();
+  },
+  true,
+);
 charterHud = createCharterHud({
   root: ui.el,
   getBridge: () => charterOf(view.stage),
@@ -1121,8 +1358,15 @@ charterHud = createCharterHud({
     }
   },
   onDraftCommitted: () => {
+    const bridge = charterOf(view.stage);
+    if (bridge && activeGuidedPlan?.zoneBrush && activeGuidedPlan.zoneCols?.length) {
+      bridge.paintZones(activeGuidedPlan.zoneCols, activeGuidedPlan.zoneBrush, game.terrain);
+      charterZonesOverlay?.update();
+    }
+    activeGuidedPlan = null;
     charterGuide?.clear();
     charterPieceCard?.update();
+    charterScroll?.update();
     autosave.flush();
     persistCharter();
   },
@@ -1156,13 +1400,14 @@ charterHud = createCharterHud({
     charterPieceCard?.update();
   },
   onToast: (msg) => ui?.feedback.toast(msg),
+  isDraftSuppressed: () => charterGuide?.isActive() ?? false,
   handleEscapeInHost: true,
 });
 charterPieceCard = createCharterPieceCard({
   root: ui.el,
   tray: ui.tray,
   isCharter: () => charterOf(view.stage)?.getState().mode === 'charter',
-  isDraftOpen: () => blueprint.dirty,
+  isDraftOpen: () => blueprint.dirty && !(charterGuide?.isActive() ?? false),
 });
 charterZonesOverlay = createCharterZonesOverlay({
   root: ui.el,
@@ -1180,6 +1425,7 @@ charterRaidFx = createCharterRaidFx({
 charterScroll = createCharterScroll({
   root: ui.el,
   getBridge: () => charterOf(view.stage),
+  activeGoalId: () => activeGuidedPlan?.goalId ?? null,
   onContinueSandbox: () => setCharterMode('sandbox'),
   onRestartCharter: () => {
     leaving();
@@ -1386,7 +1632,8 @@ function frame(now: number): void {
       const stepDt = signals.advance(stepRaw);
       life.update(stepDt);
     });
-    tickZoneScaffolds(Math.min(rawDt, 0.1) * effectiveSpeed);
+    tickAutoBuildQueue(Math.min(rawDt, 0.1));
+    tickZoneScaffolds(Math.min(rawDt, 0.1) * Math.max(1, effectiveSpeed));
   } else {
     const dt = signals.advance(rawDt);
     life.update(dt);
@@ -1413,6 +1660,7 @@ function frame(now: number): void {
   charterHud?.update();
   charterSeaChart?.update();
   charterScroll?.update();
+  syncCharterGuideMetrics();
   charterGuide?.update();
   charterPieceCard?.update();
   charterZonesOverlay?.update();

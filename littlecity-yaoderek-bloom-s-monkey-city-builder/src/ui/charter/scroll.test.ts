@@ -5,6 +5,7 @@ import type {
   CharterNotice,
   CharterUpgradesStatus,
 } from '@/life/economy/bridge';
+import type { CharterGoalId } from '@/ui/charter/guide';
 import {
   buildChapterGoals,
   chapterTitle,
@@ -398,15 +399,23 @@ describe('CharterScroll 4-Act checklist, Escape priority, and Victory/Defeat mod
       const bridge = makeFakeBridge({ mode: 'sandbox' });
       let sandboxCalls = 0;
       let restartCalls = 0;
+      let activeGoal: CharterGoalId | null = null;
+      const selectedGoals: CharterGoalId[] = [];
 
       const scroll = createCharterScroll({
         root: dom.root,
         getBridge: () => bridge,
+        activeGoalId: () => activeGoal,
         onContinueSandbox: () => {
           sandboxCalls++;
         },
         onRestartCharter: () => {
           restartCalls++;
+        },
+        onSelectGoal: (id) => {
+          selectedGoals.push(id);
+          activeGoal = id;
+          scroll.update();
         },
       });
 
@@ -432,6 +441,14 @@ describe('CharterScroll 4-Act checklist, Escape priority, and Victory/Defeat mod
       bridge.emitNotice({ kind: 'season_supply', day: 4 });
       const goalsUl = (scroll.scrollEl as unknown as FakeNode).children[1]!.children[0]!;
       expect(goalsUl.children.length).toBe(4);
+
+      const fishGoalBtn = findByAttr(scroll.scrollEl as unknown as FakeNode, 'data-charter-goal', 'fishing');
+      expect(fishGoalBtn).not.toBeNull();
+      expect(fishGoalBtn!.getAttribute('aria-pressed')).toBe('false');
+      fishGoalBtn!.dispatch('click');
+      expect(selectedGoals).toEqual(['fishing']);
+      const fishGoalBtnAfter = findByAttr(scroll.scrollEl as unknown as FakeNode, 'data-charter-goal', 'fishing');
+      expect(fishGoalBtnAfter!.getAttribute('aria-pressed')).toBe('true');
 
       // Trigger victory modal: Escape closes modal first, then collapses expanded scroll, then returns false
       bridge.setOutcome('victory');

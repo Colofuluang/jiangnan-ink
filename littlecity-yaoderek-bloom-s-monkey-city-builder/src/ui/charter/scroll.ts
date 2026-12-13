@@ -13,6 +13,7 @@ import type { CharterGoalId } from './guide';
 export interface CharterScrollOptions {
   readonly root: HTMLElement;
   readonly getBridge: () => CharterBridge | null;
+  readonly activeGoalId?: () => CharterGoalId | null;
   readonly onContinueSandbox: () => void;
   readonly onRestartCharter: () => void;
   readonly onSelectGoal?: (id: CharterGoalId) => void;
@@ -489,31 +490,39 @@ export function createCharterScroll(opts: CharterScrollOptions): CharterScroll {
 
       if (expanded) {
         const goals = buildChapterGoals(st, summary);
-        const sig = `${st.chapter}|${goals.map((g) => `${g.id}:${g.done}:${g.label}`).join('|')}`;
+        const activeGoal = opts.activeGoalId?.() ?? null;
+        const sig = `${st.chapter}|${activeGoal ?? ''}|${goals.map((g) => `${g.id}:${g.done}:${g.label}`).join('|')}`;
         if (sig !== renderedGoalsSig) {
           renderedGoalsSig = sig;
           goalsList.replaceChildren(
             ...goals.map((g) => {
+              const isActive = !g.done && activeGoal === g.id;
               const mainEl = el('span', { class: 'lc-charter-goal-main', text: `${g.done ? '✓ ' : '○ '}${g.label}` });
               const tipEl = el('small', { class: 'lc-charter-goal-tip', text: g.tip });
-              const li = g.done
-                ? el('li', { class: 'lc-charter-goal lc-done' }, [mainEl, tipEl])
-                : el('li', { class: 'lc-charter-goal' }, [
-                    el(
-                      'button',
-                      {
-                        class: 'lc-charter-goal-btn',
-                        attrs: {
-                          type: 'button',
-                          'data-charter-goal': g.id,
-                          title: t('Click to locate and select recommended tool'),
-                        },
-                        on: { click: () => opts.onSelectGoal?.(g.id) },
-                      },
-                      [mainEl, tipEl],
-                    ),
-                  ]);
-              return li;
+              if (g.done) {
+                return el('li', { class: 'lc-charter-goal lc-done' }, [mainEl, tipEl]);
+              }
+              const ctaEl = el('span', {
+                class: 'lc-charter-goal-cta',
+                text: isActive ? t('Planned') : t('Auto-Plan'),
+              });
+              const headEl = el('span', { class: 'lc-charter-goal-head' }, [mainEl, ctaEl]);
+              return el('li', { class: 'lc-charter-goal' }, [
+                el(
+                  'button',
+                  {
+                    class: isActive ? 'lc-charter-goal-btn lc-active' : 'lc-charter-goal-btn',
+                    attrs: {
+                      type: 'button',
+                      'data-charter-goal': g.id,
+                      'aria-pressed': String(isActive),
+                      title: t('Click to plan build area, preview 3D blueprint, and auto-build'),
+                    },
+                    on: { click: () => opts.onSelectGoal?.(g.id) },
+                  },
+                  [headEl, tipEl],
+                ),
+              ]);
             }),
           );
         }

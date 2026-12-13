@@ -1,0 +1,8 @@
+{
+  "stepId": "step-23",
+  "buildPassed": true,
+  "consoleErrors": [],
+  "networkErrors": [],
+  "visualVerdict": "FAIL",
+  "visualNotes": "step-23 只读构建与实机核验发现 3 项阻断/功能缺陷（本阶段严守只读未改动任何业务代码）：1）静态检查、构建与单元测试（Node v24.1.0）：npm run typecheck（tsc --noEmit）、npm run lint（eslint . --max-warnings 0）、npm run build（vite build，1141 modules，7.79s）、npm run translate -- --bare（1177 行，8 语种 0 missing / 0 stale / 0 bare）与 npm test（vitest run --project unit，199/199 文件，2510 passed | 6 skipped）全部通过。2）Playwright E2E 门禁失败：npx vitest run --project e2e tests/e2e/charter.e2e.test.ts 为 15 passed | 1 failed（共 16 条）——第 6 条用例在 tests/e2e/charter.e2e.test.ts:512 超时等待已移除的 [data-charter-preview-draft=\"true\"]，导致 npm run check 无法通过。3）实机页面表现（Playwright 无头 Chromium 1280×800，覆盖 Vite dev server 与 dist/ vite preview，consoleErrors=[]、networkErrors=[]）：正向链路确认点击 pop/fishing/quay_market/bread_barn（独立开局）可渲染 SVG 选区高亮与 3D 半透明预览、展示净造价与预计日收益增量、切换目标不叠加旧草稿、单次 Esc 同步清除横幅/定位标/SVG 选区/3D 蓝图、暂停态（0×）下 Enter 或点击【确认自动营建（Enter）】均可扣费分步落成并写入居住区/农林区触发 Step 22 日内自生长脉冲。但实机复现以下缺陷：a）双确认条并存与按钮语义分裂：因 activateCharterGuide 立即写入 BlueprintSession（blueprint.dirty=true）而未协同 src/ui/charter/hud.ts 抑制底部 [data-ui=\"charter-draft\"]，每次点击任务都在屏幕顶部（[data-ui=\"charter-guide-banner\"]）与底部（[data-ui=\"charter-draft\"]）同时弹出两套造价/收益/Enter/Esc 确认条，底部栏（[data-charter-commit=\"true\"]）点击走同步 commit() 绕过分步建城与脚手架队列，且在中文第 4 幕截图（07-act4-monument-zh.png）中底部确认条右端【清空草稿（Esc）】与托盘长度提示【或变短】发生视觉重叠；b）先做渔港再点备荒（bread_barn）产线解析失败：在 dist/ 实机与纯逻辑验证中，按正常流程先通过 fishing 建好码头+鱼摊后，再于第 3 幕点击 bread_barn 确认营建，findBreadChainPlan 因未避让已有 dock 距离（<=3 格），将摊位建在码头旁并被 R-S01 判定为 fish-stall（而非 market-stall），导致扣费 13 建材后 summary.hasBreadChain 仍为 false，无法完成任务；c）第 4 幕 ?mode=charter&chapter=4 点击奇观目标（monument）规划 6 块大理石（48 木材 + 30 银币），超出初始 45 木材 / 20 银币上限导致确认按钮置灰不可用。"
+}

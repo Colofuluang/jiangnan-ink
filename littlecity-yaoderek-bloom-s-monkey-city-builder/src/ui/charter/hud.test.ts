@@ -302,6 +302,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       const game = createGame({ world: emptyWorld(9), terrain }, { show() {} });
       const blueprint = createBlueprintSession(game, terrain, bridge);
       let speed: CharterSpeed = 1;
+      let suppressed = false;
 
       const guidedGoals: string[] = [];
       let stewardChangedCalls = 0;
@@ -313,6 +314,7 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
         getBridge: () => bridge,
         blueprint,
         hasOpenModal: () => false,
+        isDraftSuppressed: () => suppressed,
         getSpeed: () => speed,
         setSpeed: (s) => {
           speed = s;
@@ -527,6 +529,10 @@ describe('createCharterHud DOM safety, labels, and disposal', () => {
       // Stage 2 gardens to produce projectedDelta (+1 food/d) on bottom draft bar
       blueprint.stage({ type: 'placeFloor', cell: key(10, 1, 10), floor: 'garden' });
       blueprint.stage({ type: 'placeFloor', cell: key(11, 1, 10), floor: 'garden' });
+      suppressed = true;
+      hud.update();
+      expect(hud.draftEl.hasAttribute('hidden')).toBe(true);
+      suppressed = false;
       hud.update();
       expect(hud.draftEl.hasAttribute('hidden')).toBe(false);
       const projectedNode = findByAttr(hud.draftEl, 'data-charter-projected', 'true') as {

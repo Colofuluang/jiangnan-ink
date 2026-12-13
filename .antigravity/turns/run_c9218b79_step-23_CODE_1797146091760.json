@@ -1,0 +1,19 @@
+{
+  "summary": "完成 Step 23 任务驱动智能选区规划与一键确认自动筑城闭环：1）重构 src/ui/charter/guide.ts，为人口、渔港、通商、备荒、备储、海防、奇观等目标生成包含复合建筑群 draftEdits 与关联划区掩码（zoneBrush / zoneCols）的完整 GuidedPlan，并在画布叠加 SVG 推荐建设区域边界高亮与目标定位标，升级引导确认条展示净造价/余额校验、预计日收益/仓储/划区增量及【确认自动营建（Enter）】/【取消（Esc）】按钮；2）更新 src/ui/charter/scroll.ts 与 src/ui/charter/hud.css，接入激活目标高亮状态反馈与一键规划交互；3）重构 src/app/main.ts 的 activateCharterGuide、confirmCharterGuideBuild、cancelCharterGuide 与分步筑城队列（tickAutoBuildQueue），实现点击任务自动聚焦镜头并写入 BlueprintSession 触发 3D 半透明预览，按 Enter 或点击确认后统一验资扣费、分步调用 game.editRun 并生成脚手架落成动画（spawnZoneScaffold），同步写入 bridge.paintZones 衔接 Step 22 日内自生长脉冲；4）补充 guide.test.ts / scroll.test.ts 单测并同步八语种本地化译文，通过 typecheck、lint、199 个单元测试文件（2510 passed）、vite build、translate 校验及 ?mode=charter 无头浏览器实机验证。",
+  "touchedFiles": [
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/scroll.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/app/main.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/hud.css",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/guide.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/ui/charter/scroll.test.ts",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/de.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/es.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/fr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ja.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/ko.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/pt.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/tr.json",
+    "littlecity-yaoderek-bloom-s-monkey-city-builder/src/i18n/locales/zh.json"
+  ]
+}

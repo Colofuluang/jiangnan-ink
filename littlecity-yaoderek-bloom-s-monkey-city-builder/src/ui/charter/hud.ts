@@ -287,6 +287,8 @@ export interface CharterHudOptions {
   readonly isSeaChartOpen?: () => boolean;
   readonly onToggleSeaChart?: () => void;
   readonly onToast: (msg: string) => void;
+  /** When true, bottom blueprint draft bar yields to the active Charter guide confirmation banner. */
+  readonly isDraftSuppressed?: () => boolean;
   /** When true, host (interface.ts onEscape) invokes charter Escape handling after closeAll(). */
   readonly handleEscapeInHost?: boolean;
 }
@@ -1739,7 +1741,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
   const keyActions: CharterKeyActions = {
     isActive: () => opts.getBridge()?.getState().mode === 'charter',
     hasOpenModal: () => opts.hasOpenModal(),
-    isDirty: () => opts.blueprint.dirty,
+    isDirty: () => opts.blueprint.dirty && !opts.isDraftSuppressed?.(),
     togglePause: () => {
       const toggled = toggleCharterPause(opts.getSpeed(), lastRunning);
       lastRunning = toggled.lastRunning;
@@ -2081,7 +2083,7 @@ export function createCharterHud(opts: CharterHudOptions): CharterHud {
         btn.setAttribute('aria-pressed', String(curSpeed === val));
       }
 
-      if (!opts.blueprint.dirty) {
+      if (!opts.blueprint.dirty || opts.isDraftSuppressed?.()) {
         draftEl.setAttribute('hidden', '');
         return;
       }

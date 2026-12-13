@@ -625,9 +625,71 @@
   width: calc(100% + 12px);
 }
 
-.lc-charter-goal-btn:hover {
+.lc-charter-goal-btn:hover,
+.lc-charter-goal-btn.lc-active {
   background: var(--lc-soft);
   border-color: var(--lc-ink);
+}
+
+.lc-charter-goal-btn.lc-active {
+  background: rgba(255, 217, 110, 0.36);
+}
+
+.lc-charter-goal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.lc-charter-goal-cta {
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--lc-pick);
+  border: 1px solid var(--lc-ink);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.45;
+  white-space: nowrap;
+  flex: none;
+}
+
+.lc-charter-guide-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.lc-guide-area-cell {
+  fill: rgba(255, 217, 110, 0.24);
+}
+
+.lc-guide-area-cell.lc-guide-zone-residential {
+  fill: rgba(232, 154, 52, 0.24);
+}
+
+.lc-guide-area-cell.lc-guide-zone-agro {
+  fill: rgba(66, 162, 86, 0.24);
+}
+
+.lc-guide-area-edge {
+  stroke: rgba(217, 138, 22, 0.96);
+  stroke-width: 2.8;
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+}
+
+.lc-guide-area-edge.lc-guide-zone-residential {
+  stroke: rgba(214, 122, 22, 0.96);
+}
+
+.lc-guide-area-edge.lc-guide-zone-agro {
+  stroke: rgba(42, 134, 62, 0.96);
 }
 
 .lc-charter-guide-banner {
@@ -636,19 +698,61 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 14;
-  max-width: min(520px, calc(100vw - 32px));
-  padding: 6px 10px;
+  max-width: min(620px, calc(100vw - 32px));
+  padding: 7px 11px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   font-size: 12px;
   font-weight: 700;
 }
 
 .lc-charter-guide-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.lc-charter-guide-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.lc-charter-guide-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--lc-soft);
+}
+
+.lc-charter-guide-cost {
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lc-charter-guide-cost.lc-refuse {
+  color: var(--lc-refuse);
+}
+
+.lc-charter-guide-deltas {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.lc-charter-guide-zone-badge.lc-res {
+  background: rgba(232, 154, 52, 0.24);
+}
+
+.lc-charter-guide-zone-badge.lc-agro {
+  background: rgba(66, 162, 86, 0.24);
 }
 
 .lc-charter-guide-text {
@@ -763,6 +867,7 @@
 .lc-flying .lc-charter-raid-alert,
 .lc-flying .lc-charter-raid-fx,
 .lc-flying .lc-charter-guide-banner,
+.lc-flying .lc-charter-guide-overlay,
 .lc-flying .lc-charter-pin,
 .lc-flying .lc-charter-zones,
 .lc-flying .lc-charter-zones-overlay {

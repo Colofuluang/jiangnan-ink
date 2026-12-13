@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { createBlueprintSession } from '@/app/blueprint';
+import { createBlueprintSession, detectSpatialRecipes } from '@/app/blueprint';
 import { createGame } from '@/app/game';
 import { columnIndex, key, keyX, keyY, keyZ, type CellKey } from '@/core/grid';
 import type { Edit } from '@/core/world';
@@ -170,14 +170,24 @@ describe('findGuidedPlan legal placement & tree harvesting', () => {
     const popPlan = findGuidedPlan('pop', { world, terrain, shape, crowd: null, summary });
     expect(popPlan.item).toBe('house');
     expect(popPlan.cell).not.toBeNull();
-    expect(popPlan.draftEdits).toHaveLength(1);
+    expect(popPlan.draftEdits.length).toBeGreaterThanOrEqual(4);
+    expect(popPlan.zoneBrush).toBe('residential');
+    expect(popPlan.zoneCols?.length).toBeGreaterThanOrEqual(9);
+    expect(popPlan.areaCols.length).toBeGreaterThanOrEqual(9);
     expect(
       canApply(world, terrain, { type: 'placeBlock', cell: popPlan.cell!, kind: 'house', color: 0, from: null }).ok,
     ).toBe(true);
+    let popSim = world;
+    for (const e of popPlan.draftEdits) {
+      expect(canApply(popSim, terrain, e).ok).toBe(true);
+      popSim = applyEdit(popSim, terrain, e);
+    }
+    const popHouses = [...popSim.blocks.values()].filter((b) => b.kind === 'house').length;
+    expect(popHouses).toBeGreaterThanOrEqual(2);
 
     const wellPlan = findGuidedPlan('well', { world, terrain, shape, crowd: null, summary });
     expect(wellPlan.item).toBe('fountain');
-    expect(wellPlan.draftEdits).toHaveLength(1);
+    expect(wellPlan.draftEdits.length).toBeGreaterThanOrEqual(1);
     expect(
       canApply(world, terrain, { type: 'placeBlock', cell: wellPlan.cell!, kind: 'fountain', color: 0, from: null }).ok,
     ).toBe(true);
@@ -187,7 +197,7 @@ describe('findGuidedPlan legal placement & tree harvesting', () => {
     expect(fishPlan.cell).not.toBeNull();
     expect(keyX(fishPlan.cell!)).toBe(20);
     expect(keyZ(fishPlan.cell!)).toBe(20);
-    expect(fishPlan.draftEdits).toHaveLength(3);
+    expect(fishPlan.draftEdits.length).toBeGreaterThanOrEqual(4);
     expect(
       canApply(world, terrain, { type: 'placeBlock', cell: fishPlan.cell!, kind: 'dock', color: 0, from: null }).ok,
     ).toBe(true);
@@ -198,13 +208,96 @@ describe('findGuidedPlan legal placement & tree harvesting', () => {
     expect(chopPlan.draftEdits).toHaveLength(1);
     expect(canApply(world, terrain, { type: 'eraseBlock', cell: chopPlan.cell! }).ok).toBe(true);
 
+    const breadPlan = findGuidedPlan('bread_barn', { world, terrain, shape, crowd: null, summary });
+    expect(breadPlan.item).toBe('windmill');
+    expect(breadPlan.cell).not.toBeNull();
+    expect(breadPlan.zoneBrush).toBe('agro');
+    expect(breadPlan.zoneCols?.length).toBeGreaterThanOrEqual(6);
+    let breadSim = world;
+    for (const e of breadPlan.draftEdits) {
+      expect(canApply(breadSim, terrain, e).ok).toBe(true);
+      breadSim = applyEdit(breadSim, terrain, e);
+    }
+    const breadShape = game.preview(breadSim);
+    expect(detectSpatialRecipes(breadShape).staple_bread_chain).toBeGreaterThanOrEqual(1);
+    expect(extractTownSummary(breadShape, null, false).hasBreadChain).toBe(true);
+
+    const stockpilePlan = findGuidedPlan('food_stockpile', { world, terrain, shape, crowd: null, summary });
+    expect(stockpilePlan.zoneBrush).toBe('agro');
+    let stockSim = world;
+    for (const e of stockpilePlan.draftEdits) {
+      expect(canApply(stockSim, terrain, e).ok).toBe(true);
+      stockSim = applyEdit(stockSim, terrain, e);
+    }
+    expect(extractTownSummary(game.preview(stockSim), null, false).barns).toBeGreaterThanOrEqual(1);
+
     const monumentPlan = findGuidedPlan('monument', { world, terrain, shape, crowd: null, summary });
-    expect(monumentPlan.item).toBe('marble');
-    expect(monumentPlan.draftEdits).toHaveLength(1);
+    expect(monumentPlan.item).toBe('tower');
+    expect(monumentPlan.draftEdits).toHaveLength(5);
     expect(
-      canApply(world, terrain, { type: 'placeBlock', cell: monumentPlan.cell!, kind: 'marble', color: 0, from: null })
+      canApply(world, terrain, { type: 'placeBlock', cell: monumentPlan.cell!, kind: 'tower', color: 0, from: null })
         .ok,
     ).toBe(true);
+    let monSim = world;
+    for (const e of monumentPlan.draftEdits) {
+      expect(canApply(monSim, terrain, e).ok).toBe(true);
+      monSim = applyEdit(monSim, terrain, e);
+    }
+    expect(extractTownSummary(game.preview(monSim), null, false).hasCathedralOrKeep).toBe(true);
+  });
+
+  test('bread_barn avoids existing docks (>3 steps) so stall resolves as market-stall, and monument fits initial Act 4 budget', () => {
+    const terrain = flatTerrain(12);
+    const game = createGame({ world: emptyWorld(12), terrain }, { show() {} });
+
+    // First complete fishing plan (places 3 docks + coastal fish stall)
+    const fishPlan = findGuidedPlan('fishing', {
+      world: game.world,
+      terrain,
+      shape: game.shape,
+      crowd: null,
+      summary: extractTownSummary(game.shape, null, false),
+    });
+    expect(game.editRun(fishPlan.draftEdits)).toBe(fishPlan.draftEdits.length);
+    const afterFishSummary = extractTownSummary(game.shape, null, false);
+    expect(afterFishSummary.hasFishingChain).toBe(true);
+
+    // Then run bread_barn plan on the same island: bakery stall must stay >3 steps from docks
+    const breadPlan = findGuidedPlan('bread_barn', {
+      world: game.world,
+      terrain,
+      shape: game.shape,
+      crowd: null,
+      summary: afterFishSummary,
+    });
+    expect(breadPlan.draftEdits.length).toBeGreaterThanOrEqual(7);
+    expect(game.editRun(breadPlan.draftEdits)).toBe(breadPlan.draftEdits.length);
+    const afterBreadSummary = extractTownSummary(game.shape, null, false);
+    expect(afterBreadSummary.hasBreadChain).toBe(true);
+
+    // Act 4 monument plan must be affordable with initial 45 timber / 20 florins
+    const stage = makeFakeStage();
+    const signals = createSignals(12);
+    const state = economySystem.create({ stage, signals, seed: 12 });
+    const bridge = charterOf(stage)!;
+    bridge.setMode('charter');
+    const monGame = createGame({ world: emptyWorld(12), terrain }, { show() {} });
+    const blueprint = createBlueprintSession(monGame, terrain, bridge);
+    const monPlan = findGuidedPlan('monument', {
+      world: monGame.world,
+      terrain,
+      shape: monGame.shape,
+      crowd: null,
+      summary: extractTownSummary(monGame.shape, null, false),
+    });
+    expect(blueprint.stageAll(monPlan.draftEdits)).toBe(monPlan.draftEdits.length);
+    const snap = blueprint.snapshot();
+    expect(snap.affordable).toBe(true);
+    expect(snap.cost.netMaterials).toBe(21);
+    expect(snap.cost.florins).toBe(0);
+    expect(blueprint.commit().ok).toBe(true);
+    expect(extractTownSummary(monGame.shape, null, false).hasCathedralOrKeep).toBe(true);
+    economySystem.dispose?.(state, { stage, signals, seed: 12 });
   });
 
   test('selects shallow shore 3-tile pier, flat 3x3 plaza, and town-connected flat land while rejecting cliffs and peaks', () => {
@@ -251,28 +344,59 @@ describe('findGuidedPlan legal placement & tree harvesting', () => {
     const shape = game.preview(world);
     const summary = extractTownSummary(shape, null, false);
 
-    // Fishing pier must reject the h=4 cliff at (24,24) and choose the h=1 beach at (14,14) -> (15..17, 14)
+    // Fishing pier must reject the h=4 cliff at (24,24) and choose the h=1 beach at (14,14) -> (15..17, 14) + shoreline stall
     const fishPlan = findGuidedPlan('fishing', { world, terrain, shape, crowd: null, summary });
     expect(fishPlan.item).toBe('dock');
     expect(fishPlan.cell).not.toBeNull();
     expect(keyX(fishPlan.cell!)).toBe(15);
     expect(keyZ(fishPlan.cell!)).toBe(14);
-    expect(fishPlan.draftEdits).toHaveLength(3);
+    expect(fishPlan.draftEdits.length).toBeGreaterThanOrEqual(4);
     let sim = world;
     for (const e of fishPlan.draftEdits) {
       expect(canApply(sim, terrain, e).ok).toBe(true);
       sim = applyEdit(sim, terrain, e);
     }
 
-    // Market plaza must return 9 flat plaza edits all sharing the same height
+    // On an open coastal island, fishing plan produces a full pier + fish-stall chain (winter_fishery)
+    const coastTerrain = flatTerrain(12);
+    const coastGame = createGame({ world: emptyWorld(12), terrain: coastTerrain }, { show() {} });
+    const coastSummary = extractTownSummary(coastGame.shape, null, false);
+    const coastFishPlan = findGuidedPlan('fishing', {
+      world: coastGame.world,
+      terrain: coastTerrain,
+      shape: coastGame.shape,
+      crowd: null,
+      summary: coastSummary,
+    });
+    expect(coastFishPlan.draftEdits.length).toBeGreaterThanOrEqual(4);
+    let coastSim = coastGame.world;
+    for (const e of coastFishPlan.draftEdits) {
+      expect(canApply(coastSim, coastTerrain, e).ok).toBe(true);
+      coastSim = applyEdit(coastSim, coastTerrain, e);
+    }
+    const coastFishShape = coastGame.preview(coastSim);
+    expect(detectSpatialRecipes(coastFishShape).winter_fishery).toBeGreaterThanOrEqual(1);
+    expect(extractTownSummary(coastFishShape, null, false).hasFishingChain).toBe(true);
+
+    // Market plaza must return 9 flat plaza edits all sharing the same height + 2 outer-edge stalls
     const plazaPlan = findGuidedPlan('quay_market', { world, terrain, shape, crowd: null, summary });
     expect(plazaPlan.item).toBe('plaza');
-    expect(plazaPlan.draftEdits).toHaveLength(9);
-    const plazaHeights = new Set(
-      plazaPlan.draftEdits.map((e) => keyY((e as { cell: CellKey }).cell)),
+    expect(plazaPlan.draftEdits).toHaveLength(11);
+    let plazaSim = world;
+    for (const e of plazaPlan.draftEdits) {
+      expect(canApply(plazaSim, terrain, e).ok).toBe(true);
+      plazaSim = applyEdit(plazaSim, terrain, e);
+    }
+    const plazaShape = game.preview(plazaSim);
+    expect(detectSpatialRecipes(plazaShape).market_square).toBeGreaterThanOrEqual(1);
+    expect(extractTownSummary(plazaShape, null, false).hasMarketPlaza).toBe(true);
+    const plazaFloorHeights = new Set(
+      plazaPlan.draftEdits
+        .filter((e) => e.type === 'placeFloor')
+        .map((e) => keyY((e as { cell: CellKey }).cell)),
     );
-    expect(plazaHeights.size).toBe(1);
-    expect([...plazaHeights][0]).toBe(2);
+    expect(plazaFloorHeights.size).toBe(1);
+    expect([...plazaFloorHeights][0]).toBe(2);
 
     // Well must prefer the town-connected h=2 plateau, never the isolated h=6 peak at (23,23)
     const wellPlan = findGuidedPlan('well', { world, terrain, shape, crowd: null, summary });
@@ -283,7 +407,7 @@ describe('findGuidedPlan legal placement & tree harvesting', () => {
 });
 
 describe('createCharterGuide pin projection and HUD resource encyclopedia', () => {
-  test('projects canvas pin via worldToScreen, clears, and disposes cleanly', () => {
+  test('projects canvas pin & multi-tile area overlay via worldToScreen, displays cost/yields, confirms & disposes cleanly', () => {
     const dom = installFakeDom();
     try {
       let camShift = 0;
@@ -295,17 +419,25 @@ describe('createCharterGuide pin projection and HUD resource encyclopedia', () =
         ],
       } as unknown as TownView;
 
-      let previewed: readonly Edit[] = [];
+      let confirmCalls = 0;
+      let cancelCalls = 0;
+      const terrain = flatTerrain(4);
       const guide = createCharterGuide({
         root: dom.root,
         view: fakeView,
-        onPreviewDraft: (edits) => {
-          previewed = edits;
+        getTerrain: () => terrain,
+        onConfirmBuild: () => {
+          confirmCalls++;
+        },
+        onCancel: () => {
+          cancelCalls++;
+          guide.clear();
         },
       });
       expect(guide.isActive()).toBe(false);
       expect(guide.pinEl.hasAttribute('hidden')).toBe(true);
       expect(guide.bannerEl.hasAttribute('hidden')).toBe(true);
+      expect(guide.overlayEl.hasAttribute('hidden')).toBe(true);
 
       const cell: CellKey = key(24, 4, 24);
       guide.show(cell, 'Place house here');
@@ -314,33 +446,114 @@ describe('createCharterGuide pin projection and HUD resource encyclopedia', () =
       expect(guide.bannerEl.hasAttribute('hidden')).toBe(false);
       expect(guide.pinEl.style.transform).toContain('translate(245.0px');
 
-      const previewBtn = findByAttr(guide.bannerEl as unknown as FakeNode, 'data-charter-preview-draft', 'true')!;
-      expect(previewBtn).not.toBeNull();
-      expect(previewBtn.hasAttribute('hidden')).toBe(true);
+      const confirmBtn = findByAttr(guide.bannerEl as unknown as FakeNode, 'data-charter-confirm-build', 'true')!;
+      const cancelBtn = findByAttr(guide.bannerEl as unknown as FakeNode, 'data-charter-cancel-guide', 'true')!;
+      const costEl = findByAttr(guide.bannerEl as unknown as FakeNode, 'data-charter-guide-cost', 'true')!;
+      expect(confirmBtn).not.toBeNull();
+      expect(cancelBtn).not.toBeNull();
+      expect(confirmBtn.hasAttribute('hidden')).toBe(true);
 
       const stagedEdit: Edit = { type: 'placeBlock', cell, kind: 'house', color: 0, from: null };
-      guide.show(cell, 'Place house here', [stagedEdit]);
-      expect(previewBtn.hasAttribute('hidden')).toBe(false);
-      previewBtn.dispatch('click');
-      expect(previewed).toEqual([stagedEdit]);
+      const areaCols = [columnIndex(24, 24), columnIndex(25, 24), columnIndex(24, 25), columnIndex(25, 25)];
+      guide.show(cell, 'Population Plan', [stagedEdit], {
+        areaCols,
+        zoneBrush: 'residential',
+        zoneCols: areaCols,
+        terrain,
+        metrics: {
+          cost: {
+            netMaterials: 13,
+            grossMaterials: 13,
+            discountedMaterials: 13,
+            refundMaterials: 0,
+            florins: 0,
+            terrainSteps: 0,
+          },
+          affordable: true,
+          projectedDelta: {
+            foodNet: 6,
+            timberNet: 0,
+            florinsNet: 10,
+            foodCap: 20,
+            timberCap: 0,
+          },
+          hasDraft: true,
+        },
+      });
+      expect(guide.overlayEl.hasAttribute('hidden')).toBe(false);
+      expect(confirmBtn.hasAttribute('hidden')).toBe(false);
+      expect(confirmBtn.disabled).toBe(false);
+      expect(costEl.textContent).toContain('13');
+
+      confirmBtn.dispatch('click');
+      expect(confirmCalls).toBe(1);
+
+      // Insufficient funds disables confirm button
+      guide.updateMetrics({
+        cost: {
+          netMaterials: 99,
+          grossMaterials: 99,
+          discountedMaterials: 99,
+          refundMaterials: 0,
+          florins: 0,
+          terrainSteps: 0,
+        },
+        affordable: false,
+        projectedDelta: { foodNet: 0, timberNet: 0, florinsNet: 0, foodCap: 0, timberCap: 0 },
+        hasDraft: true,
+      });
+      expect(confirmBtn.disabled).toBe(true);
 
       camShift = 50;
       guide.update();
       expect(guide.pinEl.style.transform).toContain('translate(295.0px');
 
+      expect((guide.overlayEl as unknown as FakeNode).innerHtmlWriteCount).toBe(0);
       expect((guide.pinEl as unknown as FakeNode).innerHtmlWriteCount).toBe(0);
       expect((guide.bannerEl as unknown as FakeNode).innerHtmlWriteCount).toBe(0);
 
-      guide.clear();
+      cancelBtn.dispatch('click');
+      expect(cancelCalls).toBe(1);
       expect(guide.isActive()).toBe(false);
       expect(guide.pinEl.hasAttribute('hidden')).toBe(true);
       expect(guide.bannerEl.hasAttribute('hidden')).toBe(true);
+      expect(guide.overlayEl.hasAttribute('hidden')).toBe(true);
 
       guide.dispose();
       expect((dom.root as unknown as FakeNode).children).toHaveLength(0);
     } finally {
       dom.restore();
     }
+  });
+
+  test('integrates guided composite plan with BlueprintSession cost deduction and zone painting', () => {
+    const stage = makeFakeStage();
+    const signals = createSignals(15);
+    const state = economySystem.create({ stage, signals, seed: 15 });
+    const bridge = charterOf(stage)!;
+    bridge.setMode('charter');
+    const terrain = flatTerrain(4);
+    const game = createGame({ world: emptyWorld(15), terrain }, { show() {} });
+    const blueprint = createBlueprintSession(game, terrain, bridge);
+
+    const summary = extractTownSummary(game.shape, null, false);
+    const popPlan = findGuidedPlan('pop', { world: game.world, terrain, shape: game.shape, crowd: null, summary });
+    expect(blueprint.stageAll(popPlan.draftEdits)).toBe(popPlan.draftEdits.length);
+
+    const snap = blueprint.snapshot();
+    expect(snap.dirty).toBe(true);
+    expect(snap.affordable).toBe(true);
+    expect(snap.cost.netMaterials).toBeGreaterThan(0);
+
+    const beforeMat = bridge.getState().materials;
+    expect(bridge.applyBlueprintDiff(snap.cost)).toBe(true);
+    blueprint.clear();
+    expect(game.editRun(popPlan.draftEdits)).toBe(popPlan.draftEdits.length);
+    expect(bridge.paintZones(popPlan.zoneCols!, popPlan.zoneBrush!, terrain)).toBe(true);
+
+    expect(bridge.getState().materials).toBe(beforeMat - snap.cost.netMaterials);
+    expect(bridge.getZones().residential.length).toBe(popPlan.zoneCols!.length);
+    economySystem.dispose?.(state, { stage, signals, seed: 15 });
   });
 
   test('HUD resource pills open encyclopedia card, trigger Chop Trees shortcut, and close on Esc helper', () => {
