@@ -1,0 +1,7 @@
+[build]
+  base = "littlecity-yaoderek-bloom-s-monkey-city-builder"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
